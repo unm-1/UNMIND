@@ -1,0 +1,387 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized café administrator UID record (managed via Firebase Console only)",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "enum": ["admin"], "maxLength": 16 },
+        "label": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["role", "createdAt"]
+    },
+    "PublicConfig": {
+      "title": "PublicConfig",
+      "description": "Publicly readable brand, environment defaults, site settings, or asset registry overrides",
+      "type": "object",
+      "properties": {
+        "configType": {
+          "type": "string",
+          "enum": ["brand", "environment", "site_settings", "assets_registry"],
+          "maxLength": 32
+        },
+        "payload": { "type": "object" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["configType", "payload", "updatedAt"]
+    },
+    "Work": {
+      "title": "Work",
+      "description": "Published or hidden character/story chat work entry in UNMIND COFFEE",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32 },
+        "title": { "type": "string", "maxLength": 120 },
+        "koreanTitle": { "type": "string", "maxLength": 120 },
+        "subtitle": { "type": "string", "maxLength": 200 },
+        "seriesName": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["signature", "seasonal", "single"], "maxLength": 24 },
+        "genre": { "type": "string", "maxLength": 120 },
+        "format": { "type": "string", "maxLength": 64 },
+        "roastLevel": { "type": "string", "maxLength": 80 },
+        "tastingNotes": { "type": "array" },
+        "tags": { "type": "array" },
+        "releasedAt": { "type": "string", "maxLength": 32 },
+        "isNew": { "type": "boolean" },
+        "isFeatured": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "coverAssetKey": { "type": "string", "maxLength": 80 },
+        "thumbnailUrl": { "type": "string", "maxLength": 512 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "pairingDrink": { "type": "string", "maxLength": 200 },
+        "platformLabel": { "type": "string", "maxLength": 120 },
+        "externalUrl": { "type": "string", "maxLength": 512 },
+        "flavor": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "code",
+        "title",
+        "koreanTitle",
+        "subtitle",
+        "category",
+        "genre",
+        "format",
+        "roastLevel",
+        "tastingNotes",
+        "releasedAt",
+        "isPublic",
+        "sortOrder",
+        "coverAssetKey",
+        "summary",
+        "pairingDrink",
+        "platformLabel",
+        "externalUrl",
+        "flavor",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Roasting": {
+      "title": "Roasting",
+      "description": "Upcoming work currently in roasting preview",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32 },
+        "workingTitle": { "type": "string", "maxLength": 160 },
+        "genre": { "type": "string", "maxLength": 120 },
+        "stage": { "type": "string", "maxLength": 48 },
+        "progress": { "type": "number" },
+        "targetRelease": { "type": "string", "maxLength": 64 },
+        "beanOrigin": { "type": "string", "maxLength": 120 },
+        "previewNote": { "type": "string", "maxLength": 1500 },
+        "isPublic": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "code",
+        "workingTitle",
+        "genre",
+        "stage",
+        "progress",
+        "targetRelease",
+        "beanOrigin",
+        "previewNote",
+        "isPublic",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BaristaNote": {
+      "title": "BaristaNote",
+      "description": "Behind-the-scenes production note",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "number": { "type": "string", "maxLength": 32 },
+        "title": { "type": "string", "maxLength": 180 },
+        "category": { "type": "string", "maxLength": 48 },
+        "publishedAt": { "type": "string", "maxLength": 32 },
+        "readTime": { "type": "string", "maxLength": 32 },
+        "relatedWork": { "type": "string", "maxLength": 120 },
+        "excerpt": { "type": "string", "maxLength": 600 },
+        "paragraphs": { "type": "array" },
+        "isPublic": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "number",
+        "title",
+        "category",
+        "publishedAt",
+        "readTime",
+        "excerpt",
+        "paragraphs",
+        "isPublic",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Receipt": {
+      "title": "Receipt",
+      "description": "Update changelog entry rendered as a café receipt",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiptNo": { "type": "string", "maxLength": 48 },
+        "workId": { "type": "string", "maxLength": 128 },
+        "workTitle": { "type": "string", "maxLength": 120 },
+        "version": { "type": "string", "maxLength": 32 },
+        "updatedAtText": { "type": "string", "maxLength": 32 },
+        "barista": { "type": "string", "maxLength": 64 },
+        "items": { "type": "array" },
+        "footerNote": { "type": "string", "maxLength": 240 },
+        "isPublic": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "receiptNo",
+        "workId",
+        "workTitle",
+        "version",
+        "updatedAtText",
+        "barista",
+        "items",
+        "footerNote",
+        "isPublic",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Notice": {
+      "title": "Notice",
+      "description": "Notice board announcement or moderated post",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pinCode": { "type": "string", "maxLength": 32 },
+        "category": { "type": "string", "maxLength": 48 },
+        "title": { "type": "string", "maxLength": 180 },
+        "publishedAt": { "type": "string", "maxLength": 32 },
+        "isPinned": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "content": { "type": "string", "maxLength": 4000 },
+        "authorName": { "type": "string", "maxLength": 64 },
+        "isVisitorPost": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "pinCode",
+        "category",
+        "title",
+        "publishedAt",
+        "isPinned",
+        "isPublic",
+        "sortOrder",
+        "content",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RadioTrack": {
+      "title": "RadioTrack",
+      "description": "OST track metadata, audio URL, cover URL, and synced/plain lyrics",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackNo": { "type": "string", "maxLength": 32 },
+        "project": { "type": "string", "maxLength": 120 },
+        "workId": { "type": "string", "maxLength": 128 },
+        "character": { "type": "string", "maxLength": 120 },
+        "latin": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 160 },
+        "artist": { "type": "string", "maxLength": 120 },
+        "coverUrl": { "type": "string", "maxLength": 512 },
+        "url": { "type": "string", "maxLength": 512 },
+        "plainLyrics": { "type": "string", "maxLength": 12000 },
+        "koreanLyrics": { "type": "string", "maxLength": 12000 },
+        "syncedLyrics": { "type": "array" },
+        "isPublic": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "trackNo",
+        "project",
+        "character",
+        "title",
+        "url",
+        "syncedLyrics",
+        "isPublic",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Letter": {
+      "title": "Letter",
+      "description": "Private anonymous visitor letter submitted strictly via verified server API",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nickname": { "type": "string", "maxLength": 32 },
+        "topic": { "type": "string", "maxLength": 48 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["unread", "read", "archived", "trash"], "maxLength": 16 },
+        "isStarred": { "type": "boolean" },
+        "senderHash": { "type": "string", "maxLength": 64 },
+        "source": { "type": "string", "enum": ["server-api", "backup-restore"], "maxLength": 24 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nickname", "topic", "message", "status", "isStarred", "source", "createdAt", "updatedAt"]
+    },
+    "LetterPolicy": {
+      "title": "LetterPolicy",
+      "description": "Private server/admin configuration for anonymous letter rate limits and reception",
+      "type": "object",
+      "properties": {
+        "acceptingLetters": { "type": "boolean" },
+        "intervalSeconds": { "type": "number" },
+        "dailyPerIpLimit": { "type": "number" },
+        "dailyGlobalLimit": { "type": "number" },
+        "retentionDays": { "type": "number" },
+        "forbiddenNotice": { "type": "string", "maxLength": 600 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["acceptingLetters", "intervalSeconds", "dailyPerIpLimit", "dailyGlobalLimit", "retentionDays", "forbiddenNotice", "updatedAt"]
+    },
+    "RateLimitLog": {
+      "title": "RateLimitLog",
+      "description": "Ephemeral hashed rate limit bucket managed exclusively by server API with TTL expiry",
+      "type": "object",
+      "properties": {
+        "dateKey": { "type": "string", "maxLength": 16 },
+        "count": { "type": "number" },
+        "lastSentAtMs": { "type": "number" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dateKey", "count", "expiresAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Admin modification history log",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 48 },
+        "targetType": { "type": "string", "maxLength": 48 },
+        "targetTitle": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "action", "targetType", "targetTitle", "createdAt"]
+    },
+    "MetaState": {
+      "title": "MetaState",
+      "description": "One-time migration state record preventing initial seed from overwriting admin edits",
+      "type": "object",
+      "properties": {
+        "seeded": { "type": "boolean" },
+        "version": { "type": "number" },
+        "seededByUid": { "type": "string", "maxLength": 128 },
+        "seededAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seeded", "version", "seededByUid", "seededAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin UID allowlist (write blocked from client SDKs; edit via Firebase Console only)"
+    },
+    "/public_config/{docId}": {
+      "schema": { "$ref": "#/entities/PublicConfig" },
+      "description": "Public brand, environment defaults, site settings, and asset URL overrides"
+    },
+    "/works/{workId}": {
+      "schema": { "$ref": "#/entities/Work" },
+      "description": "Works menu catalog (public visitors may only read isPublic == true)"
+    },
+    "/roasting/{roastId}": {
+      "schema": { "$ref": "#/entities/Roasting" },
+      "description": "Roasting room upcoming works (public visitors may only read isPublic == true)"
+    },
+    "/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/BaristaNote" },
+      "description": "Barista devlog notes (public visitors may only read isPublic == true)"
+    },
+    "/receipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/Receipt" },
+      "description": "Update changelog receipts (public visitors may only read isPublic == true)"
+    },
+    "/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/Notice" },
+      "description": "Notice board entries (public visitors may only read isPublic == true)"
+    },
+    "/radio_tracks/{trackId}": {
+      "schema": { "$ref": "#/entities/RadioTrack" },
+      "description": "Café radio OST tracks and synced lyrics"
+    },
+    "/letters/{letterId}": {
+      "schema": { "$ref": "#/entities/Letter" },
+      "description": "Private anonymous visitor letters (admin-only read/update/delete; server-API-only create)"
+    },
+    "/private_config/{docId}": {
+      "schema": { "$ref": "#/entities/LetterPolicy" },
+      "description": "Private rate limit and inbox reception policy"
+    },
+    "/rate_limits/{bucketId}": {
+      "schema": { "$ref": "#/entities/RateLimitLog" },
+      "description": "Hashed short-lived anti-spam rate limit logs"
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Recent admin edit trail"
+    },
+    "/meta/{docId}": {
+      "schema": { "$ref": "#/entities/MetaState" },
+      "description": "Migration sentinel preventing re-seeding overwrite"
+    }
+  }
+}

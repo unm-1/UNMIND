@@ -1,0 +1,6 @@
+{
+  "name": "UNMIND COFFEE — STORY ROASTERS",
+  "description": "AI 캐릭터챗·스토리챗 스튜디오 UNMIND COFFEE의 레트로 픽셀 카페 콘셉트 공식 홈페이지",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

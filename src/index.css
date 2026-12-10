@@ -1,0 +1,243 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --uni-brown: #713d16;
+  --uni-espresso: #302019;
+  --uni-caramel: #ac7d55;
+  --uni-latte: #dcc3a3;
+  --uni-foam: #f8eedd;
+  --uni-matcha: #566b50;
+  --uni-surface: #fbf5ea;
+  --uni-border: #d5ba98;
+}
+
+.dark {
+  --uni-surface: #251711;
+  --uni-border: #4a3226;
+}
+
+@layer base {
+  html {
+    font-family: 'IBM Plex Sans KR', -apple-system, BlinkMacSystemFont, sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  .font-pixel {
+    font-family: 'Pixelify Sans', monospace;
+    letter-spacing: 0.02em;
+  }
+
+  .font-mono-tabular {
+    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.pixel-art {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* Subtle café steam rising animation */
+@keyframes cafe-steam-rise {
+  0% {
+    transform: translateY(0px) scaleX(1);
+    opacity: 0.75;
+  }
+  50% {
+    transform: translateY(-5px) scaleX(1.06);
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateY(-10px) scaleX(0.95);
+    opacity: 0;
+  }
+}
+
+/* Gentle hanging OPEN sign sway */
+@keyframes sign-gentle-sway {
+  0%,
+  100% {
+    transform: rotate(-1.2deg);
+  }
+  50% {
+    transform: rotate(1.2deg);
+  }
+}
+
+/* Subtle mascot idle bob */
+@keyframes mascot-idle-bob {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+/* Energetic bustling barista scurry bounce */
+@keyframes barista-bustle {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-1.5deg);
+  }
+  25% {
+    transform: translateY(-4px) rotate(1.5deg);
+  }
+  50% {
+    transform: translateY(0px) rotate(-1deg);
+  }
+  75% {
+    transform: translateY(-3px) rotate(2deg);
+  }
+}
+
+/* Vinyl spin for Café Radio */
+@keyframes vinyl-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Seasonal outside-window pixel drift animations (compositor-only) */
+@keyframes pixel-season-drift-a {
+  0% {
+    transform: translate3d(0px, -12px, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.92;
+  }
+  85% {
+    opacity: 0.88;
+  }
+  100% {
+    transform: translate3d(18px, 160px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes pixel-season-drift-b {
+  0% {
+    transform: translate3d(0px, -10px, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(-16px, 165px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes mascot-idle-blink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+  96% {
+    transform: scaleY(0.94);
+    opacity: 0.92;
+  }
+}
+
+@keyframes window-glow-pulse {
+  0%,
+  100% {
+    opacity: 0.78;
+  }
+  50% {
+    opacity: 0.96;
+  }
+}
+
+@keyframes firefly-float {
+  0%,
+  100% {
+    transform: translate3d(0px, 0px, 0) scale(0.9);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translate3d(8px, -10px, 0) scale(1.25);
+    opacity: 0.95;
+  }
+}
+
+.animate-steam-1 {
+  animation: cafe-steam-rise 2.4s ease-out infinite;
+}
+.animate-steam-2 {
+  animation: cafe-steam-rise 2.4s ease-out 0.8s infinite;
+}
+.animate-sign-sway {
+  transform-origin: top center;
+  animation: sign-gentle-sway 4.5s ease-in-out infinite;
+}
+.animate-mascot-bob {
+  animation: mascot-idle-bob 2.6s ease-in-out infinite;
+}
+.animate-mascot-blink {
+  transform-origin: center;
+  animation: mascot-idle-blink 4.2s ease-in-out infinite;
+}
+.animate-barista-bustle {
+  animation: barista-bustle 0.7s ease-in-out infinite;
+}
+.animate-vinyl-spin {
+  animation: vinyl-spin 6s linear infinite;
+}
+.animate-season-a {
+  animation: pixel-season-drift-a 5.5s linear infinite;
+}
+.animate-season-b {
+  animation: pixel-season-drift-b 6.8s linear infinite;
+}
+.animate-window-glow {
+  animation: window-glow-pulse 4s ease-in-out infinite;
+}
+.animate-firefly {
+  animation: firefly-float 3.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-steam-1,
+  .animate-steam-2,
+  .animate-sign-sway,
+  .animate-mascot-bob,
+  .animate-mascot-blink,
+  .animate-barista-bustle,
+  .animate-vinyl-spin,
+  .animate-season-a,
+  .animate-season-b,
+  .animate-window-glow,
+  .animate-firefly {
+    animation: none !important;
+  }
+}
+
+/* Serrated receipt bottom edge via CSS clip-path */
+.receipt-serrated-bottom {
+  clip-path: polygon(
+    0% 0%, 100% 0%, 100% calc(100% - 8px),
+    97% 100%, 94% calc(100% - 8px), 91% 100%, 88% calc(100% - 8px),
+    85% 100%, 82% calc(100% - 8px), 79% 100%, 76% calc(100% - 8px),
+    73% 100%, 70% calc(100% - 8px), 67% 100%, 64% calc(100% - 8px),
+    61% 100%, 58% calc(100% - 8px), 55% 100%, 52% calc(100% - 8px),
+    49% 100%, 46% calc(100% - 8px), 43% 100%, 40% calc(100% - 8px),
+    37% 100%, 34% calc(100% - 8px), 31% 100%, 28% calc(100% - 8px),
+    25% 100%, 22% calc(100% - 8px), 19% 100%, 16% calc(100% - 8px),
+    13% 100%, 10% calc(100% - 8px), 7% 100%, 4% calc(100% - 8px),
+    1% 100%, 0% calc(100% - 8px)
+  );
+}

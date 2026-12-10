@@ -1,0 +1,906 @@
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {
+  AlertCircle,
+  ChevronDown,
+  ExternalLink,
+  FileText,
+  Pause,
+  Play,
+  Repeat,
+  Repeat1,
+  Send,
+  ShieldCheck,
+  SkipBack,
+  SkipForward,
+  Volume2,
+} from 'lucide-react';
+import type {
+  AssetSlot,
+  FaqItem,
+  NoticeItem,
+  RadioRepeatMode,
+  RadioTrack,
+  SiteBrandConfig,
+} from '../../types/cafe';
+import {BrandLogoEmblem} from '../common/BrandLogoEmblem';
+import {SafeImage} from '../common/SafeImage';
+import {
+  PixelLetterBox,
+  PixelNoticeBoard,
+  PixelSpriteByType,
+  PixelTurntable,
+} from '../pixel/PixelSprites';
+
+interface NoticeBoardPageProps {
+  notices: NoticeItem[];
+  boardEnabled?: boolean;
+  visitorPostingEnabled?: boolean;
+  onOpenLetterBox?: () => void;
+}
+
+export const NoticeBoardPage: React.FC<NoticeBoardPageProps> = ({
+  notices,
+  boardEnabled = true,
+  visitorPostingEnabled = false,
+  onOpenLetterBox,
+}) => {
+  const [category, setCategory] = useState<'전체' | NoticeItem['category']>('전체');
+  const filtered = notices.filter((n) => (category === '전체' ? true : n.category === category));
+
+  if (!boardEnabled) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-12 text-center">
+        <PixelNoticeBoard className="mx-auto h-12 w-12" />
+        <h1 className="mt-4 text-xl font-bold text-[#302019] dark:text-[#F8EEDD]">
+          공지사항 게시판 잠시 쉬어가는 중
+        </h1>
+        <p className="mt-2 text-sm text-[#302019]/80 dark:text-[#DCC3A3]">
+          관리자가 게시판 공개 설정을 일시 중지했습니다. 곧 다시 열어두겠습니다.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
+      <div className="flex flex-col justify-between gap-4 border-b border-[#DCC3A3] pb-6 md:flex-row md:items-end dark:border-[#4A3226]">
+        <div className="flex items-start gap-4">
+          <PixelNoticeBoard className="h-11 w-11 shrink-0" />
+          <div>
+            <p className="font-pixel text-xs font-semibold tracking-wider text-[#566B50] dark:text-[#96B78B]">
+              NOTICE BOARD · CAFÉ PINBOARD
+            </p>
+            <h1 className="mt-1 text-2xl font-bold text-[#302019] sm:text-3xl dark:text-[#F8EEDD]">
+              공지사항 게시판
+            </h1>
+            <p className="mt-2 text-sm text-[#302019]/80 dark:text-[#DCC3A3]">
+              카페 운영 안내, 신규 작품 오픈 소식, 업데이트 일정을 확인하실 수 있습니다.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1 rounded-sm border border-[#DCC3A3] bg-[#F3E6D0] p-1 dark:border-[#4A3226] dark:bg-[#241711]">
+          {(['전체', '운영 안내', '출시 공지', '이벤트', '방문자 방명록'] as const).map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setCategory(cat)}
+              className={`rounded-xs px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+                category === cat
+                  ? 'bg-[#713D16] text-[#F8EEDD]'
+                  : 'text-[#302019]/80 dark:text-[#DCC3A3]'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {visitorPostingEnabled && onOpenLetterBox && (
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[#AC7D55] bg-[#F3E6D0] px-4 py-3 text-xs text-[#302019] dark:border-[#6A4835] dark:bg-[#1B110C] dark:text-[#DCC3A3]">
+          <span>
+            스팸 및 보안 검증(Turnstile)을 거친 방문자 방명록/안부는 익명 우편함을 통해 접수되며 관리자 승인 후 공개됩니다.
+          </span>
+          <button
+            type="button"
+            onClick={onOpenLetterBox}
+            className="rounded-sm bg-[#713D16] px-3 py-1.5 font-semibold text-[#F8EEDD] hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C]"
+          >
+            익명 우편함으로 남기기
+          </button>
+        </div>
+      )}
+
+      <div className="mt-8 grid grid-cols-1 gap-5 md:grid-cols-2">
+        {filtered.length === 0 ? (
+          <div className="col-span-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-8 text-center text-sm text-[#713D16] dark:border-[#4A3226] dark:bg-[#241711] dark:text-[#DCC3A3]">
+            선택한 분류에 등록된 게시물이 없습니다.
+          </div>
+        ) : (
+          filtered.map((notice) => (
+            <article
+              key={notice.id}
+              className="rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-6 dark:border-[#4A3226] dark:bg-[#241711]"
+            >
+              <div className="flex items-center justify-between gap-2 text-xs text-[#713D16] dark:text-[#AC7D55]">
+                <span>
+                  {notice.category} · {notice.publishedAt}
+                  {notice.authorName ? ` · ${notice.authorName}` : ''}
+                </span>
+                <span className="font-mono-tabular font-semibold">
+                  {notice.isPinned ? `고정 · ${notice.pinCode}` : notice.pinCode}
+                </span>
+              </div>
+              <h2 className="mt-2 text-lg font-bold text-[#302019] dark:text-[#F8EEDD]">
+                {notice.title}
+              </h2>
+              <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-[#302019]/85 dark:text-[#DCC3A3]">
+                {notice.content}
+              </p>
+            </article>
+          ))
+        )}
+      </div>
+    </div>
+  );
+};
+
+interface LetterBoxPageProps {
+  brand: SiteBrandConfig;
+  lettersEnabled?: boolean;
+  forbiddenNoticeOverride?: string;
+}
+
+export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
+  brand,
+  lettersEnabled = true,
+  forbiddenNoticeOverride,
+}) => {
+  const [senderNick, setSenderNick] = useState('');
+  const [topic, setTopic] = useState('작품 감상');
+  const [message, setMessage] = useState('');
+
+  const handleLetterSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+  };
+
+  const activeForbiddenNotice =
+    forbiddenNoticeOverride ||
+    '욕설·비방·개인정보(연락처/실명)·불법 홍보·스팸 도배는 사전 통보 없이 차단 및 삭제될 수 있습니다.';
+
+  return (
+    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
+      <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
+        {/* Left Info */}
+        <div className="rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-6 md:col-span-5 dark:border-[#4A3226] dark:bg-[#241711]">
+          <div className="flex items-center gap-3 border-b border-[#DCC3A3] pb-4 dark:border-[#4A3226]">
+            <PixelLetterBox className="h-12 w-12 shrink-0" />
+            <div>
+              <p className="font-pixel text-xs font-semibold text-[#713D16] dark:text-[#AC7D55]">
+                LETTER BOX
+              </p>
+              <h1 className="text-xl font-bold text-[#302019] dark:text-[#F8EEDD]">
+                {brand.letterRecipient}
+              </h1>
+            </div>
+          </div>
+
+          <p className="mt-4 text-sm leading-relaxed text-[#302019]/85 dark:text-[#DCC3A3]">
+            UNMIND COFFEE의 바리스타에게 전하고 싶은 감상, 응원, 또는 바라는 메뉴 이야기를 익명으로 남기는 우편함입니다.
+          </p>
+
+          <div className="mt-4 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3.5 text-xs leading-relaxed text-[#302019] dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3]">
+            <p className="flex items-center gap-1.5 font-semibold text-[#713D16] dark:text-[#AC7D55]">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>이용 및 금지 안내</span>
+            </p>
+            <p className="mt-1">{activeForbiddenNotice}</p>
+            <p className="mt-1.5 text-[11px] opacity-80">
+              • 텍스트 전용 (최대 500자, 이미지·파일 첨부 불가)
+            </p>
+          </div>
+
+          <div className="mt-4 rounded-sm border border-[#AC7D55] bg-[#F3E6D0] p-4 text-xs leading-relaxed text-[#302019] dark:border-[#6A4835] dark:bg-[#1B110C] dark:text-[#DCC3A3]">
+            <p className="flex items-center gap-1.5 font-semibold text-[#713D16] dark:text-[#AC7D55]">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{lettersEnabled ? '익명 쪽지 전송 준비 중' : '익명 쪽지 수신 일시 중단'}</span>
+            </p>
+            <p className="mt-1">
+              {lettersEnabled
+                ? '현재 익명 우편함 서버 연동 및 보안 설정 작업 전이므로 UI만 미리보기로 제공되며 실제 전송은 비활성화되어 있습니다.'
+                : '현재 관리자가 익명 쪽지 수신을 잠시 중단해 두었습니다.'}
+            </p>
+          </div>
+        </div>
+
+        {/* Right Letter Composer */}
+        <div className="rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-6 sm:p-8 md:col-span-7 dark:border-[#4A3226] dark:bg-[#241711]">
+          <p className="font-pixel text-lg font-bold text-[#713D16] dark:text-[#AC7D55]">
+            {brand.letterRecipient},
+          </p>
+
+          <form onSubmit={handleLetterSubmit} className="mt-4 space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="letter-topic"
+                  className="block text-xs font-semibold text-[#302019] dark:text-[#DCC3A3]"
+                >
+                  편지 주제
+                </label>
+                <select
+                  id="letter-topic"
+                  value={topic}
+                  onChange={(e) => setTopic(e.target.value)}
+                  className="mt-1.5 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2.5 text-sm text-[#302019] focus:border-[#713D16] focus:outline-none dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#F8EEDD]"
+                >
+                  <option value="작품 감상">작품 감상</option>
+                  <option value="바리스타에게 응원">바리스타에게 응원</option>
+                  <option value="희망 메뉴 / 장르 제안">희망 메뉴 / 장르 제안</option>
+                  <option value="기타 문의">기타 문의</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="letter-nick"
+                  className="block text-xs font-semibold text-[#302019] dark:text-[#DCC3A3]"
+                >
+                  보내는 손님 별칭 (선택, 최대 32자)
+                </label>
+                <input
+                  id="letter-nick"
+                  type="text"
+                  maxLength={32}
+                  value={senderNick}
+                  onChange={(e) => setSenderNick(e.target.value)}
+                  placeholder="익명의 단골 손님"
+                  className="mt-1.5 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2.5 text-sm text-[#302019] placeholder:text-[#713D16]/50 focus:border-[#713D16] focus:outline-none dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#F8EEDD]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="letter-body"
+                  className="block text-xs font-semibold text-[#302019] dark:text-[#DCC3A3]"
+                >
+                  편지 내용 (텍스트 전용)
+                </label>
+                <span className="font-mono-tabular text-[11px] text-[#713D16] dark:text-[#AC7D55]">
+                  {message.length} / 500
+                </span>
+              </div>
+              <textarea
+                id="letter-body"
+                rows={6}
+                maxLength={500}
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                placeholder="마음에 남았던 장면이나 바리스타에게 전하고 싶은 이야기를 적어주세요."
+                className="mt-1.5 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3.5 text-sm leading-relaxed text-[#302019] placeholder:text-[#713D16]/50 focus:border-[#713D16] focus:outline-none dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#F8EEDD]"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <span className="text-xs text-[#713D16]/80 dark:text-[#DCC3A3]/75">
+                {lettersEnabled
+                  ? '추후 서버 API 및 보안 연동 후 전송 가능'
+                  : '관리자에 의해 수신 일시 중단됨'}
+              </span>
+              <button
+                type="submit"
+                disabled
+                className="inline-flex cursor-not-allowed items-center gap-2 rounded-sm bg-[#713D16] px-5 py-2.5 text-xs font-semibold text-[#F8EEDD] opacity-50 dark:bg-[#AC7D55] dark:text-[#1A100C]"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>전송 비활성화 (서버 연동 보류)</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+function formatAudioClock(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '00:00';
+  const total = Math.floor(sec);
+  const mins = Math.floor(total / 60);
+  const rem = total % 60;
+  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+interface CafeRadioPageProps {
+  tracks: RadioTrack[];
+  activeTrackId: string;
+  isPlaying: boolean;
+  repeatMode: RadioRepeatMode;
+  currentTime: number;
+  duration: number;
+  volume: number;
+  turntableSrc?: string;
+  radioEnabled?: boolean;
+  onTogglePlay: () => void;
+  onSelectTrack: (trackId: string) => void;
+  onPrevTrack: () => void;
+  onNextTrack: () => void;
+  onToggleRepeatMode: () => void;
+  onSeek: (seconds: number) => void;
+  onChangeVolume: (val: number) => void;
+}
+
+export const CafeRadioPage: React.FC<CafeRadioPageProps> = ({
+  tracks,
+  activeTrackId,
+  isPlaying,
+  repeatMode,
+  currentTime,
+  duration,
+  volume,
+  turntableSrc,
+  radioEnabled = true,
+  onTogglePlay,
+  onSelectTrack,
+  onPrevTrack,
+  onNextTrack,
+  onToggleRepeatMode,
+  onSeek,
+  onChangeVolume,
+}) => {
+  const [showLyrics, setShowLyrics] = useState(true);
+  const [projectFilter, setProjectFilter] = useState<string>('ALL');
+  const activeLyricRef = useRef<HTMLButtonElement | null>(null);
+
+  const activeTrack = tracks.find((t) => t.id === activeTrackId) || tracks[0];
+
+  const projects = useMemo(() => {
+    const names = Array.from(new Set(tracks.map((t) => t.project)));
+    return ['ALL', ...names];
+  }, [tracks]);
+
+  const filteredTracks = useMemo(() => {
+    if (projectFilter === 'ALL') return tracks;
+    return tracks.filter((t) => t.project === projectFilter);
+  }, [tracks, projectFilter]);
+
+  const activeLyricIndex = useMemo(() => {
+    if (!activeTrack?.lyrics.length) return -1;
+    let found = -1;
+    for (let i = 0; i < activeTrack.lyrics.length; i++) {
+      if (currentTime >= activeTrack.lyrics[i][0]) {
+        found = i;
+      } else {
+        break;
+      }
+    }
+    return found;
+  }, [activeTrack, currentTime]);
+
+  useEffect(() => {
+    if (showLyrics && activeLyricRef.current) {
+      activeLyricRef.current.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+    }
+  }, [activeLyricIndex, showLyrics]);
+
+  if (!radioEnabled) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-12 text-center">
+        <PixelTurntable src={turntableSrc} className="mx-auto h-16 w-16" isPlaying={false} />
+        <h1 className="mt-4 text-xl font-bold text-[#302019] dark:text-[#F8EEDD]">
+          CAFÉ RADIO 점검 중
+        </h1>
+        <p className="mt-2 text-sm text-[#302019]/80 dark:text-[#DCC3A3]">
+          관리자가 현재 라디오 기능을 일시 중지해 두었습니다.
+        </p>
+      </div>
+    );
+  }
+
+  if (!activeTrack) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-12 text-center text-sm text-[#713D16] dark:text-[#DCC3A3]">
+        현재 공개된 OST 트랙이 없습니다.
+      </div>
+    );
+  }
+
+  const effectiveDuration =
+    duration > 0
+      ? duration
+      : activeTrack.lyrics.length > 0
+        ? activeTrack.lyrics[activeTrack.lyrics.length - 1][0] + 15
+        : 180;
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
+      {/* Main Radio Deck */}
+      <div className="rounded-sm border border-[#4A3226] bg-[#302019] p-5 text-[#F8EEDD] sm:p-7 dark:bg-[#1B110C]">
+        <div className="grid grid-cols-1 items-center gap-6 md:grid-cols-12">
+          <div className="flex flex-col items-center justify-center rounded-sm border border-[#4A3226] bg-[#241711] p-5 md:col-span-4">
+            {activeTrack.coverUrl ? (
+              <img
+                src={activeTrack.coverUrl}
+                alt={`${activeTrack.title} 앨범 커버`}
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                className="h-28 w-28 rounded-sm border border-[#5E4132] object-cover"
+              />
+            ) : (
+              <PixelTurntable src={turntableSrc} className="h-28 w-28" isPlaying={isPlaying} />
+            )}
+            <p className="mt-3 font-mono-tabular text-[11px] text-[#AC7D55]">
+              {isPlaying ? 'NOW PLAYING · MP3 STREAM' : 'GRAMOPHONE READY'}
+            </p>
+            <p className="mt-1 font-mono-tabular text-[11px] text-[#DCC3A3]/80">
+              {repeatMode === 'one' ? '1곡 반복 재생 중' : '전체 곡 순환 반복'}
+            </p>
+          </div>
+
+          <div className="md:col-span-8">
+            <p className="font-pixel text-xs tracking-wider text-[#AC7D55]">
+              CAFÉ RADIO · {activeTrack.project} · {activeTrack.artist || activeTrack.character}
+              {activeTrack.latin ? ` (${activeTrack.latin})` : ''}
+            </p>
+            <h1 className="mt-1 font-pixel text-2xl font-bold sm:text-3xl">
+              {activeTrack.title}
+            </h1>
+
+            {/* Live Synced Current Lyric Bar */}
+            {activeTrack.lyrics.length > 0 && (
+              <div className="mt-3 rounded-xs border border-[#4A3226] bg-[#221510] px-3.5 py-2.5 text-xs">
+                {activeLyricIndex >= 0 ? (
+                  <>
+                    <p className="font-medium text-[#F5DFA4]">
+                      {activeTrack.lyrics[activeLyricIndex][1]}
+                    </p>
+                    <p className="mt-0.5 text-[#DCC3A3]">
+                      {activeTrack.lyrics[activeLyricIndex][2]}
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-[#DCC3A3]/75">
+                    재생 버튼을 누르면 시간 동기화 가사가 표시됩니다. ({activeTrack.lyrics.length}줄)
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Progress Seek Bar */}
+            <div className="mt-4">
+              <input
+                type="range"
+                min={0}
+                max={effectiveDuration}
+                step={0.5}
+                value={Math.min(currentTime, effectiveDuration)}
+                onChange={(e) => onSeek(parseFloat(e.target.value))}
+                aria-label="재생 위치 이동"
+                className="w-full cursor-pointer accent-[#AC7D55]"
+              />
+              <div className="mt-1 flex items-center justify-between font-mono-tabular text-[11px] text-[#DCC3A3]">
+                <span>{formatAudioClock(currentTime)}</span>
+                <span>{formatAudioClock(duration)}</span>
+              </div>
+            </div>
+
+            {/* Playback & Repeat & Lyrics Controls */}
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onPrevTrack}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-sm border border-[#5E4132] bg-[#241711] text-[#F8EEDD] transition-colors hover:border-[#AC7D55]"
+                aria-label="이전 곡"
+                title="이전 곡"
+              >
+                <SkipBack className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onTogglePlay}
+                className="inline-flex h-10 items-center gap-2 rounded-sm bg-[#AC7D55] px-5 text-xs font-bold text-[#1A100C] transition-colors hover:bg-[#BE8F67]"
+              >
+                {isPlaying ? (
+                  <>
+                    <Pause className="h-4 w-4" />
+                    <span>일시정지</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-4 w-4" />
+                    <span>노래 재생하기</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onNextTrack}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-sm border border-[#5E4132] bg-[#241711] text-[#F8EEDD] transition-colors hover:border-[#AC7D55]"
+                aria-label="다음 곡"
+                title="다음 곡"
+              >
+                <SkipForward className="h-4 w-4" />
+              </button>
+
+              {/* Repeat Mode Toggle: 전체 반복 vs 1곡 반복 */}
+              <button
+                type="button"
+                onClick={onToggleRepeatMode}
+                className={`inline-flex h-10 items-center gap-1.5 rounded-sm border px-3 text-xs font-semibold transition-colors ${
+                  repeatMode === 'one'
+                    ? 'border-[#F5DFA4] bg-[#713D16] text-[#F8EEDD]'
+                    : 'border-[#5E4132] bg-[#241711] text-[#DCC3A3] hover:border-[#AC7D55]'
+                }`}
+                aria-label={repeatMode === 'one' ? '1곡 반복 중 (클릭 시 전체 반복)' : '전체 반복 중 (클릭 시 1곡 반복)'}
+              >
+                {repeatMode === 'one' ? (
+                  <>
+                    <Repeat1 className="h-4 w-4 text-[#F5DFA4]" />
+                    <span>1곡 반복</span>
+                  </>
+                ) : (
+                  <>
+                    <Repeat className="h-4 w-4 text-[#AC7D55]" />
+                    <span>전체 반복</span>
+                  </>
+                )}
+              </button>
+
+              {/* Lyrics Panel Toggle */}
+              <button
+                type="button"
+                onClick={() => setShowLyrics((prev) => !prev)}
+                className={`inline-flex h-10 items-center gap-1.5 rounded-sm border px-3 text-xs font-semibold transition-colors ${
+                  showLyrics
+                    ? 'border-[#AC7D55] bg-[#566B50] text-[#F8EEDD]'
+                    : 'border-[#5E4132] bg-[#241711] text-[#DCC3A3] hover:border-[#AC7D55]'
+                }`}
+              >
+                <FileText className="h-4 w-4" />
+                <span>{showLyrics ? '가사 닫기' : '가사 보기'}</span>
+              </button>
+
+              <label className="ml-auto flex items-center gap-2 text-xs text-[#DCC3A3]">
+                <Volume2 className="h-4 w-4" />
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={volume}
+                  onChange={(e) => onChangeVolume(parseFloat(e.target.value))}
+                  aria-label="볼륨 조절"
+                  className="w-24 accent-[#AC7D55]"
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Synced Lyrics Viewer + Playlist Grid */}
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Lyrics Column */}
+        {showLyrics && (
+          <section className="rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-5 lg:col-span-6 dark:border-[#4A3226] dark:bg-[#241711]">
+            <div className="flex items-center justify-between border-b border-[#DCC3A3] pb-3 dark:border-[#4A3226]">
+              <div>
+                <p className="font-pixel text-[11px] font-bold text-[#713D16] dark:text-[#AC7D55]">
+                  {activeTrack.lyrics.length > 0 ? 'SYNCED LYRICS · 가사 보기' : 'LYRICS · 일반 가사'}
+                </p>
+                <h2 className="mt-0.5 text-sm font-bold text-[#302019] dark:text-[#F8EEDD]">
+                  {activeTrack.title} ({activeTrack.character})
+                </h2>
+              </div>
+              <span className="text-[11px] text-[#713D16]/75 dark:text-[#DCC3A3]/75">
+                {activeTrack.lyrics.length > 0 ? '가사 클릭 시 해당 구간 이동' : '텍스트 가사'}
+              </span>
+            </div>
+
+            <div className="mt-3 max-h-[380px] space-y-1.5 overflow-y-auto pr-1">
+              {activeTrack.lyrics.length > 0 ? (
+                activeTrack.lyrics.map(([ts, orig, ko], idx) => {
+                  const isActive = idx === activeLyricIndex;
+                  return (
+                    <button
+                      key={`${ts}-${idx}`}
+                      ref={isActive ? activeLyricRef : undefined}
+                      type="button"
+                      onClick={() => onSeek(ts)}
+                      className={`block w-full rounded-xs border px-3 py-2 text-left transition-colors ${
+                        isActive
+                          ? 'border-[#713D16] bg-[#F3E6D0] dark:border-[#AC7D55] dark:bg-[#3A251B]'
+                          : 'border-transparent hover:border-[#DCC3A3] hover:bg-[#F8EEDD] dark:hover:border-[#4A3226] dark:hover:bg-[#1B110C]'
+                      }`}
+                    >
+                      <div className="flex items-baseline justify-between gap-2">
+                        <p
+                          className={`text-xs font-semibold ${
+                            isActive
+                              ? 'text-[#713D16] dark:text-[#F5DFA4]'
+                              : 'text-[#302019] dark:text-[#F8EEDD]'
+                          }`}
+                        >
+                          {orig}
+                        </p>
+                        <span className="shrink-0 font-mono-tabular text-[10px] text-[#713D16]/65 dark:text-[#DCC3A3]/65">
+                          {formatAudioClock(ts)}
+                        </span>
+                      </div>
+                      <p
+                        className={`mt-0.5 text-xs ${
+                          isActive
+                            ? 'font-medium text-[#302019] dark:text-[#F8EEDD]'
+                            : 'text-[#302019]/75 dark:text-[#DCC3A3]/80'
+                        }`}
+                      >
+                        {ko}
+                      </p>
+                    </button>
+                  );
+                })
+              ) : activeTrack.plainLyrics || activeTrack.koreanLyrics ? (
+                <div className="space-y-4 p-2 text-xs leading-relaxed">
+                  {activeTrack.plainLyrics && (
+                    <div>
+                      <p className="font-semibold text-[#713D16] dark:text-[#AC7D55]">원문 가사</p>
+                      <p className="mt-1 whitespace-pre-line text-[#302019] dark:text-[#F8EEDD]">
+                        {activeTrack.plainLyrics}
+                      </p>
+                    </div>
+                  )}
+                  {activeTrack.koreanLyrics && (
+                    <div>
+                      <p className="font-semibold text-[#566B50] dark:text-[#96B78B]">한국어 번역</p>
+                      <p className="mt-1 whitespace-pre-line text-[#302019]/85 dark:text-[#DCC3A3]">
+                        {activeTrack.koreanLyrics}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="p-4 text-center text-xs text-[#713D16]/75 dark:text-[#DCC3A3]/75">
+                  등록된 가사가 없습니다.
+                </p>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* Tracklist Column */}
+        <section
+          className={`space-y-3 ${showLyrics ? 'lg:col-span-6' : 'lg:col-span-12'}`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-pixel text-sm font-bold text-[#713D16] dark:text-[#AC7D55]">
+              PLAYLIST · 전체 OST ({filteredTracks.length}곡)
+            </h2>
+            <div className="flex flex-wrap items-center gap-1 rounded-sm border border-[#DCC3A3] bg-[#F3E6D0] p-1 dark:border-[#4A3226] dark:bg-[#241711]">
+              {projects.map((proj) => (
+                <button
+                  key={proj}
+                  type="button"
+                  onClick={() => setProjectFilter(proj)}
+                  className={`rounded-xs px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                    projectFilter === proj
+                      ? 'bg-[#713D16] text-[#F8EEDD] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                      : 'text-[#302019]/75 hover:text-[#302019] dark:text-[#DCC3A3]'
+                  }`}
+                >
+                  {proj === 'ALL' ? `전체 (${tracks.length})` : proj}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="max-h-[380px] space-y-2 overflow-y-auto pr-1">
+            {filteredTracks.map((track) => {
+              const isCurrent = track.id === activeTrack.id;
+              return (
+                <button
+                  key={track.id}
+                  type="button"
+                  onClick={() => onSelectTrack(track.id)}
+                  className={`flex w-full items-center justify-between gap-3 rounded-sm border p-3.5 text-left transition-colors ${
+                    isCurrent
+                      ? 'border-[#713D16] bg-[#F3E6D0] dark:border-[#AC7D55] dark:bg-[#2F1E16]'
+                      : 'border-[#DCC3A3] bg-[#FBF5EA] hover:border-[#AC7D55] dark:border-[#4A3226] dark:bg-[#241711]'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#713D16] dark:text-[#AC7D55]">
+                      <span className="font-mono-tabular font-semibold">{track.trackNo}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-semibold">{track.project}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {track.artist || track.character}
+                        {track.latin ? ` (${track.latin})` : ''}
+                      </span>
+                    </div>
+                    <h3 className="mt-0.5 truncate font-pixel text-base font-bold text-[#302019] dark:text-[#F8EEDD]">
+                      {track.title}
+                    </h3>
+                  </div>
+
+                  <span
+                    className={`shrink-0 rounded-sm border px-2.5 py-1 text-[11px] font-semibold ${
+                      isCurrent && isPlaying
+                        ? 'border-[#566B50] bg-[#566B50] text-[#F8EEDD]'
+                        : 'border-[#713D16] text-[#713D16] dark:border-[#AC7D55] dark:text-[#F8EEDD]'
+                    }`}
+                  >
+                    {isCurrent && isPlaying ? '재생 중' : isCurrent ? '선택됨' : '재생'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};
+
+interface AboutUsPageProps {
+  brand: SiteBrandConfig;
+  faqs: FaqItem[];
+  assets: Record<string, AssetSlot>;
+}
+
+export const AboutUsPage: React.FC<AboutUsPageProps> = ({brand, faqs, assets}) => {
+  const [openFaqId, setOpenFaqId] = useState<string>(faqs[0]?.id ?? '');
+  const pixelSlots = Object.values(assets).filter(
+    (a) => a.layer === 'object' || a.layer === 'furniture'
+  );
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-12 px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
+      {/* Studio Overview */}
+      <section className="grid grid-cols-1 items-center gap-8 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-6 sm:p-8 md:grid-cols-12 dark:border-[#4A3226] dark:bg-[#241711]">
+        <div className="flex flex-col items-center justify-center rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-6 md:col-span-4 dark:border-[#4A3226] dark:bg-[#1B110C]">
+          <SafeImage
+            src={assets.mascotIdle?.src}
+            alt="오너 바리스타 쥐 마스코트"
+            fallbackTitle={brand.brandName}
+            pixelArt
+            className="h-44 w-44 rounded-sm object-contain"
+          />
+          <div className="mt-4 flex items-center gap-2">
+            <BrandLogoEmblem src={assets.brandLogo?.src} sizeClass="h-8 w-8" />
+            <div className="text-left">
+              <p className="font-pixel text-sm font-bold text-[#713D16] dark:text-[#AC7D55]">
+                {brand.creatorRoleLabel}
+              </p>
+              <p className="text-[11px] text-[#302019]/75 dark:text-[#DCC3A3]/80">
+                {brand.subBrand} · {brand.establishedYear}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="md:col-span-8">
+          <p className="font-pixel text-xs font-semibold tracking-wider text-[#566B50] dark:text-[#96B78B]">
+            ABOUT US · {brand.subBrand}
+          </p>
+          <h1 className="mt-1 font-pixel text-3xl font-bold text-[#302019] dark:text-[#F8EEDD]">
+            {brand.logoLineOne} {brand.logoLineTwo}
+          </h1>
+          <p className="mt-1 font-pixel text-base text-[#713D16] dark:text-[#AC7D55]">
+            {brand.slogan}
+          </p>
+          <p className="mt-4 text-[15px] leading-relaxed text-[#302019]/90 dark:text-[#DCC3A3]">
+            {brand.profileBio ||
+              'UNMIND COFFEE는 AI 캐릭터챗과 스토리챗을 제작하는 창작 스튜디오이자, 손님들이 작품의 세계관과 분위기를 커피 한 잔처럼 음미할 수 있도록 만든 공식 카페 홈페이지입니다.'}
+          </p>
+          <p className="mt-3 text-sm leading-relaxed text-[#302019]/80 dark:text-[#DCC3A3]/85">
+            운영과 제작은 1인 {brand.creatorRoleLabel}가 담당하며, 모든 작품은 주요 활동 플랫폼인 {brand.platformName}에서 만나보실 수 있습니다.
+          </p>
+
+          <div className="mt-6 flex flex-wrap items-center gap-3">
+            <a
+              href={brand.platformUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 rounded-sm bg-[#713D16] px-5 py-2.5 text-xs font-semibold text-[#F8EEDD] transition-colors hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C]"
+            >
+              <span>{brand.platformName} 플랫폼 이동</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+            {(brand.socialLinks ?? [])
+              .filter((soc) => soc.label.trim() && soc.url.trim())
+              .map((soc) => (
+                <a
+                  key={soc.id}
+                  href={soc.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-sm border border-[#713D16] bg-[#F8EEDD] px-4 py-2.5 text-xs font-semibold text-[#713D16] transition-colors hover:bg-[#F3E6D0] dark:border-[#AC7D55] dark:bg-[#1B110C] dark:text-[#F5DFA4]"
+                >
+                  <span>{soc.label}</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              ))}
+          </div>
+        </div>
+      </section>
+
+      {/* FAQ Accordion */}
+      <section>
+        <div className="border-b border-[#DCC3A3] pb-4 dark:border-[#4A3226]">
+          <p className="font-pixel text-xs font-semibold text-[#713D16] dark:text-[#AC7D55]">
+            FREQUENTLY ASKED QUESTIONS
+          </p>
+          <h2 className="mt-1 text-2xl font-bold text-[#302019] dark:text-[#F8EEDD]">
+            자주 묻는 질문
+          </h2>
+        </div>
+
+        <div className="mt-6 space-y-3">
+          {faqs.map((faq) => {
+            const isOpen = openFaqId === faq.id;
+            return (
+              <div
+                key={faq.id}
+                className="rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] dark:border-[#4A3226] dark:bg-[#241711]"
+              >
+                <button
+                  type="button"
+                  onClick={() => setOpenFaqId(isOpen ? '' : faq.id)}
+                  className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left"
+                  aria-expanded={isOpen}
+                >
+                  <span className="text-sm font-bold text-[#302019] dark:text-[#F8EEDD]">
+                    {faq.question}
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 text-[#713D16] transition-transform dark:text-[#AC7D55] ${
+                      isOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+                {isOpen && (
+                  <div className="border-t border-[#DCC3A3]/70 px-5 py-4 text-sm leading-relaxed text-[#302019]/85 dark:border-[#4A3226] dark:text-[#DCC3A3]">
+                    {faq.answer}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Replaceable Pixel Props Inventory */}
+      <section>
+        <div className="border-b border-[#DCC3A3] pb-4 dark:border-[#4A3226]">
+          <p className="font-pixel text-xs font-semibold text-[#566B50] dark:text-[#96B78B]">
+            PIXEL ART PROPS INVENTORY
+          </p>
+          <h2 className="mt-1 text-xl font-bold text-[#302019] dark:text-[#F8EEDD]">
+            카페 도트 가구 · 소품 인벤토리 ({pixelSlots.length}종)
+          </h2>
+        </div>
+        <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+          {pixelSlots.map((slot) => (
+            <div
+              key={slot.key}
+              className="flex flex-col items-center rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-4 text-center dark:border-[#4A3226] dark:bg-[#241711]"
+            >
+              <PixelSpriteByType src={slot.src} className="h-10 w-10" />
+              <p className="mt-3 text-xs font-semibold text-[#302019] dark:text-[#F8EEDD]">
+                {slot.label}
+              </p>
+              <p className="mt-1 w-full truncate font-mono-tabular text-[10px] text-[#566B50] dark:text-[#96B78B]">
+                {slot.src ? '등록됨' : slot.recommendedPath}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+};

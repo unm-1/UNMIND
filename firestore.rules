@@ -1,0 +1,401 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Minimal database-level primitives to keep rule compilation complexity low
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Strictly UID + role == 'admin' verification on admins/{uid}
+    function isAdmin() {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        ('role' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Health check document for client SDK startup connection test
+    match /test/connection {
+      allow get: if true;
+      allow list, create, update, delete: if false;
+    }
+
+    // Admin UID directory: signed-in user may only check their own UID doc; zero client writes
+    match /admins/{uid} {
+      allow get: if request.auth != null && isValidId(uid) && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+
+    // Public configuration documents ('brand', 'environment', 'site_settings', 'assets_registry')
+    match /public_config/{docId} {
+      function isValidPublicConfig(data) {
+        return data.keys().hasAll(['configType', 'payload', 'updatedAt']) &&
+          data.keys().hasOnly(['configType', 'payload', 'updatedBy', 'updatedAt']) &&
+          data.configType is string &&
+          data.configType == docId &&
+          data.configType in ['brand', 'environment', 'site_settings', 'assets_registry'] &&
+          data.payload is map &&
+          (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+          data.updatedAt == request.time;
+      }
+
+      allow get: if isValidId(docId) && docId in ['brand', 'environment', 'site_settings', 'assets_registry'];
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(docId) && isValidPublicConfig(request.resource.data);
+      allow update: if isAdmin() && isValidId(docId) && isValidPublicConfig(request.resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['payload', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Works catalog
+    match /works/{workId} {
+      function isValidWork(data) {
+        return data.keys().hasAll([
+            'id', 'code', 'title', 'koreanTitle', 'subtitle', 'category', 'genre',
+            'format', 'roastLevel', 'tastingNotes', 'releasedAt', 'isPublic',
+            'sortOrder', 'coverAssetKey', 'summary', 'pairingDrink',
+            'platformLabel', 'externalUrl', 'flavor', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'code', 'title', 'koreanTitle', 'subtitle', 'seriesName',
+            'category', 'genre', 'format', 'roastLevel', 'tastingNotes', 'tags',
+            'releasedAt', 'isNew', 'isFeatured', 'isPublic', 'sortOrder',
+            'coverAssetKey', 'thumbnailUrl', 'summary', 'pairingDrink',
+            'platformLabel', 'externalUrl', 'flavor', 'createdAt', 'updatedAt'
+          ]) &&
+          data.id is string && data.id == workId && data.id.size() <= 128 &&
+          data.code is string && data.code.size() >= 1 && data.code.size() <= 32 &&
+          data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+          data.koreanTitle is string && data.koreanTitle.size() <= 120 &&
+          data.subtitle is string && data.subtitle.size() <= 200 &&
+          (!('seriesName' in data) || (data.seriesName is string && data.seriesName.size() <= 120)) &&
+          data.category in ['signature', 'seasonal', 'single'] &&
+          data.genre is string && data.genre.size() <= 120 &&
+          data.format is string && data.format.size() <= 64 &&
+          data.roastLevel is string && data.roastLevel.size() <= 80 &&
+          data.tastingNotes is list && data.tastingNotes.size() <= 10 &&
+          (data.tastingNotes.size() == 0 || (data.tastingNotes[0] is string && data.tastingNotes[0].size() <= 64)) &&
+          (!('tags' in data) || (data.tags is list && data.tags.size() <= 12 && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40)))) &&
+          data.releasedAt is string && data.releasedAt.size() <= 32 &&
+          (!('isNew' in data) || data.isNew is bool) &&
+          (!('isFeatured' in data) || data.isFeatured is bool) &&
+          data.isPublic is bool &&
+          data.sortOrder is number &&
+          data.coverAssetKey is string && data.coverAssetKey.size() <= 80 &&
+          (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 512)) &&
+          data.summary is string && data.summary.size() <= 2000 &&
+          data.pairingDrink is string && data.pairingDrink.size() <= 200 &&
+          data.platformLabel is string && data.platformLabel.size() <= 120 &&
+          data.externalUrl is string && data.externalUrl.size() <= 512 &&
+          data.flavor is map &&
+          data.flavor.keys().hasAll(['sweetness', 'tension', 'darkness', 'immersion']) &&
+          data.flavor.keys().hasOnly(['sweetness', 'tension', 'darkness', 'immersion']) &&
+          data.flavor.sweetness is number && data.flavor.sweetness >= 1 && data.flavor.sweetness <= 5 &&
+          data.flavor.tension is number && data.flavor.tension >= 1 && data.flavor.tension <= 5 &&
+          data.flavor.darkness is number && data.flavor.darkness >= 1 && data.flavor.darkness <= 5 &&
+          data.flavor.immersion is number && data.flavor.immersion >= 1 && data.flavor.immersion <= 5 &&
+          data.updatedAt == request.time;
+      }
+
+      allow get: if isValidId(workId) && (resource.data.isPublic == true || isAdmin());
+      allow list: if resource.data.isPublic == true || isAdmin();
+      allow create: if isAdmin() && isValidId(workId) && isValidWork(request.resource.data) &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() && isValidId(workId) && isValidWork(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin() && isValidId(workId);
+    }
+
+    // Roasting upcoming works
+    match /roasting/{roastId} {
+      function isValidRoasting(data) {
+        return data.keys().hasAll([
+            'id', 'code', 'workingTitle', 'genre', 'stage', 'progress',
+            'targetRelease', 'beanOrigin', 'previewNote', 'isPublic',
+            'sortOrder', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'code', 'workingTitle', 'genre', 'stage', 'progress',
+            'targetRelease', 'beanOrigin', 'previewNote', 'isPublic',
+            'sortOrder', 'createdAt', 'updatedAt'
+          ]) &&
+          data.id is string && data.id == roastId && data.id.size() <= 128 &&
+          data.code is string && data.code.size() <= 32 &&
+          data.workingTitle is string && data.workingTitle.size() >= 1 && data.workingTitle.size() <= 160 &&
+          data.genre is string && data.genre.size() <= 120 &&
+          data.stage is string && data.stage.size() <= 48 &&
+          data.progress is number && data.progress >= 0 && data.progress <= 100 &&
+          data.targetRelease is string && data.targetRelease.size() <= 64 &&
+          data.beanOrigin is string && data.beanOrigin.size() <= 120 &&
+          data.previewNote is string && data.previewNote.size() <= 1500 &&
+          data.isPublic is bool &&
+          data.sortOrder is number &&
+          data.updatedAt == request.time;
+      }
+
+      allow get: if isValidId(roastId) && (resource.data.isPublic == true || isAdmin());
+      allow list: if resource.data.isPublic == true || isAdmin();
+      allow create: if isAdmin() && isValidId(roastId) && isValidRoasting(request.resource.data) &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() && isValidId(roastId) && isValidRoasting(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin() && isValidId(roastId);
+    }
+
+    // Barista notes
+    match /notes/{noteId} {
+      function isValidNote(data) {
+        return data.keys().hasAll([
+            'id', 'number', 'title', 'category', 'publishedAt', 'readTime',
+            'excerpt', 'paragraphs', 'isPublic', 'sortOrder', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'number', 'title', 'category', 'publishedAt', 'readTime',
+            'relatedWork', 'excerpt', 'paragraphs', 'isPublic', 'sortOrder',
+            'createdAt', 'updatedAt'
+          ]) &&
+          data.id is string && data.id == noteId && data.id.size() <= 128 &&
+          data.number is string && data.number.size() <= 32 &&
+          data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+          data.category is string && data.category.size() <= 48 &&
+          data.publishedAt is string && data.publishedAt.size() <= 32 &&
+          data.readTime is string && data.readTime.size() <= 32 &&
+          (!('relatedWork' in data) || (data.relatedWork is string && data.relatedWork.size() <= 120)) &&
+          data.excerpt is string && data.excerpt.size() <= 600 &&
+          data.paragraphs is list && data.paragraphs.size() <= 40 &&
+          (data.paragraphs.size() == 0 || (data.paragraphs[0] is string && data.paragraphs[0].size() <= 3000)) &&
+          data.isPublic is bool &&
+          data.sortOrder is number &&
+          data.updatedAt == request.time;
+      }
+
+      allow get: if isValidId(noteId) && (resource.data.isPublic == true || isAdmin());
+      allow list: if resource.data.isPublic == true || isAdmin();
+      allow create: if isAdmin() && isValidId(noteId) && isValidNote(request.resource.data) &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() && isValidId(noteId) && isValidNote(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin() && isValidId(noteId);
+    }
+
+    // Update receipts
+    match /receipts/{receiptId} {
+      function isValidReceipt(data) {
+        return data.keys().hasAll([
+            'id', 'receiptNo', 'workId', 'workTitle', 'version', 'updatedAtText',
+            'barista', 'items', 'footerNote', 'isPublic', 'sortOrder', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'receiptNo', 'workId', 'workTitle', 'version', 'updatedAtText',
+            'barista', 'items', 'footerNote', 'isPublic', 'sortOrder', 'createdAt', 'updatedAt'
+          ]) &&
+          data.id is string && data.id == receiptId && data.id.size() <= 128 &&
+          data.receiptNo is string && data.receiptNo.size() <= 48 &&
+          data.workId is string && data.workId.size() <= 128 &&
+          data.workTitle is string && data.workTitle.size() >= 1 && data.workTitle.size() <= 120 &&
+          data.version is string && data.version.size() <= 32 &&
+          data.updatedAtText is string && data.updatedAtText.size() <= 32 &&
+          data.barista is string && data.barista.size() <= 64 &&
+          data.items is list && data.items.size() <= 25 &&
+          (data.items.size() == 0 || data.items[0] is map) &&
+          data.footerNote is string && data.footerNote.size() <= 240 &&
+          data.isPublic is bool &&
+          data.sortOrder is number &&
+          data.updatedAt == request.time;
+      }
+
+      allow get: if isValidId(receiptId) && (resource.data.isPublic == true || isAdmin());
+      allow list: if resource.data.isPublic == true || isAdmin();
+      allow create: if isAdmin() && isValidId(receiptId) && isValidReceipt(request.resource.data) &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() && isValidId(receiptId) && isValidReceipt(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin() && isValidId(receiptId);
+    }
+
+    // Notice board & moderated board posts
+    match /notices/{noticeId} {
+      function isValidNotice(data) {
+        return data.keys().hasAll([
+            'id', 'pinCode', 'category', 'title', 'publishedAt', 'isPinned',
+            'isPublic', 'sortOrder', 'content', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'pinCode', 'category', 'title', 'publishedAt', 'isPinned',
+            'isPublic', 'sortOrder', 'content', 'authorName', 'isVisitorPost',
+            'createdAt', 'updatedAt'
+          ]) &&
+          data.id is string && data.id == noticeId && data.id.size() <= 128 &&
+          data.pinCode is string && data.pinCode.size() <= 32 &&
+          data.category is string && data.category.size() <= 48 &&
+          data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+          data.publishedAt is string && data.publishedAt.size() <= 32 &&
+          data.isPinned is bool &&
+          data.isPublic is bool &&
+          data.sortOrder is number &&
+          data.content is string && data.content.size() <= 4000 &&
+          (!('authorName' in data) || (data.authorName is string && data.authorName.size() <= 64)) &&
+          (!('isVisitorPost' in data) || data.isVisitorPost is bool) &&
+          data.updatedAt == request.time;
+      }
+
+      allow get: if isValidId(noticeId) && (resource.data.isPublic == true || isAdmin());
+      allow list: if resource.data.isPublic == true || isAdmin();
+      allow create: if isAdmin() && isValidId(noticeId) && isValidNotice(request.resource.data) &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() && isValidId(noticeId) && isValidNotice(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin() && isValidId(noticeId);
+    }
+
+    // Radio OST tracks & synced lyrics
+    match /radio_tracks/{trackId} {
+      function isValidRadioTrack(data) {
+        return data.keys().hasAll([
+            'id', 'trackNo', 'project', 'character', 'title', 'url',
+            'syncedLyrics', 'isPublic', 'sortOrder', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'trackNo', 'project', 'workId', 'character', 'latin', 'title',
+            'artist', 'coverUrl', 'url', 'plainLyrics', 'koreanLyrics',
+            'syncedLyrics', 'isPublic', 'sortOrder', 'createdAt', 'updatedAt'
+          ]) &&
+          data.id is string && data.id == trackId && data.id.size() <= 128 &&
+          data.trackNo is string && data.trackNo.size() <= 32 &&
+          data.project is string && data.project.size() <= 120 &&
+          (!('workId' in data) || (data.workId is string && data.workId.size() <= 128)) &&
+          data.character is string && data.character.size() <= 120 &&
+          (!('latin' in data) || (data.latin is string && data.latin.size() <= 120)) &&
+          data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+          (!('artist' in data) || (data.artist is string && data.artist.size() <= 120)) &&
+          (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 512)) &&
+          data.url is string && data.url.size() >= 1 && data.url.size() <= 512 &&
+          (!('plainLyrics' in data) || (data.plainLyrics is string && data.plainLyrics.size() <= 12000)) &&
+          (!('koreanLyrics' in data) || (data.koreanLyrics is string && data.koreanLyrics.size() <= 12000)) &&
+          data.syncedLyrics is list && data.syncedLyrics.size() <= 400 &&
+          (data.syncedLyrics.size() == 0 || data.syncedLyrics[0] is map) &&
+          data.isPublic is bool &&
+          data.sortOrder is number &&
+          data.updatedAt == request.time;
+      }
+
+      allow get: if isValidId(trackId) && (resource.data.isPublic == true || isAdmin());
+      allow list: if resource.data.isPublic == true || isAdmin();
+      allow create: if isAdmin() && isValidId(trackId) && isValidRadioTrack(request.resource.data) &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() && isValidId(trackId) && isValidRadioTrack(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin() && isValidId(trackId);
+    }
+
+    // Anonymous letters: strictly private. Direct client visitor writes are BLOCKED.
+    match /letters/{letterId} {
+      function isValidLetterUpdate(data) {
+        return data.keys().hasAll([
+            'id', 'nickname', 'topic', 'message', 'status', 'isStarred', 'source', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'nickname', 'topic', 'message', 'status', 'isStarred', 'senderHash', 'source', 'createdAt', 'updatedAt'
+          ]) &&
+          data.id is string && data.id == letterId && data.id.size() <= 128 &&
+          data.nickname is string && data.nickname.size() <= 32 &&
+          data.topic is string && data.topic.size() <= 48 &&
+          data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+          data.status in ['unread', 'read', 'archived', 'trash'] &&
+          data.isStarred is bool &&
+          (!('senderHash' in data) || (data.senderHash is string && data.senderHash.size() <= 64)) &&
+          data.source in ['server-api', 'backup-restore'] &&
+          data.updatedAt == request.time;
+      }
+
+      allow get: if isAdmin() && isValidId(letterId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(letterId) && isValidLetterUpdate(request.resource.data) &&
+        request.resource.data.source == 'backup-restore' &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() && isValidId(letterId) && isValidLetterUpdate(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'isStarred', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(letterId);
+    }
+
+    // Private configuration ('letter_policy')
+    match /private_config/{docId} {
+      function isValidLetterPolicy(data) {
+        return data.keys().hasAll([
+            'acceptingLetters', 'intervalSeconds', 'dailyPerIpLimit',
+            'dailyGlobalLimit', 'retentionDays', 'forbiddenNotice', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'acceptingLetters', 'intervalSeconds', 'dailyPerIpLimit',
+            'dailyGlobalLimit', 'retentionDays', 'forbiddenNotice', 'updatedAt'
+          ]) &&
+          data.acceptingLetters is bool &&
+          data.intervalSeconds is number && data.intervalSeconds >= 5 && data.intervalSeconds <= 86400 &&
+          data.dailyPerIpLimit is number && data.dailyPerIpLimit >= 1 && data.dailyPerIpLimit <= 100 &&
+          data.dailyGlobalLimit is number && data.dailyGlobalLimit >= 1 && data.dailyGlobalLimit <= 10000 &&
+          data.retentionDays is number && data.retentionDays >= 1 && data.retentionDays <= 30 &&
+          data.forbiddenNotice is string && data.forbiddenNotice.size() <= 600 &&
+          data.updatedAt == request.time;
+      }
+
+      allow get: if isAdmin() && isValidId(docId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(docId) && docId == 'letter_policy' && isValidLetterPolicy(request.resource.data);
+      allow update: if isAdmin() && isValidId(docId) && docId == 'letter_policy' && isValidLetterPolicy(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Rate limit logs: strictly server-written, short-lived, admin can inspect & purge expired docs
+    match /rate_limits/{bucketId} {
+      allow get: if isAdmin() && isValidId(bucketId);
+      allow list: if isAdmin();
+      allow create, update: if false;
+      allow delete: if isAdmin() && isValidId(bucketId);
+    }
+
+    // Admin audit trail (append-only for admins)
+    match /audit_logs/{logId} {
+      function isValidAuditLog(data) {
+        return data.keys().hasAll(['id', 'actorUid', 'action', 'targetType', 'targetTitle', 'createdAt']) &&
+          data.keys().hasOnly(['id', 'actorUid', 'action', 'targetType', 'targetTitle', 'createdAt']) &&
+          data.id is string && data.id == logId && data.id.size() <= 128 &&
+          data.actorUid is string && data.actorUid == request.auth.uid && data.actorUid.size() <= 128 &&
+          data.action is string && data.action.size() <= 48 &&
+          data.targetType is string && data.targetType.size() <= 48 &&
+          data.targetTitle is string && data.targetTitle.size() <= 160 &&
+          data.createdAt == request.time;
+      }
+
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(logId) && isValidAuditLog(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // One-time migration marker (write-once seeded == true sentinel; prevents duplicate seeding or overwrite)
+    match /meta/{docId} {
+      function isValidMetaState(data) {
+        return data.keys().hasAll(['seeded', 'version', 'seededByUid', 'seededAt']) &&
+          data.keys().hasOnly(['seeded', 'version', 'seededByUid', 'seededAt']) &&
+          data.seeded is bool && data.seeded == true &&
+          data.version is number && data.version >= 1 &&
+          data.seededByUid is string && data.seededByUid == request.auth.uid && data.seededByUid.size() <= 128 &&
+          data.seededAt == request.time;
+      }
+
+      allow get: if isAdmin() && isValidId(docId);
+      allow list: if false;
+      allow create: if isAdmin() && isValidId(docId) && docId == 'migration' && isValidMetaState(request.resource.data);
+      allow update: if isAdmin() && isValidId(docId) && docId == 'migration' && isValidMetaState(request.resource.data) &&
+        resource.data.seeded == true && request.resource.data.version > resource.data.version;
+      allow delete: if false;
+    }
+  }
+}

@@ -1,0 +1,629 @@
+import React, {useCallback, useRef, useState} from 'react';
+import {
+  DoorOpen,
+  ExternalLink,
+  MessageCircle,
+  Moon,
+  Pause,
+  Play,
+  Sun,
+} from 'lucide-react';
+import {resolveMouseExpressionSlot} from '../../data/assets';
+import {playCuteMouseSqueak, playCuteStepPop} from '../../services/soundEffects';
+import type {
+  AssetSlot,
+  MouseExpressionKey,
+  PageId,
+  RadioTrack,
+  SeasonType,
+  SiteBrandConfig,
+  TimeOfDay,
+} from '../../types/cafe';
+import {SafeImage} from '../common/SafeImage';
+import {
+  PixelCoffeeBeans,
+  PixelCoffeeMachine,
+  PixelDessertCase,
+  PixelLetterBox,
+  PixelMenuBoard,
+  PixelNoticeBoard,
+  PixelOpenSign,
+  PixelReceiptIcon,
+  PixelSeasonalDecor,
+  PixelStaffDoor,
+  PixelSteamingCup,
+  PixelTurntable,
+} from '../pixel/PixelSprites';
+import type {MenuBoardTab} from './CafeMenuBoardModal';
+import {BackgroundLayer} from './layers/BackgroundLayer';
+import {MascotLayer, type MouseStagePosition} from './layers/MascotLayer';
+import {ObjectsLayer} from './layers/ObjectsLayer';
+import {UiDecorationLayer} from './layers/UiDecorationLayer';
+
+export type CafeScene = 'exterior' | 'interior';
+
+interface BaristaDialogueEntry {
+  expression: MouseExpressionKey;
+  line: string;
+}
+
+const BARISTA_DIALOGUES: BaristaDialogueEntry[] = [
+  {
+    expression: 'smile',
+    line: '“어서 오세요! 주문하시겠어요? 저를 드래그하면 원하는 자리로 옮겨드릴 수 있어요!”',
+  },
+  {
+    expression: 'blush',
+    line: '“찍찍! 오늘 시그니처 라떼 거품이 유난히 포근하게 올라갔어요… 헤헤.”',
+  },
+  {
+    expression: 'surprised',
+    line: '“앗, 깜짝이야! 방금 신작 블렌드 로스팅 타이머가 울렸어요!”',
+  },
+  {
+    expression: 'worried',
+    line: '“후다닥! 잠깐만요 손님, 에스프레소 샷 빼느라 손이 두 개론 모자라요!”',
+  },
+  {
+    expression: 'confused',
+    line: '“음…? 영수증 용지가 어디 갔지… 아, 카운터 서랍에 넣어뒀었죠!”',
+  },
+  {
+    expression: 'skeptical',
+    line: '“잠깐만요 손님! 설마 STAFF ONLY 문 안쪽을 훔쳐보려는 건 아니죠…?”',
+  },
+  {
+    expression: 'tear',
+    line: '“찍찍… 단골 손님이 카페에 다시 찾아와 주셔서 너무 감동이에요!”',
+  },
+  {
+    expression: 'smile',
+    line: '“우편함에 편지를 넣어주시면 카페 마감 후에 소중히 읽어볼게요!”',
+  },
+];
+
+const SEASON_BUTTONS: Array<{id: SeasonType; label: string}> = [
+  {id: 'spring', label: '봄'},
+  {id: 'summer', label: '여름'},
+  {id: 'autumn', label: '가을'},
+  {id: 'winter', label: '겨울'},
+];
+
+const TIME_BUTTONS: Array<{
+  id: TimeOfDay;
+  label: string;
+  aria: string;
+  icon: 'morning' | 'evening';
+}> = [
+  {id: 'morning', label: '낮', aria: '낮(아침) 분위기 선택', icon: 'morning'},
+  {id: 'evening', label: '밤', aria: '밤(저녁) 분위기 선택', icon: 'evening'},
+];
+
+interface CafeGameWorldProps {
+  scene: CafeScene;
+  brand: SiteBrandConfig;
+  timeOfDay: TimeOfDay;
+  season: SeasonType;
+  assets: Record<string, AssetSlot>;
+  activeTrack?: RadioTrack;
+  isRadioPlaying: boolean;
+  weatherEffectsEnabled?: boolean;
+  animationsEnabled?: boolean;
+  onEnterCafe: () => void;
+  onExitCafe: () => void;
+  onOpenModal: (page: PageId, menuTab?: MenuBoardTab) => void;
+  onChangeTimeOfDay: (time: TimeOfDay) => void;
+  onChangeSeason: (season: SeasonType) => void;
+  onToggleRadio: () => void;
+}
+
+export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
+  scene,
+  brand,
+  timeOfDay,
+  season,
+  assets,
+  activeTrack,
+  isRadioPlaying,
+  weatherEffectsEnabled = true,
+  animationsEnabled = true,
+  onEnterCafe,
+  onExitCafe,
+  onOpenModal,
+  onChangeTimeOfDay,
+  onChangeSeason,
+  onToggleRadio,
+}) => {
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [isEntering, setIsEntering] = useState(false);
+  const [hoveredTip, setHoveredTip] = useState<string | null>(null);
+  const [speechPopupOpen, setSpeechPopupOpen] = useState(false);
+  const [dialogueIndex, setDialogueIndex] = useState(0);
+
+  // Mouse Barista position & touch-relocation state
+  const [mousePos, setMousePos] = useState<MouseStagePosition>({x: 38, y: 84.5});
+  const [mouseFacing, setMouseFacing] = useState<'left' | 'right'>('right');
+  const [hasManualMousePos, setHasManualMousePos] = useState(false);
+  const [isRelocatingMouse, setIsRelocatingMouse] = useState(false);
+
+  const currentDialogue = BARISTA_DIALOGUES[dialogueIndex] ?? BARISTA_DIALOGUES[0];
+  const activeMascotSlot = resolveMouseExpressionSlot(assets, currentDialogue.expression);
+
+  const mobileRooms: Array<{
+    id: string;
+    targetPage: PageId;
+    menuTab?: MenuBoardTab;
+    label: string;
+    subLabel: string;
+    icon: React.ReactNode;
+  }> = [
+    {
+      id: 'mob-menu',
+      targetPage: 'menu',
+      menuTab: 'all',
+      label: 'MENU BOARD',
+      subLabel: '전체·신작·예정',
+      icon: <PixelMenuBoard src={assets.objMenuBoard?.src} className="h-5 w-5" />,
+    },
+    {
+      id: 'mob-sig',
+      targetPage: 'menu',
+      menuTab: 'signature',
+      label: 'SIGNATURE',
+      subLabel: '대표 시리즈',
+      icon: <PixelCoffeeMachine src={assets.objCoffeeMachine?.src} className="h-5 w-5" />,
+    },
+    {
+      id: 'mob-sea',
+      targetPage: 'menu',
+      menuTab: 'seasonal',
+      label: 'SEASONAL',
+      subLabel: '신작 디저트',
+      icon: <PixelDessertCase src={assets.objDessertCase?.src} className="h-5 w-5" />,
+    },
+    {
+      id: 'mob-roast',
+      targetPage: 'roasting',
+      label: 'ROASTING',
+      subLabel: '예정작',
+      icon: <PixelCoffeeBeans src={assets.objRoaster?.src} className="h-5 w-5" />,
+    },
+    {
+      id: 'mob-note',
+      targetPage: 'note',
+      label: "BARISTA'S NOTE",
+      subLabel: '제작 일지',
+      icon: <PixelSteamingCup src={assets.objCoffeeSteam?.src} className="h-5 w-5" />,
+    },
+    {
+      id: 'mob-receipt',
+      targetPage: 'receipt',
+      label: 'RECEIPT',
+      subLabel: '업데이트',
+      icon: <PixelReceiptIcon src={assets.objReceiptPos?.src} className="h-5 w-5" />,
+    },
+    {
+      id: 'mob-radio',
+      targetPage: 'radio',
+      label: 'CAFÉ RADIO',
+      subLabel: '작품 OST',
+      icon: (
+        <PixelTurntable
+          src={assets.objTurntable?.src}
+          isPlaying={isRadioPlaying}
+          className="h-5 w-5"
+        />
+      ),
+    },
+    {
+      id: 'mob-letter',
+      targetPage: 'letter',
+      label: 'LETTER BOX',
+      subLabel: '익명 우편함',
+      icon: <PixelLetterBox src={assets.objLetterBox?.src} className="h-5 w-5" />,
+    },
+    {
+      id: 'mob-notice',
+      targetPage: 'notice',
+      label: 'NOTICE',
+      subLabel: '공지사항',
+      icon: <PixelNoticeBoard src={assets.objNoticeBoard?.src} className="h-5 w-5" />,
+    },
+    {
+      id: 'mob-about',
+      targetPage: 'about',
+      label: 'ABOUT US',
+      subLabel: '소개 · FAQ',
+      icon: (
+        <PixelOpenSign
+          src={assets.objSignboard?.src}
+          isOpen={brand.isOpen}
+          className="h-5 w-5"
+        />
+      ),
+    },
+    {
+      id: 'mob-staff',
+      targetPage: 'staff',
+      label: 'STAFF ONLY',
+      subLabel: '백오피스',
+      icon: <PixelStaffDoor src={assets.objStaffDoor?.src} className="h-5 w-5" />,
+    },
+  ];
+
+  const handleDoorEnter = () => {
+    setSpeechPopupOpen(false);
+    setIsRelocatingMouse(false);
+    setHoveredTip(null);
+    setIsEntering(true);
+    window.setTimeout(() => {
+      onEnterCafe();
+      setIsEntering(false);
+    }, 240);
+  };
+
+  const advanceDialogue = useCallback(() => {
+    setDialogueIndex((prev) => (prev + 1) % BARISTA_DIALOGUES.length);
+  }, []);
+
+  const handleBaristaTap = useCallback(() => {
+    advanceDialogue();
+    setSpeechPopupOpen(true);
+    setHoveredTip(null);
+  }, [advanceDialogue]);
+
+  const handleBottomPortraitOrTalk = () => {
+    if (scene === 'exterior') {
+      handleDoorEnter();
+      return;
+    }
+    playCuteMouseSqueak();
+    handleBaristaTap();
+  };
+
+  const handleMovePosition = useCallback(
+    (pos: MouseStagePosition, facing: 'left' | 'right', isManual: boolean) => {
+      setMousePos(pos);
+      setMouseFacing(facing);
+      if (isManual) {
+        setHasManualMousePos(true);
+      }
+    },
+    []
+  );
+
+  const handleStageRelocateClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isRelocatingMouse || !stageRef.current) return;
+    const rect = stageRef.current.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const rawX = ((e.clientX - rect.left) / rect.width) * 100;
+    const rawY = ((e.clientY - rect.top) / rect.height) * 100;
+    const clampedX = Math.max(6, Math.min(94, Math.round(rawX * 10) / 10));
+    const clampedY = Math.max(50, Math.min(94.5, Math.round(rawY * 10) / 10));
+
+    const nextFacing = clampedX < mousePos.x ? 'left' : 'right';
+    setMousePos({x: clampedX, y: clampedY});
+    setMouseFacing(nextFacing);
+    setHasManualMousePos(true);
+    setIsRelocatingMouse(false);
+    playCuteStepPop();
+    setHoveredTip('찍찍! 바리스타가 새로운 자리로 총총 이동했어요.');
+  };
+
+  const activeDialogue =
+    scene === 'exterior'
+      ? `어서 오세요! ${brand.brandName} 앞입니다. 출입문을 클릭해 입장하거나 메뉴 입간판·낮/밤·사계절 효과를 눌러보세요.`
+      : isRelocatingMouse
+        ? '이동할 카페 바닥 위치를 터치하거나 클릭해 주세요!'
+        : hoveredTip ||
+          '메뉴판·디저트·축음기·우편함을 누르거나, 쥐 바리스타를 터치·드래그해 자리를 옮겨보세요!';
+
+  const dialogueFrameSrc = assets.uiDialogueFrame?.src;
+
+  return (
+    <div className="flex flex-1 flex-col justify-between gap-3 px-3 py-3 sm:px-5 sm:py-4 lg:overflow-hidden">
+      {/* Main Layered Game Stage */}
+      <div className="mx-auto flex w-full max-w-[1220px] flex-1 flex-col justify-center">
+        <div
+          className={`relative mx-auto w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] shadow-xl transition-all duration-300 dark:border-[#AC7D55] ${
+            isEntering ? 'scale-[1.02] opacity-0' : 'scale-100 opacity-100'
+          }`}
+        >
+          <div ref={stageRef} className="relative aspect-video w-full select-none">
+            {/* Layer 1: Background & Scenery Layer */}
+            <BackgroundLayer
+              scene={scene}
+              timeOfDay={timeOfDay}
+              season={season}
+              brand={brand}
+              assets={assets}
+              weatherEffectsEnabled={weatherEffectsEnabled}
+              animationsEnabled={animationsEnabled}
+            />
+
+            {/* Layer 2: Furniture & Props Layer */}
+            <ObjectsLayer
+              scene={scene}
+              timeOfDay={timeOfDay}
+              season={season}
+              brand={brand}
+              assets={assets}
+              isRadioPlaying={isRadioPlaying}
+              animationsEnabled={animationsEnabled}
+              onEnterCafe={handleDoorEnter}
+              onOpenModal={onOpenModal}
+              onHoverTip={setHoveredTip}
+            />
+
+            {/* Layer 3: Expressive Touch-Movable Mouse Barista Layer */}
+            <MascotLayer
+              scene={scene}
+              stageRef={stageRef}
+              assets={assets}
+              expression={currentDialogue.expression}
+              speechPopupOpen={speechPopupOpen}
+              position={mousePos}
+              facing={mouseFacing}
+              hasManualPos={hasManualMousePos}
+              isRelocating={isRelocatingMouse}
+              onMovePosition={handleMovePosition}
+              onBaristaTap={handleBaristaTap}
+              onHoverTip={setHoveredTip}
+            />
+
+            {/* Optional Tap-to-Relocate Destination Overlay */}
+            {scene === 'interior' && isRelocatingMouse && (
+              <div
+                onClick={handleStageRelocateClick}
+                className="pointer-events-auto absolute inset-0 z-28 cursor-crosshair bg-[#1A100C]/20"
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setIsRelocatingMouse(false);
+                }}
+                aria-label="바리스타를 이동시킬 카페 위치 클릭"
+              >
+                <div className="pointer-events-none absolute inset-x-4 bottom-[6%] top-[50%] rounded-sm border-2 border-dashed border-[#F5DFA4]/80 bg-[#F5DFA4]/8" />
+              </div>
+            )}
+
+            {/* Layer 4: UI Decoration, Live Clock HUD & Speech Popup Layer */}
+            <UiDecorationLayer
+              scene={scene}
+              timeOfDay={timeOfDay}
+              season={season}
+              brand={brand}
+              assets={assets}
+              expression={currentDialogue.expression}
+              speechPopupOpen={speechPopupOpen}
+              speechText={currentDialogue.line}
+              isRelocatingMouse={isRelocatingMouse}
+              onCloseSpeech={() => setSpeechPopupOpen(false)}
+              onNextSpeech={() => {
+                playCuteMouseSqueak();
+                advanceDialogue();
+              }}
+              onStartRelocateMouse={() => {
+                playCuteStepPop();
+                setSpeechPopupOpen(false);
+                setIsRelocatingMouse(true);
+              }}
+              onCancelRelocateMouse={() => setIsRelocatingMouse(false)}
+              onOpenMenu={() => {
+                setSpeechPopupOpen(false);
+                onOpenModal('menu', 'all');
+              }}
+            />
+          </div>
+        </div>
+
+        {/* Mobile / Small-Tablet Touch Room Dock */}
+        {scene === 'interior' ? (
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 md:hidden">
+            {mobileRooms.map((spot) => (
+              <button
+                key={spot.id}
+                type="button"
+                onClick={() => onOpenModal(spot.targetPage, spot.menuTab)}
+                className="flex min-h-[50px] items-center gap-2.5 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 text-left transition-colors active:bg-[#F3E6D0] dark:border-[#4A3226] dark:bg-[#241711]"
+              >
+                <span className="shrink-0">{spot.icon}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-pixel text-[11px] font-bold text-[#302019] dark:text-[#F8EEDD]">
+                    {spot.label}
+                  </span>
+                  <span className="block truncate text-[10px] text-[#713D16] dark:text-[#DCC3A3]">
+                    {spot.subLabel}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-2.5 md:hidden">
+            <button
+              type="button"
+              onClick={handleDoorEnter}
+              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-sm bg-[#713D16] px-5 py-2.5 text-xs font-bold text-[#F8EEDD]"
+            >
+              <DoorOpen className="h-4 w-4" />
+              <span>카페 문 열고 입장하기</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenModal('menu', 'all')}
+              className="inline-flex min-h-[44px] items-center justify-center rounded-sm border border-[#713D16] bg-[#FBF5EA] px-4 py-2.5 text-xs font-semibold text-[#713D16] dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F8EEDD]"
+            >
+              메뉴판 미리보기
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Bottom UI Decoration Dialogue Box & Time/Season Controls */}
+      <div
+        className="relative mx-auto w-full max-w-[1220px] overflow-hidden rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-3 sm:px-4 sm:py-3 dark:border-[#4A3226] dark:bg-[#241711]"
+        style={
+          dialogueFrameSrc
+            ? {
+                backgroundImage: `url(${dialogueFrameSrc})`,
+                backgroundSize: '100% 100%',
+              }
+            : undefined
+        }
+      >
+        <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
+          {/* Mascot Portrait & Dialogue */}
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <button
+              type="button"
+              onClick={handleBottomPortraitOrTalk}
+              className="animate-mascot-bob flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-sm border border-[#713D16] bg-[#F8EEDD] p-0.5 dark:border-[#AC7D55] dark:bg-[#1B110C]"
+              aria-label="오너 쥐 바리스타 말 걸기"
+            >
+              <SafeImage
+                src={activeMascotSlot?.src}
+                alt="오너 바리스타 마스코트"
+                fallbackTitle="BARISTA"
+                pixelArt
+                className="h-full w-full object-contain"
+              />
+            </button>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 text-[11px] text-[#713D16] dark:text-[#AC7D55]">
+                <span className="font-pixel font-bold">{brand.creatorRoleLabel}</span>
+                <span aria-hidden="true">·</span>
+                <span className="truncate font-pixel">{brand.slogan}</span>
+              </div>
+              <p className="mt-0.5 text-xs font-medium leading-snug text-[#302019] sm:text-sm dark:text-[#F8EEDD]">
+                {activeDialogue}
+              </p>
+            </div>
+          </div>
+
+          {/* Right Bottom Controls: Scene Nav + Time (낮/밤) + Season (봄/여름/가을/겨울) + Radio */}
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {scene === 'exterior' ? (
+              <button
+                type="button"
+                onClick={handleDoorEnter}
+                className="inline-flex items-center gap-1.5 rounded-sm bg-[#713D16] px-4 py-2 text-xs font-semibold text-[#F8EEDD] transition-colors hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C]"
+              >
+                <DoorOpen className="h-3.5 w-3.5" />
+                <span>카페 입장하기</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleBottomPortraitOrTalk}
+                  className="inline-flex items-center gap-1.5 rounded-sm border border-[#713D16] bg-[#F3E6D0] px-3 py-2 text-xs font-semibold text-[#713D16] transition-colors hover:bg-[#EAD8BA] dark:border-[#AC7D55] dark:bg-[#302019] dark:text-[#F8EEDD]"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  <span>말 걸기</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onExitCafe}
+                  className="inline-flex items-center gap-1.5 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs font-medium text-[#302019] transition-colors hover:border-[#713D16] dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3]"
+                >
+                  <DoorOpen className="h-3.5 w-3.5" />
+                  <span>카페 밖으로</span>
+                </button>
+              </>
+            )}
+
+            {/* Time of Day Selector: 낮 / 밤 */}
+            <div
+              role="group"
+              aria-label="낮과 밤 선택"
+              className="flex items-center gap-0.5 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-0.5 dark:border-[#4A3226] dark:bg-[#1B110C]"
+            >
+              {TIME_BUTTONS.map((tb) => {
+                const active = timeOfDay === tb.id;
+                return (
+                  <button
+                    key={tb.id}
+                    type="button"
+                    aria-label={tb.aria}
+                    onClick={() => onChangeTimeOfDay(tb.id)}
+                    className={`inline-flex items-center gap-1 rounded-xs px-2.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-[#713D16] text-[#F8EEDD] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                        : 'text-[#302019]/75 hover:text-[#302019] dark:text-[#DCC3A3]/75 dark:hover:text-[#F8EEDD]'
+                    }`}
+                  >
+                    {tb.icon === 'morning' ? (
+                      <Sun className="h-3 w-3" />
+                    ) : (
+                      <Moon className="h-3 w-3" />
+                    )}
+                    <span>{tb.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Season Selector: 봄 / 여름 / 가을 / 겨울 */}
+            <div
+              role="group"
+              aria-label="계절 선택"
+              className="flex items-center gap-0.5 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-0.5 dark:border-[#4A3226] dark:bg-[#1B110C]"
+            >
+              <PixelSeasonalDecor className="mx-1.5 h-4 w-4 shrink-0" mood={season} />
+              {SEASON_BUTTONS.map((sb) => {
+                const active = season === sb.id;
+                return (
+                  <button
+                    key={sb.id}
+                    type="button"
+                    onClick={() => onChangeSeason(sb.id)}
+                    className={`rounded-xs px-2.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-[#566B50] text-[#F8EEDD]'
+                        : 'text-[#302019]/75 hover:text-[#302019] dark:text-[#DCC3A3]/75 dark:hover:text-[#F8EEDD]'
+                    }`}
+                  >
+                    {sb.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Mini Radio Trigger */}
+            <button
+              type="button"
+              onClick={onToggleRadio}
+              className={`inline-flex items-center gap-1.5 rounded-sm border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                isRadioPlaying
+                  ? 'border-[#566B50] bg-[#566B50] text-[#F8EEDD]'
+                  : 'border-[#DCC3A3] bg-[#F8EEDD] text-[#302019] hover:border-[#713D16] dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3]'
+              }`}
+              title={`CAFÉ RADIO: ${activeTrack?.title || '작품 OST'}`}
+            >
+              {isRadioPlaying ? (
+                <Pause className="h-3.5 w-3.5" />
+              ) : (
+                <Play className="h-3.5 w-3.5" />
+              )}
+              <span className="font-pixel text-[11px]">RADIO</span>
+            </button>
+
+            {/* CRACK External Link */}
+            <a
+              href={brand.platformUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hidden items-center gap-1 rounded-sm border border-[#713D16] px-3 py-2 font-pixel text-[11px] font-bold text-[#713D16] transition-colors hover:bg-[#F3E6D0] sm:inline-flex dark:border-[#AC7D55] dark:text-[#DCC3A3] dark:hover:bg-[#302019]"
+            >
+              <span>{brand.platformName}</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

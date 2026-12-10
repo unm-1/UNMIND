@@ -1,0 +1,312 @@
+export type PageId =
+  | 'home'
+  | 'menu'
+  | 'signature'
+  | 'seasonal'
+  | 'roasting'
+  | 'note'
+  | 'receipt'
+  | 'notice'
+  | 'letter'
+  | 'radio'
+  | 'about'
+  | 'staff';
+
+export type ThemeMode = 'daylight' | 'espresso';
+
+export type TimeOfDay = 'morning' | 'evening';
+
+export type AdminDefaultTimePreset = 'dawn' | 'day' | 'dusk' | 'night';
+
+export type SeasonType = 'spring' | 'summer' | 'autumn' | 'winter';
+
+export type SeasonalMood = SeasonType;
+
+export type EnvironmentComboKey = `${TimeOfDay}-${SeasonType}`;
+
+export type AssetLayerType =
+  | 'background'
+  | 'scenery'
+  | 'furniture'
+  | 'object'
+  | 'mascot'
+  | 'ui'
+  | 'cover';
+
+export type MouseExpressionKey =
+  | 'smile'
+  | 'blush'
+  | 'surprised'
+  | 'confused'
+  | 'skeptical'
+  | 'worried'
+  | 'tear';
+
+export interface NavDirectoryItem {
+  id: PageId;
+  enLabel: string;
+  koLabel: string;
+  group: 'main' | 'works' | 'workshop' | 'lounge' | 'creator';
+  description: string;
+  visible?: boolean;
+  order?: number;
+}
+
+export interface SocialLinkItem {
+  id: string;
+  label: string;
+  url: string;
+}
+
+export interface SiteBrandConfig {
+  brandName: string;
+  logoLineOne: string;
+  logoLineTwo: string;
+  subBrand: string;
+  establishedYear: string;
+  creatorRoleLabel: string;
+  platformName: string;
+  platformUrl: string;
+  slogan: string;
+  letterRecipient: string;
+  isOpen: boolean;
+  openHoursText: string;
+  welcomeHeadline: string;
+  welcomeMessage: string;
+  seasonalMood: SeasonalMood;
+  faviconUrl?: string;
+  profileBio?: string;
+  socialLinks?: SocialLinkItem[];
+}
+
+export type WorkCategory = 'signature' | 'seasonal' | 'single';
+
+export interface FlavorProfile {
+  sweetness: number; // 1-5
+  tension: number;   // 1-5
+  darkness: number;  // 1-5
+  immersion: number; // 1-5
+}
+
+export interface WorkItem {
+  id: string;
+  code: string;
+  title: string;
+  koreanTitle: string;
+  subtitle: string;
+  seriesName?: string;
+  category: WorkCategory;
+  genre: string;
+  format: '시리즈 스토리챗' | '단독 캐릭터챗' | '스토리챗';
+  roastLevel: string;
+  tastingNotes: string[];
+  tags?: string[];
+  releasedAt: string;
+  isNew?: boolean;
+  isFeatured?: boolean;
+  isPublic?: boolean;
+  sortOrder?: number;
+  coverAssetKey: string;
+  thumbnailUrl?: string;
+  summary: string;
+  pairingDrink: string;
+  platformLabel: string;
+  externalUrl: string;
+  flavor: FlavorProfile;
+}
+
+export type RoastStage = '생두 선별' | '1차 크랙' | '로스팅 중' | '테이스팅 점검';
+
+export interface RoastingProject {
+  id: string;
+  code: string;
+  workingTitle: string;
+  genre: string;
+  stage: RoastStage;
+  progress: number;
+  targetRelease: string;
+  beanOrigin: string;
+  previewNote: string;
+  isPublic?: boolean;
+  sortOrder?: number;
+}
+
+export interface BaristaNote {
+  id: string;
+  number: string;
+  title: string;
+  category: '제작 일지' | '캐릭터 비하인드' | '카페 운영기';
+  publishedAt: string;
+  readTime: string;
+  relatedWork?: string;
+  excerpt: string;
+  paragraphs: string[];
+  isPublic?: boolean;
+  sortOrder?: number;
+}
+
+export interface ReceiptLineItem {
+  itemCode: string;
+  description: string;
+  detail: string;
+}
+
+export interface ReceiptEntry {
+  id: string;
+  receiptNo: string;
+  workId: string;
+  workTitle: string;
+  version: string;
+  updatedAt: string;
+  barista: string;
+  items: ReceiptLineItem[];
+  footerNote: string;
+  isPublic?: boolean;
+  sortOrder?: number;
+}
+
+export interface NoticeItem {
+  id: string;
+  pinCode: string;
+  category: '운영 안내' | '출시 공지' | '이벤트' | '방문자 방명록';
+  title: string;
+  publishedAt: string;
+  isPinned?: boolean;
+  isPublic?: boolean;
+  sortOrder?: number;
+  content: string;
+  authorName?: string;
+  isVisitorPost?: boolean;
+}
+
+export type RadioLyricLine = [number, string, string];
+
+export type RadioRepeatMode = 'all' | 'one';
+
+export interface RadioTrack {
+  id: string;
+  trackNo: string;
+  project: string;
+  workId?: string;
+  character: string;
+  latin?: string;
+  title: string;
+  artist?: string;
+  coverUrl?: string;
+  url: string;
+  plainLyrics?: string;
+  koreanLyrics?: string;
+  lyrics: RadioLyricLine[];
+  isPublic?: boolean;
+  sortOrder?: number;
+}
+
+export interface FaqItem {
+  id: string;
+  question: string;
+  answer: string;
+}
+
+export interface AssetSlot {
+  key: string;
+  label: string;
+  layer: AssetLayerType;
+  category:
+    | '배경 (Background)'
+    | '풍경 (Scenery)'
+    | '가구 (Furniture)'
+    | '오브젝트 (Objects)'
+    | '마스코트 (Mascot)'
+    | 'UI 장식 (UI)'
+    | '작품 커버 (Covers)';
+  src?: string;
+  altFrameSrc?: string;
+  recommendedPath: string;
+  aspectRatio: string;
+  replaceableNote: string;
+}
+
+export interface CafeEnvironmentConfig {
+  defaultTimePreset: AdminDefaultTimePreset;
+  defaultTimeOfDay: TimeOfDay;
+  defaultSeason: SeasonType;
+  weatherEffectsEnabled: boolean;
+  animationsEnabled: boolean;
+}
+
+export interface SiteSettingsConfig {
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  boardEnabled: boolean;
+  visitorPostingEnabled: boolean;
+  lettersEnabled: boolean;
+  radioEnabled: boolean;
+  letterForbiddenNotice: string;
+  navMenuItems: NavDirectoryItem[];
+  faqs: FaqItem[];
+}
+
+export type LetterStatus = 'unread' | 'read' | 'archived' | 'trash';
+
+export interface AdminLetterItem {
+  id: string;
+  nickname: string;
+  topic: string;
+  message: string;
+  status: LetterStatus;
+  isStarred: boolean;
+  senderHash?: string;
+  source: 'server-api' | 'backup-restore';
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface LetterPolicyConfig {
+  acceptingLetters: boolean;
+  intervalSeconds: number;
+  dailyPerIpLimit: number;
+  dailyGlobalLimit: number;
+  retentionDays: number;
+  forbiddenNotice: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  actorUid: string;
+  action: string;
+  targetType: string;
+  targetTitle: string;
+  createdAtMs: number;
+}
+
+export interface DbConnectionState {
+  connected: boolean;
+  latencyMs: number | null;
+  projectId: string;
+  databaseId: string;
+  seeded: boolean;
+  errorMessage?: string;
+}
+
+export interface ContentBackupBundle {
+  schemaVersion: number;
+  exportedAt: string;
+  kind: 'full-content' | 'works' | 'notices' | 'radio' | 'environment' | 'site_settings';
+  brand?: SiteBrandConfig;
+  environment?: CafeEnvironmentConfig;
+  siteSettings?: SiteSettingsConfig;
+  assetOverrides?: Record<string, string>;
+  works?: WorkItem[];
+  roasting?: RoastingProject[];
+  notes?: BaristaNote[];
+  receipts?: ReceiptEntry[];
+  notices?: NoticeItem[];
+  radioTracks?: RadioTrack[];
+}
+
+export interface LettersBackupBundle {
+  schemaVersion: number;
+  exportedAt: string;
+  kind: 'letters';
+  letters: AdminLetterItem[];
+}
