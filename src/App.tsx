@@ -464,6 +464,8 @@ export default function App() {
             brand={publicData.brand}
             initialTab={menuTab}
             works={publicData.works}
+            seriesCatalog={publicData.siteSettings.seriesCatalog}
+            menuSortMode={publicData.siteSettings.menuSortMode}
             roasting={publicData.roasting}
             assets={publicData.assets}
             onSelectWork={setSelectedWork}
@@ -477,7 +479,9 @@ export default function App() {
 
         {modalPage === 'note' && <BaristaNotePage notes={publicData.notes} />}
 
-        {modalPage === 'receipt' && <ReceiptPage receipts={publicData.receipts} />}
+        {modalPage === 'receipt' && (
+          <ReceiptPage receipts={publicData.receipts} works={publicData.works} />
+        )}
 
         {modalPage === 'notice' && (
           <NoticeBoardPage

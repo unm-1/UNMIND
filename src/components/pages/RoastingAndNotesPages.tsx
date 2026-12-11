@@ -1,10 +1,12 @@
-import React, {useState} from 'react';
+import React, {useMemo, useState} from 'react';
 import type {
   AssetSlot,
   BaristaNote,
   ReceiptEntry,
   RoastingProject,
+  WorkItem,
 } from '../../types/cafe';
+import {sortReceiptsByWorkUpdate} from '../../utils/workCatalog';
 import {BrandLogoEmblem} from '../common/BrandLogoEmblem';
 import {SafeImage} from '../common/SafeImage';
 import {
@@ -222,12 +224,17 @@ export const BaristaNotePage: React.FC<BaristaNotePageProps> = ({notes}) => {
 
 interface ReceiptPageProps {
   receipts: ReceiptEntry[];
+  works?: WorkItem[];
 }
 
-export const ReceiptPage: React.FC<ReceiptPageProps> = ({receipts}) => {
+export const ReceiptPage: React.FC<ReceiptPageProps> = ({receipts, works = []}) => {
   const [selectedWork, setSelectedWork] = useState<string>('ALL');
-  const workTitles = Array.from(new Set(receipts.map((r) => r.workTitle)));
-  const visibleReceipts = receipts.filter((r) =>
+  const sortedReceipts = useMemo(
+    () => sortReceiptsByWorkUpdate(receipts, works),
+    [receipts, works]
+  );
+  const workTitles = Array.from(new Set(sortedReceipts.map((r) => r.workTitle)));
+  const visibleReceipts = sortedReceipts.filter((r) =>
     selectedWork === 'ALL' ? true : r.workTitle === selectedWork
   );
 

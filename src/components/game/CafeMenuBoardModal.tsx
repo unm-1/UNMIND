@@ -1,37 +1,119 @@
-import React, {useState} from 'react';
-import {ArrowRight, Sparkles} from 'lucide-react';
-import type {AssetSlot, RoastingProject, SiteBrandConfig, WorkItem} from '../../types/cafe';
+import React, {useEffect, useMemo, useState} from 'react';
+import {ArrowRight, ArrowUpDown, ChevronDown, ChevronRight, Sparkles, Star} from 'lucide-react';
+import type {
+  AssetSlot,
+  RoastingProject,
+  SiteBrandConfig,
+  WorkItem,
+  WorkSeriesItem,
+  WorkSortMode,
+} from '../../types/cafe';
+import {
+  getBaristaPickWorks,
+  getSeasonalWorks,
+  isWorkInSeries,
+  resolveEffectiveSeriesCatalog,
+  sortSeriesByMode,
+  sortWorksByMode,
+  WORK_SORT_MODE_LABELS,
+} from '../../utils/workCatalog';
 import {SafeImage} from '../common/SafeImage';
 import {PixelCoffeeBeans, PixelMenuBoard, PixelSteamingCup} from '../pixel/PixelSprites';
 
-export type MenuBoardTab = 'all' | 'signature' | 'seasonal' | 'upcoming';
+export type MenuBoardTab = 'all' | 'signature' | 'seasonal' | 'barista_pick' | 'upcoming';
 
 interface CafeMenuBoardModalProps {
   brand: SiteBrandConfig;
   initialTab?: MenuBoardTab;
   works: WorkItem[];
+  seriesCatalog?: WorkSeriesItem[];
+  menuSortMode?: WorkSortMode;
   roasting: RoastingProject[];
   assets: Record<string, AssetSlot>;
   onSelectWork: (work: WorkItem) => void;
   onOpenRoastingRoom: () => void;
 }
 
+const VISITOR_SORT_OPTIONS: WorkSortMode[] = [
+  'manual',
+  'latest_release',
+  'oldest_release',
+  'work_updated',
+  'title_asc',
+];
+
 export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
   brand,
   initialTab = 'all',
   works,
+  seriesCatalog,
+  menuSortMode = 'manual',
   roasting,
   assets,
   onSelectWork,
   onOpenRoastingRoom,
 }) => {
   const [tab, setTab] = useState<MenuBoardTab>(initialTab);
+  const [sortMode, setSortMode] = useState<WorkSortMode>(menuSortMode);
+  const [collapsedSeries, setCollapsedSeries] = useState<Record<string, boolean>>({});
 
-  const signatureWorks = works.filter((w) => w.category === 'signature');
-  const seasonalWorks = works.filter((w) => w.category === 'seasonal');
-  const singleWorks = works.filter((w) => w.category === 'single');
+  useEffect(() => {
+    setSortMode(menuSortMode);
+  }, [menuSortMode]);
 
-  const renderMenuRow = (work: WorkItem) => {
+  const publicWorks = useMemo(
+    () => works.filter((w) => w.isPublic !== false),
+    [works]
+  );
+
+  const effectiveSeries = useMemo(
+    () =>
+      resolveEffectiveSeriesCatalog(publicWorks, seriesCatalog).filter(
+        (s) => s.isPublic !== false
+      ),
+    [publicWorks, seriesCatalog]
+  );
+
+  const signatureWorks = useMemo(
+    () => publicWorks.filter((w) => w.category === 'signature'),
+    [publicWorks]
+  );
+
+  const signatureGroups = useMemo(() => {
+    const orderedSeries = sortSeriesByMode(effectiveSeries, signatureWorks, sortMode, true);
+    const assignedWorkIds = new Set<string>();
+    const seriesBuckets: Array<{series: WorkSeriesItem; items: WorkItem[]}> = [];
+
+    orderedSeries.forEach((series) => {
+      const members = signatureWorks.filter((w) => isWorkInSeries(w, series));
+      if (members.length === 0) return;
+      members.forEach((m) => assignedWorkIds.add(m.id));
+      seriesBuckets.push({
+        series,
+        items: sortWorksByMode(members, sortMode),
+      });
+    });
+
+    const uncategorized = sortWorksByMode(
+      signatureWorks.filter((w) => !assignedWorkIds.has(w.id)),
+      sortMode
+    );
+
+    return {seriesBuckets, uncategorized};
+  }, [effectiveSeries, signatureWorks, sortMode]);
+
+  const seasonalWorks = useMemo(() => getSeasonalWorks(publicWorks), [publicWorks]);
+  const baristaPickWorks = useMemo(() => getBaristaPickWorks(publicWorks), [publicWorks]);
+  const singleWorks = useMemo(
+    () =>
+      sortWorksByMode(
+        publicWorks.filter((w) => w.category === 'single'),
+        sortMode
+      ),
+    [publicWorks, sortMode]
+  );
+
+  const renderMenuRow = (work: WorkItem, showUpdatedBadge = false) => {
     const cover = assets[work.coverAssetKey];
     const thumbSrc = work.thumbnailUrl || cover?.src;
     return (
@@ -52,7 +134,7 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div className="flex items-baseline gap-2 min-w-0">
+            <div className="flex min-w-0 items-baseline gap-2">
               <span className="font-mono-tabular text-[11px] font-semibold text-[#713D16] dark:text-[#AC7D55]">
                 {work.code}
               </span>
@@ -64,9 +146,16 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
                   NEW
                 </span>
               )}
+              {work.isFeatured && (
+                <span className="font-pixel text-[10px] font-bold text-[#AC7D55]">
+                  PICK
+                </span>
+              )}
             </div>
             <span className="font-mono-tabular text-[11px] text-[#713D16] dark:text-[#DCC3A3]">
-              {work.releasedAt}
+              {showUpdatedBadge && work.workUpdatedAt
+                ? `UPD ${work.workUpdatedAt}`
+                : work.releasedAt}
             </span>
           </div>
 
@@ -101,36 +190,56 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
               CAFÉ MENU BOARD — 작품 메뉴판
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-[#DCC3A3]">
-              시그니처 · 신작 · 단독 메뉴부터 로스팅 중인 예정작까지 한눈에 고르실 수 있습니다.
+              시그니처 · 시즌 신작 · 바리스타 추천 · 단독 메뉴부터 로스팅 중인 예정작까지 한눈에 고르실 수 있습니다.
             </p>
           </div>
         </div>
 
-        {/* Menu Board Category Tabs */}
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 rounded-sm border border-[#5E4132] bg-[#221510] p-1.5">
-          {[
-            {id: 'all' as const, label: 'ALL MENU'},
-            {id: 'signature' as const, label: 'SIGNATURE'},
-            {id: 'seasonal' as const, label: 'NEW · SEASONAL'},
-            {id: 'upcoming' as const, label: '예정작 · COMING SOON'},
-          ].map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={`rounded-xs px-3 py-1.5 font-pixel text-xs whitespace-nowrap transition-colors ${
-                tab === item.id
-                  ? 'bg-[#AC7D55] font-bold text-[#1A100C]'
-                  : 'text-[#DCC3A3] hover:text-[#F8EEDD]'
-              }`}
+        {/* Menu Board Category Tabs + Sort Selector */}
+        <div className="flex shrink-0 flex-col items-stretch gap-2 lg:items-end">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-sm border border-[#5E4132] bg-[#221510] p-1.5">
+            {[
+              {id: 'all' as const, label: 'ALL MENU'},
+              {id: 'signature' as const, label: 'SIGNATURE'},
+              {id: 'seasonal' as const, label: 'SEASONAL'},
+              {id: 'barista_pick' as const, label: 'BARISTA PICK'},
+              {id: 'upcoming' as const, label: '예정작 · COMING SOON'},
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`rounded-xs px-2.5 py-1.5 font-pixel text-xs whitespace-nowrap transition-colors ${
+                  tab === item.id
+                    ? 'bg-[#AC7D55] font-bold text-[#1A100C]'
+                    : 'text-[#DCC3A3] hover:text-[#F8EEDD]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <label className="inline-flex items-center justify-end gap-2 text-[11px] text-[#DCC3A3]">
+            <ArrowUpDown className="h-3.5 w-3.5 text-[#AC7D55]" />
+            <span>정렬:</span>
+            <select
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as WorkSortMode)}
+              aria-label="작품 메뉴 정렬 방식"
+              className="rounded-xs border border-[#5E4132] bg-[#221510] px-2 py-1 text-[11px] font-semibold text-[#F8EEDD]"
             >
-              {item.label}
-            </button>
-          ))}
+              {VISITOR_SORT_OPTIONS.map((mode) => (
+                <option key={mode} value={mode}>
+                  {WORK_SORT_MODE_LABELS[mode]}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       </div>
 
-      {/* Menu Columns */}
+      {/* 01. SIGNATURE HOUSE BLENDS (Series Grouped) */}
       {(tab === 'all' || tab === 'signature') && (
         <section>
           <div className="mb-3 flex items-center justify-between border-b border-[#DCC3A3] pb-2 dark:border-[#4A3226]">
@@ -144,54 +253,157 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
               {signatureWorks.length}종
             </span>
           </div>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {signatureWorks.map(renderMenuRow)}
+
+          <div className="space-y-4">
+            {signatureGroups.seriesBuckets.map(({series, items}) => {
+              const isCollapsed = Boolean(collapsedSeries[series.id]);
+              return (
+                <div
+                  key={series.id}
+                  className="rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-3.5 dark:border-[#4A3226] dark:bg-[#221510]"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedSeries((prev) => ({
+                        ...prev,
+                        [series.id]: !isCollapsed,
+                      }))
+                    }
+                    className="flex w-full items-center justify-between gap-3 text-left"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      {series.coverUrl && (
+                        <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xs border border-[#DCC3A3] dark:border-[#4A3226]">
+                          <SafeImage
+                            src={series.coverUrl}
+                            alt={series.name}
+                            fallbackTitle={series.name}
+                            loading="lazy"
+                            className="h-full w-full object-cover"
+                          />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          {isCollapsed ? (
+                            <ChevronRight className="h-4 w-4 shrink-0 text-[#713D16] dark:text-[#AC7D55]" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4 shrink-0 text-[#713D16] dark:text-[#AC7D55]" />
+                          )}
+                          <h4 className="truncate font-pixel text-sm font-bold text-[#302019] dark:text-[#F8EEDD]">
+                            {series.name}
+                          </h4>
+                          <span className="shrink-0 font-mono-tabular text-[11px] text-[#713D16] dark:text-[#AC7D55]">
+                            ({items.length})
+                          </span>
+                        </div>
+                        {series.description && (
+                          <p className="mt-0.5 truncate pl-5 text-xs text-[#302019]/75 dark:text-[#DCC3A3]/75">
+                            {series.description}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+
+                  {!isCollapsed && (
+                    <div className="mt-3 grid grid-cols-1 gap-3 border-t border-dashed border-[#DCC3A3] pt-3 md:grid-cols-2 dark:border-[#4A3226]">
+                      {items.map((w) => renderMenuRow(w, sortMode === 'work_updated'))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {signatureGroups.uncategorized.length > 0 && (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {signatureGroups.uncategorized.map((w) =>
+                  renderMenuRow(w, sortMode === 'work_updated')
+                )}
+              </div>
+            )}
           </div>
         </section>
       )}
 
+      {/* 02. NEW & SEASONAL MENU (Sorted by Release Date Desc) */}
       {(tab === 'all' || tab === 'seasonal') && (
         <section>
           <div className="mb-3 flex items-center justify-between border-b border-[#DCC3A3] pb-2 dark:border-[#4A3226]">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-[#566B50] dark:text-[#96B78B]" />
               <h3 className="font-pixel text-sm font-bold text-[#566B50] dark:text-[#96B78B]">
-                02. NEW &amp; SEASONAL MENU · 신작 및 시즌 블렌드
+                02. SEASONAL MENU · 신작 및 시즌 블렌드 (최신 출시순)
               </h3>
             </div>
             <span className="font-mono-tabular text-xs text-[#302019]/70 dark:text-[#DCC3A3]/70">
               {seasonalWorks.length}종
             </span>
           </div>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {seasonalWorks.map(renderMenuRow)}
-          </div>
+          {seasonalWorks.length === 0 ? (
+            <p className="rounded-sm border border-dashed border-[#DCC3A3] p-4 text-center text-xs text-[#302019]/70 dark:border-[#4A3226] dark:text-[#DCC3A3]/70">
+              현재 시즌 메뉴로 노출 중인 작품이 없습니다.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {seasonalWorks.map((w) => renderMenuRow(w, false))}
+            </div>
+          )}
         </section>
       )}
 
+      {/* 03. BARISTA PICK (Featured Works Sorted by Work Updated At Desc) */}
+      {(tab === 'all' || tab === 'barista_pick') && (
+        <section>
+          <div className="mb-3 flex items-center justify-between border-b border-[#DCC3A3] pb-2 dark:border-[#4A3226]">
+            <div className="flex items-center gap-2">
+              <Star className="h-4 w-4 text-[#AC7D55]" />
+              <h3 className="font-pixel text-sm font-bold text-[#713D16] dark:text-[#AC7D55]">
+                03. BARISTA PICK · 오너 추천 작품 (작품 업데이트순)
+              </h3>
+            </div>
+            <span className="font-mono-tabular text-xs text-[#302019]/70 dark:text-[#DCC3A3]/70">
+              {baristaPickWorks.length}종
+            </span>
+          </div>
+          {baristaPickWorks.length === 0 ? (
+            <p className="rounded-sm border border-dashed border-[#DCC3A3] p-4 text-center text-xs text-[#302019]/70 dark:border-[#4A3226] dark:text-[#DCC3A3]/70">
+              현재 바리스타 추천으로 등록된 작품이 없습니다.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {baristaPickWorks.map((w) => renderMenuRow(w, true))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 04. SINGLE ORIGIN */}
       {tab === 'all' && (
         <section>
           <div className="mb-3 flex items-center justify-between border-b border-[#DCC3A3] pb-2 dark:border-[#4A3226]">
             <h3 className="font-pixel text-sm font-bold text-[#713D16] dark:text-[#AC7D55]">
-              03. SINGLE ORIGIN · 단독 캐릭터 및 단편
+              04. SINGLE ORIGIN · 단독 캐릭터 및 단편
             </h3>
             <span className="font-mono-tabular text-xs text-[#302019]/70 dark:text-[#DCC3A3]/70">
               {singleWorks.length}종
             </span>
           </div>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {singleWorks.map(renderMenuRow)}
+            {singleWorks.map((w) => renderMenuRow(w, sortMode === 'work_updated'))}
           </div>
         </section>
       )}
 
+      {/* 05. COMING SOON */}
       {(tab === 'all' || tab === 'upcoming') && (
         <section>
           <div className="mb-3 flex items-center justify-between border-b border-[#DCC3A3] pb-2 dark:border-[#4A3226]">
             <div className="flex items-center gap-2">
               <PixelCoffeeBeans src={assets.objRoaster?.src} className="h-6 w-6" />
               <h3 className="font-pixel text-sm font-bold text-[#713D16] dark:text-[#AC7D55]">
-                04. COMING SOON · 로스팅 중인 예정작
+                05. COMING SOON · 로스팅 중인 예정작
               </h3>
             </div>
             <button
@@ -210,7 +422,7 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
                 className="flex flex-col justify-between rounded-sm border border-dashed border-[#AC7D55] bg-[#F3E6D0] p-4 dark:border-[#6A4835] dark:bg-[#1B110C]"
               >
                 <div>
-                  <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[#713D16] dark:text-[#AC7D55]">
+                  <div className="flex items-center justify-between font-mono-tabular text-[11px] text-[#713D16] dark:text-[#AC7D55]">
                     <span>{item.code}</span>
                     <span>{item.stage}</span>
                   </div>
@@ -224,7 +436,7 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
                     {item.previewNote}
                   </p>
                 </div>
-                <div className="mt-3 pt-2 border-t border-[#DCC3A3] dark:border-[#4A3226]">
+                <div className="mt-3 border-t border-[#DCC3A3] pt-2 dark:border-[#4A3226]">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="font-mono-tabular font-semibold text-[#713D16] dark:text-[#AC7D55]">
                       {item.targetRelease}

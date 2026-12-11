@@ -853,6 +853,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
                 {activeTab === 'works' && (
                   <AdminWorksSection
                     works={bundle.works}
+                    siteSettings={bundle.siteSettings}
                     roasting={bundle.roasting}
                     notes={bundle.notes}
                     receipts={bundle.receipts}

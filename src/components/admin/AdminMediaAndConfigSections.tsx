@@ -1218,6 +1218,12 @@ export const AdminBackupSection: React.FC<AdminBackupSectionProps> = ({
     }
     if (kind === 'full-content' || kind === 'works') {
       bundle.works = works;
+      if (siteSettings.seriesCatalog) {
+        bundle.seriesCatalog = siteSettings.seriesCatalog;
+      }
+      if (siteSettings.menuSortMode) {
+        bundle.menuSortMode = siteSettings.menuSortMode;
+      }
     }
     if (kind === 'full-content') {
       bundle.roasting = roasting;
@@ -1267,7 +1273,15 @@ export const AdminBackupSection: React.FC<AdminBackupSectionProps> = ({
         onToast('error', '쪽지 백업 파일에 letters 배열이 없습니다.');
         return;
       }
-      const arrayFields = ['works', 'roasting', 'notes', 'receipts', 'notices', 'radioTracks'] as const;
+      const arrayFields = [
+        'works',
+        'seriesCatalog',
+        'roasting',
+        'notes',
+        'receipts',
+        'notices',
+        'radioTracks',
+      ] as const;
       for (const field of arrayFields) {
         if (parsed[field] !== undefined && !Array.isArray(parsed[field])) {
           onToast('error', `백업 파일의 ${field} 형식이 올바르지 않습니다.`);
@@ -1293,6 +1307,7 @@ export const AdminBackupSection: React.FC<AdminBackupSectionProps> = ({
     if (parsedPreview.environment) parts.push('환경 설정');
     if (parsedPreview.siteSettings) parts.push('사이트 설정');
     if (parsedPreview.assetOverrides) parts.push('에셋 오버라이드');
+    if (parsedPreview.seriesCatalog) parts.push(`시리즈 ${parsedPreview.seriesCatalog.length}개`);
     if (parsedPreview.works) parts.push(`작품 ${parsedPreview.works.length}건`);
     if (parsedPreview.roasting) parts.push(`로스팅 ${parsedPreview.roasting.length}건`);
     if (parsedPreview.notes) parts.push(`노트 ${parsedPreview.notes.length}건`);

@@ -48,8 +48,20 @@ import type {
   RoastingProject,
   SiteBrandConfig,
   SiteSettingsConfig,
+  WorkExtendedMeta,
   WorkItem,
+  WorkSeriesItem,
+  WorkSortMode,
 } from '../types/cafe';
+import {
+  buildWorkExtendedMeta,
+  getKstTodayDotDate,
+  makeDeterministicSeriesId,
+  mergeWorkWithMeta,
+  normalizeWorkSortMode,
+  sanitizeCatalogText,
+  sanitizeSeriesCatalog,
+} from '../utils/workCatalog';
 import {contentService} from './contentService';
 
 export const DEFAULT_ENVIRONMENT_CONFIG: CafeEnvironmentConfig = {
@@ -122,10 +134,7 @@ export function sanitizeSafeUrl(raw?: string): string {
 }
 
 export function sanitizeText(raw: unknown, maxLen: number): string {
-  return String(raw ?? '')
-    .replace(/[<>]/g, '')
-    .trim()
-    .slice(0, maxLen);
+  return sanitizeCatalogText(raw, maxLen);
 }
 
 export function makeSafeDocId(prefix: string): string {
@@ -169,9 +178,14 @@ function mergeAssetsWithOverrides(overrides?: Record<string, string>): Record<st
   return next;
 }
 
-function mapWorkFromDoc(data: DocumentData): WorkItem {
-  return {
-    id: String(data.id),
+function mapWorkFromDoc(
+  data: DocumentData,
+  workMetaMap?: Record<string, WorkExtendedMeta>,
+  seriesCatalog?: WorkSeriesItem[]
+): WorkItem {
+  const id = String(data.id);
+  const base: WorkItem = {
+    id,
     code: String(data.code ?? 'WRK'),
     title: String(data.title ?? ''),
     koreanTitle: String(data.koreanTitle ?? ''),
@@ -201,6 +215,7 @@ function mapWorkFromDoc(data: DocumentData): WorkItem {
       immersion: Number(data.flavor?.immersion ?? 3),
     },
   };
+  return mergeWorkWithMeta(base, workMetaMap?.[id], seriesCatalog);
 }
 
 function mapRoastingFromDoc(data: DocumentData): RoastingProject {
@@ -278,6 +293,8 @@ function buildWorkPayload(work: WorkItem, id: string) {
   if (!title) {
     throw new Error('작품 제목이 비어 있습니다.');
   }
+  const resolvedCrackUrl = sanitizeSafeUrl(work.crackUrl ?? work.externalUrl);
+  const resolvedCrackLabel = sanitizeText(work.crackLabel ?? work.platformLabel, 120);
   return {
     id,
     code: sanitizeText(work.code, 32) || 'WRK',
@@ -300,8 +317,8 @@ function buildWorkPayload(work: WorkItem, id: string) {
     thumbnailUrl: sanitizeSafeUrl(work.thumbnailUrl),
     summary: sanitizeText(work.summary, 2000),
     pairingDrink: sanitizeText(work.pairingDrink, 200),
-    platformLabel: sanitizeText(work.platformLabel, 120) || 'CRACK에서 플레이',
-    externalUrl: sanitizeSafeUrl(work.externalUrl) || 'https://crack.wrtn.ai',
+    platformLabel: resolvedCrackLabel || 'CRACK에서 플레이',
+    externalUrl: resolvedCrackUrl || 'https://crack.wrtn.ai',
     flavor: {
       sweetness: Math.max(1, Math.min(5, Number(work.flavor?.sweetness) || 3)),
       tension: Math.max(1, Math.min(5, Number(work.flavor?.tension) || 3)),
@@ -523,7 +540,9 @@ export const firestoreService = {
       environment: DEFAULT_ENVIRONMENT_CONFIG,
       siteSettings: DEFAULT_SITE_SETTINGS,
       assets: CAFE_ASSETS,
-      works: PREVIEW_WORKS.map((w, i) => ({...w, isPublic: true, sortOrder: i + 1})),
+      works: PREVIEW_WORKS.map((w, i) =>
+        mergeWorkWithMeta({...w, isPublic: true, sortOrder: i + 1})
+      ),
       roasting: PREVIEW_ROASTING.map((r, i) => ({...r, isPublic: true, sortOrder: i + 1})),
       notes: PREVIEW_NOTES.map((n, i) => ({...n, isPublic: true, sortOrder: i + 1})),
       receipts: PREVIEW_RECEIPTS.map((r, i) => ({...r, isPublic: true, sortOrder: i + 1})),
@@ -581,21 +600,41 @@ export const firestoreService = {
           } as CafeEnvironmentConfig)
         : DEFAULT_ENVIRONMENT_CONFIG;
 
-      const siteSettings = settingsSnap.exists()
-        ? ({
-            ...DEFAULT_SITE_SETTINGS,
-            ...(settingsSnap.data()?.payload as Partial<SiteSettingsConfig>),
-          } as SiteSettingsConfig)
-        : DEFAULT_SITE_SETTINGS;
+      const rawSettingsPayload = settingsSnap.exists()
+        ? (settingsSnap.data()?.payload as Partial<SiteSettingsConfig>)
+        : undefined;
+
+      const rawSeriesCatalog = Array.isArray(rawSettingsPayload?.seriesCatalog)
+        ? sanitizeSeriesCatalog(rawSettingsPayload.seriesCatalog)
+        : undefined;
+      const rawWorkMetaMap = rawSettingsPayload?.workMetaMap;
 
       const assetOverrides = assetsSnap.exists()
         ? ((assetsSnap.data()?.payload?.overrides as Record<string, string>) || {})
         : undefined;
 
       const works = worksSnap.docs
-        .map((d) => mapWorkFromDoc(d.data()))
+        .map((d) => mapWorkFromDoc(d.data(), rawWorkMetaMap, rawSeriesCatalog))
         .filter((w) => w.isPublic !== false)
         .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+
+      const publicWorkIds = new Set(works.map((w) => w.id));
+      const publicWorkMetaMap: Record<string, WorkExtendedMeta> = {};
+      if (rawWorkMetaMap) {
+        for (const [wid, meta] of Object.entries(rawWorkMetaMap)) {
+          if (publicWorkIds.has(wid)) {
+            publicWorkMetaMap[wid] = meta;
+          }
+        }
+      }
+
+      const siteSettings: SiteSettingsConfig = {
+        ...DEFAULT_SITE_SETTINGS,
+        ...(rawSettingsPayload ?? {}),
+        menuSortMode: normalizeWorkSortMode(rawSettingsPayload?.menuSortMode),
+        seriesCatalog: rawSeriesCatalog?.filter((s) => s.isPublic !== false),
+        workMetaMap: publicWorkMetaMap,
+      };
       const roasting = roastingSnap.docs
         .map((d) => mapRoastingFromDoc(d.data()))
         .filter((r) => r.isPublic !== false)
@@ -943,6 +982,22 @@ export const firestoreService = {
         getDocs(query(collection(db, 'letters'), orderBy('createdAt', 'desc'), limit(8))),
       ]);
 
+      const rawSettingsPayload = settingsSnap.exists()
+        ? (settingsSnap.data()?.payload as Partial<SiteSettingsConfig>)
+        : undefined;
+      const resolvedSeriesCatalog = Array.isArray(rawSettingsPayload?.seriesCatalog)
+        ? sanitizeSeriesCatalog(rawSettingsPayload.seriesCatalog)
+        : undefined;
+      const resolvedWorkMetaMap = rawSettingsPayload?.workMetaMap ?? {};
+
+      const siteSettings: SiteSettingsConfig = {
+        ...DEFAULT_SITE_SETTINGS,
+        ...(rawSettingsPayload ?? {}),
+        menuSortMode: normalizeWorkSortMode(rawSettingsPayload?.menuSortMode),
+        seriesCatalog: resolvedSeriesCatalog,
+        workMetaMap: resolvedWorkMetaMap,
+      };
+
       return {
         brand: brandSnap.exists()
           ? ({...BRAND_CONFIG, ...(brandSnap.data()?.payload as Partial<SiteBrandConfig>)} as SiteBrandConfig)
@@ -953,12 +1008,7 @@ export const firestoreService = {
               ...(envSnap.data()?.payload as Partial<CafeEnvironmentConfig>),
             } as CafeEnvironmentConfig)
           : DEFAULT_ENVIRONMENT_CONFIG,
-        siteSettings: settingsSnap.exists()
-          ? ({
-              ...DEFAULT_SITE_SETTINGS,
-              ...(settingsSnap.data()?.payload as Partial<SiteSettingsConfig>),
-            } as SiteSettingsConfig)
-          : DEFAULT_SITE_SETTINGS,
+        siteSettings,
         assetOverrides: assetsSnap.exists()
           ? ((assetsSnap.data()?.payload?.overrides as Record<string, string>) || {})
           : {},
@@ -968,7 +1018,9 @@ export const firestoreService = {
               ...(policySnap.data() as Partial<LetterPolicyConfig>),
             } as LetterPolicyConfig)
           : DEFAULT_LETTER_POLICY,
-        works: worksSnap.docs.map((d) => mapWorkFromDoc(d.data())),
+        works: worksSnap.docs.map((d) =>
+          mapWorkFromDoc(d.data(), resolvedWorkMetaMap, resolvedSeriesCatalog)
+        ),
         roasting: roastingSnap.docs.map((d) => mapRoastingFromDoc(d.data())),
         notes: notesSnap.docs.map((d) => mapNoteFromDoc(d.data())),
         receipts: receiptsSnap.docs.map((d) => mapReceiptFromDoc(d.data())),
@@ -1023,15 +1075,34 @@ export const firestoreService = {
     const ref = doc(db, 'public_config', docId);
     try {
       const existing = await getDoc(ref);
+      let nextPayload = payload;
+      if (docId === 'site_settings' && existing.exists()) {
+        const existingPayload = (existing.data()?.payload as Record<string, unknown>) || {};
+        nextPayload = {
+          ...payload,
+          ...(Object.prototype.hasOwnProperty.call(payload, 'seriesCatalog') ||
+          existingPayload.seriesCatalog === undefined
+            ? {}
+            : {seriesCatalog: existingPayload.seriesCatalog}),
+          ...(Object.prototype.hasOwnProperty.call(payload, 'menuSortMode') ||
+          existingPayload.menuSortMode === undefined
+            ? {}
+            : {menuSortMode: existingPayload.menuSortMode}),
+          ...(Object.prototype.hasOwnProperty.call(payload, 'workMetaMap') ||
+          existingPayload.workMetaMap === undefined
+            ? {}
+            : {workMetaMap: existingPayload.workMetaMap}),
+        };
+      }
       const data = {
         configType: docId,
-        payload,
+        payload: nextPayload,
         updatedBy: uid,
         updatedAt: serverTimestamp(),
       };
       if (existing.exists()) {
         await updateDoc(ref, {
-          payload,
+          payload: nextPayload,
           updatedBy: uid,
           updatedAt: serverTimestamp(),
         });
@@ -1046,26 +1117,203 @@ export const firestoreService = {
   },
 
   async saveWork(work: WorkItem, isNewRecord: boolean): Promise<void> {
+    return this.saveWorkWithMeta(work, isNewRecord, {stampSiteEdited: false});
+  },
+
+  async saveWorkWithMeta(
+    work: WorkItem,
+    isNewRecord: boolean,
+    options?: {stampSiteEdited?: boolean}
+  ): Promise<void> {
+    const uid = auth.currentUser?.uid ?? '';
     const id = work.id.replace(/[^a-zA-Z0-9_-]/g, '') || makeSafeDocId('work');
-    const ref = doc(db, 'works', id);
-    const basePayload = buildWorkPayload(work, id);
+    const workRef = doc(db, 'works', id);
+    const settingsRef = doc(db, 'public_config', 'site_settings');
+
     try {
-      const existing = await getDoc(ref);
-      if (isNewRecord || !existing.exists()) {
-        await setDoc(ref, {...basePayload, createdAt: serverTimestamp()});
+      const [existingWork, existingSettingsSnap] = await Promise.all([
+        getDoc(workRef),
+        getDoc(settingsRef),
+      ]);
+
+      const rawSettings = existingSettingsSnap.exists()
+        ? ((existingSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+        : {};
+      const existingSeries = Array.isArray(rawSettings.seriesCatalog)
+        ? sanitizeSeriesCatalog(rawSettings.seriesCatalog)
+        : undefined;
+      const existingMetaMap = {...(rawSettings.workMetaMap ?? {})};
+
+      const matchedSeries =
+        work.seriesId && existingSeries
+          ? existingSeries.find((s) => s.id === work.seriesId)
+          : undefined;
+
+      const resolvedWork: WorkItem = {
+        ...work,
+        id,
+        seriesId: work.seriesId ?? (work.seriesName?.trim() ? makeDeterministicSeriesId(work.seriesName) : ''),
+        seriesName: matchedSeries ? matchedSeries.name : work.seriesName ?? '',
+        siteEditedAt: options?.stampSiteEdited ? getKstTodayDotDate() : work.siteEditedAt ?? '',
+      };
+
+      const basePayload = buildWorkPayload(resolvedWork, id);
+      existingMetaMap[id] = buildWorkExtendedMeta(resolvedWork);
+
+      const nextSettingsPayload: SiteSettingsConfig = {
+        ...DEFAULT_SITE_SETTINGS,
+        ...rawSettings,
+        workMetaMap: existingMetaMap,
+      };
+
+      const batch = writeBatch(db);
+      if (isNewRecord || !existingWork.exists()) {
+        batch.set(workRef, {...basePayload, createdAt: serverTimestamp()});
       } else {
-        await updateDoc(ref, {...basePayload, createdAt: existing.data().createdAt});
+        batch.update(workRef, {...basePayload, createdAt: existingWork.data().createdAt});
       }
+
+      if (existingSettingsSnap.exists()) {
+        batch.update(settingsRef, {
+          payload: nextSettingsPayload,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(settingsRef, {
+          configType: 'site_settings',
+          payload: nextSettingsPayload,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
       invalidatePublicCache();
-      await this.appendAuditLog(isNewRecord ? 'CREATE_WORK' : 'UPDATE_WORK', 'works', basePayload.title);
+      await this.appendAuditLog(
+        isNewRecord ? 'CREATE_WORK' : 'UPDATE_WORK',
+        'works',
+        basePayload.title
+      );
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `works/${id}`);
     }
   },
 
-  async deleteWork(id: string, title: string): Promise<void> {
+  async reorderWorksManualBatch(
+    updates: Array<{id: string; sortOrder: number}>,
+    auditLabel = '작품 수동 정렬 순서 변경'
+  ): Promise<void> {
+    if (updates.length === 0) return;
     try {
-      await deleteDoc(doc(db, 'works', id));
+      const batch = writeBatch(db);
+      updates.forEach((u) => {
+        const cleanId = u.id.replace(/[^a-zA-Z0-9_-]/g, '');
+        if (!cleanId) return;
+        batch.update(doc(db, 'works', cleanId), {
+          sortOrder: Number(u.sortOrder) || 0,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+      invalidatePublicCache();
+      await this.appendAuditLog('REORDER_WORKS', 'works', auditLabel);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, 'works');
+    }
+  },
+
+  async saveMenuAndSeriesState(params: {
+    seriesCatalog?: WorkSeriesItem[];
+    menuSortMode?: WorkSortMode;
+    workUpdates?: WorkItem[];
+    auditLabel: string;
+  }): Promise<void> {
+    const uid = auth.currentUser?.uid ?? '';
+    const settingsRef = doc(db, 'public_config', 'site_settings');
+
+    try {
+      const existingSettingsSnap = await getDoc(settingsRef);
+      const rawSettings = existingSettingsSnap.exists()
+        ? ((existingSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+        : {};
+      const nextMetaMap = {...(rawSettings.workMetaMap ?? {})};
+
+      const batch = writeBatch(db);
+      if (params.workUpdates && params.workUpdates.length > 0) {
+        const existingSnaps = await Promise.all(
+          params.workUpdates.map((w) => getDoc(doc(db, 'works', w.id)))
+        );
+        params.workUpdates.forEach((w, idx) => {
+          const id = w.id.replace(/[^a-zA-Z0-9_-]/g, '');
+          if (!id) return;
+          const snap = existingSnaps[idx];
+          const payload = buildWorkPayload(w, id);
+          nextMetaMap[id] = buildWorkExtendedMeta(w);
+          const workRef = doc(db, 'works', id);
+          if (snap.exists()) {
+            batch.update(workRef, {...payload, createdAt: snap.data().createdAt});
+          } else {
+            batch.set(workRef, {...payload, createdAt: serverTimestamp()});
+          }
+        });
+      }
+
+      const nextSettingsPayload: SiteSettingsConfig = {
+        ...DEFAULT_SITE_SETTINGS,
+        ...rawSettings,
+        ...(params.seriesCatalog !== undefined
+          ? {seriesCatalog: sanitizeSeriesCatalog(params.seriesCatalog)}
+          : {}),
+        ...(params.menuSortMode !== undefined
+          ? {menuSortMode: normalizeWorkSortMode(params.menuSortMode)}
+          : {}),
+        workMetaMap: nextMetaMap,
+      };
+
+      if (existingSettingsSnap.exists()) {
+        batch.update(settingsRef, {
+          payload: nextSettingsPayload,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(settingsRef, {
+          configType: 'site_settings',
+          payload: nextSettingsPayload,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+      invalidatePublicCache();
+      await this.appendAuditLog('UPDATE_MENU_CATALOG', 'site_settings', params.auditLabel);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'public_config/site_settings');
+    }
+  },
+
+  async deleteWork(id: string, title: string): Promise<void> {
+    const uid = auth.currentUser?.uid ?? '';
+    const settingsRef = doc(db, 'public_config', 'site_settings');
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'works', id));
+      const existingSettingsSnap = await getDoc(settingsRef);
+      if (existingSettingsSnap.exists()) {
+        const rawSettings = (existingSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {};
+        if (rawSettings.workMetaMap && id in rawSettings.workMetaMap) {
+          const nextMetaMap = {...rawSettings.workMetaMap};
+          delete nextMetaMap[id];
+          batch.update(settingsRef, {
+            payload: {...DEFAULT_SITE_SETTINGS, ...rawSettings, workMetaMap: nextMetaMap},
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
       invalidatePublicCache();
       await this.appendAuditLog('DELETE_WORK', 'works', title);
     } catch (error) {
@@ -1462,20 +1710,61 @@ export const firestoreService = {
           );
         }
       }
+      const settingsRef = doc(db, 'public_config', 'site_settings');
+      const settingsSnap = await getDoc(settingsRef);
+      const existingSettingsPayload = settingsSnap.exists()
+        ? ((settingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+        : {};
+      const nextWorkMetaMap: Record<string, WorkExtendedMeta> = {
+        ...(existingSettingsPayload.workMetaMap ?? {}),
+      };
+      let shouldWriteSettings = false;
+      let nextSettingsPayload: SiteSettingsConfig = {
+        ...DEFAULT_SITE_SETTINGS,
+        ...existingSettingsPayload,
+      };
+
       if (bundle.siteSettings) {
-        const settingsRef = doc(db, 'public_config', 'site_settings');
-        const settingsSnap = await getDoc(settingsRef);
         if (overwriteExisting || !settingsSnap.exists()) {
-          ops.push((batch) =>
-            batch.set(settingsRef, {
-              configType: 'site_settings',
-              payload: bundle.siteSettings,
-              updatedBy: uid,
-              updatedAt: serverTimestamp(),
-            })
-          );
+          nextSettingsPayload = {
+            ...DEFAULT_SITE_SETTINGS,
+            ...bundle.siteSettings,
+            seriesCatalog: Array.isArray(bundle.siteSettings.seriesCatalog)
+              ? sanitizeSeriesCatalog(bundle.siteSettings.seriesCatalog)
+              : existingSettingsPayload.seriesCatalog,
+            menuSortMode:
+              bundle.siteSettings.menuSortMode !== undefined
+                ? normalizeWorkSortMode(bundle.siteSettings.menuSortMode)
+                : existingSettingsPayload.menuSortMode,
+            workMetaMap: {
+              ...nextWorkMetaMap,
+              ...(bundle.siteSettings.workMetaMap ?? {}),
+            },
+          };
+          shouldWriteSettings = true;
         }
       }
+
+      if (Array.isArray(bundle.seriesCatalog)) {
+        if (overwriteExisting || existingSettingsPayload.seriesCatalog === undefined) {
+          nextSettingsPayload = {
+            ...nextSettingsPayload,
+            seriesCatalog: sanitizeSeriesCatalog(bundle.seriesCatalog),
+          };
+          shouldWriteSettings = true;
+        }
+      }
+
+      if (bundle.menuSortMode !== undefined) {
+        if (overwriteExisting || existingSettingsPayload.menuSortMode === undefined) {
+          nextSettingsPayload = {
+            ...nextSettingsPayload,
+            menuSortMode: normalizeWorkSortMode(bundle.menuSortMode),
+          };
+          shouldWriteSettings = true;
+        }
+      }
+
       if (bundle.assetOverrides) {
         const assetsRef = doc(db, 'public_config', 'assets_registry');
         const assetsSnap = await getDoc(assetsRef);
@@ -1498,10 +1787,28 @@ export const firestoreService = {
           const ref = doc(db, 'works', id);
           const snap = await getDoc(ref);
           if (snap.exists() && !overwriteExisting) continue;
-          const payload = buildWorkPayload({...w, sortOrder: w.sortOrder ?? idx + 1}, id);
+          const normalizedWork: WorkItem = {...w, id, sortOrder: w.sortOrder ?? idx + 1};
+          const payload = buildWorkPayload(normalizedWork, id);
           const createdAtValue = snap.exists() ? snap.data().createdAt : serverTimestamp();
           ops.push((batch) => batch.set(ref, {...payload, createdAt: createdAtValue}));
+          nextWorkMetaMap[id] = buildWorkExtendedMeta(normalizedWork);
+          shouldWriteSettings = true;
         }
+      }
+
+      if (shouldWriteSettings) {
+        const finalSettingsPayload: SiteSettingsConfig = {
+          ...nextSettingsPayload,
+          workMetaMap: nextWorkMetaMap,
+        };
+        ops.push((batch) =>
+          batch.set(settingsRef, {
+            configType: 'site_settings',
+            payload: finalSettingsPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          })
+        );
       }
 
       if (Array.isArray(bundle.roasting)) {

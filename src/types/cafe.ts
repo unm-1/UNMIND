@@ -81,6 +81,44 @@ export interface SiteBrandConfig {
 
 export type WorkCategory = 'signature' | 'seasonal' | 'single';
 
+export type WorkSortMode =
+  | 'manual'
+  | 'latest_release'
+  | 'oldest_release'
+  | 'work_updated'
+  | 'title_asc';
+
+export type WorkExternalLinkKind = 'intro' | 'ost' | 'archive' | 'other';
+
+export interface WorkExternalLink {
+  id: string;
+  label: string;
+  url: string;
+  kind?: WorkExternalLinkKind;
+  enabled: boolean;
+}
+
+export interface WorkSeriesItem {
+  id: string;
+  name: string;
+  description: string;
+  coverUrl?: string;
+  sortOrder: number;
+  isPublic?: boolean;
+}
+
+export interface WorkExtendedMeta {
+  seriesId?: string;
+  workUpdatedAt?: string;
+  siteEditedAt?: string;
+  isSeasonal?: boolean;
+  showExternalLinks?: boolean;
+  crackUrl?: string;
+  crackLabel?: string;
+  crackEnabled?: boolean;
+  externalLinks?: WorkExternalLink[];
+}
+
 export interface FlavorProfile {
   sweetness: number; // 1-5
   tension: number;   // 1-5
@@ -94,6 +132,7 @@ export interface WorkItem {
   title: string;
   koreanTitle: string;
   subtitle: string;
+  seriesId?: string;
   seriesName?: string;
   category: WorkCategory;
   genre: string;
@@ -102,9 +141,13 @@ export interface WorkItem {
   tastingNotes: string[];
   tags?: string[];
   releasedAt: string;
+  workUpdatedAt?: string;
+  siteEditedAt?: string;
   isNew?: boolean;
   isFeatured?: boolean;
+  isSeasonal?: boolean;
   isPublic?: boolean;
+  showExternalLinks?: boolean;
   sortOrder?: number;
   coverAssetKey: string;
   thumbnailUrl?: string;
@@ -112,6 +155,10 @@ export interface WorkItem {
   pairingDrink: string;
   platformLabel: string;
   externalUrl: string;
+  crackUrl?: string;
+  crackLabel?: string;
+  crackEnabled?: boolean;
+  externalLinks?: WorkExternalLink[];
   flavor: FlavorProfile;
 }
 
@@ -244,6 +291,9 @@ export interface SiteSettingsConfig {
   letterForbiddenNotice: string;
   navMenuItems: NavDirectoryItem[];
   faqs: FaqItem[];
+  seriesCatalog?: WorkSeriesItem[];
+  menuSortMode?: WorkSortMode;
+  workMetaMap?: Record<string, WorkExtendedMeta>;
 }
 
 export type LetterStatus = 'unread' | 'read' | 'archived' | 'trash';
@@ -296,6 +346,8 @@ export interface ContentBackupBundle {
   environment?: CafeEnvironmentConfig;
   siteSettings?: SiteSettingsConfig;
   assetOverrides?: Record<string, string>;
+  seriesCatalog?: WorkSeriesItem[];
+  menuSortMode?: WorkSortMode;
   works?: WorkItem[];
   roasting?: RoastingProject[];
   notes?: BaristaNote[];

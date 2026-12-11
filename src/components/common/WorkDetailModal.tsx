@@ -1,6 +1,7 @@
 import React, {useEffect} from 'react';
 import {ExternalLink, X} from 'lucide-react';
 import type {AssetSlot, WorkItem} from '../../types/cafe';
+import {getVisibleWorkLinks} from '../../utils/workCatalog';
 import {PixelDessertCase, PixelSteamingCup} from '../pixel/PixelSprites';
 import {SafeImage} from './SafeImage';
 
@@ -37,6 +38,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
 
   const coverSlot = assets[work.coverAssetKey];
   const artworkSrc = work.thumbnailUrl || coverSlot?.src;
+  const {crackLink, extraLinks} = getVisibleWorkLinks(work);
 
   return (
     <div
@@ -51,13 +53,29 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top bar */}
-        <div className="flex items-center justify-between border-b border-[#DCC3A3] px-6 py-4 dark:border-[#4A3226]">
-          <div className="flex items-center gap-3 text-xs text-[#713D16] dark:text-[#DCC3A3]">
+        <div className="flex items-center justify-between gap-3 border-b border-[#DCC3A3] px-6 py-4 dark:border-[#4A3226]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#713D16] dark:text-[#DCC3A3]">
             <span className="font-mono-tabular font-semibold">{work.code}</span>
             <span aria-hidden="true">·</span>
             <span>{work.format}</span>
             <span aria-hidden="true">·</span>
-            <span>{work.releasedAt}</span>
+            <span className="font-mono-tabular">출시 {work.releasedAt}</span>
+            {work.workUpdatedAt && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-tabular text-[#566B50] dark:text-[#96B78B]">
+                  작품 업데이트 {work.workUpdatedAt}
+                </span>
+              </>
+            )}
+            {work.siteEditedAt && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-tabular opacity-75">
+                  정보 수정 {work.siteEditedAt}
+                </span>
+              </>
+            )}
           </div>
           <button
             type="button"
@@ -113,7 +131,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
                 <span>{work.tastingNotes.join(' · ')}</span>
               </div>
 
-              <p className="mt-5 text-[15px] leading-relaxed text-[#302019] dark:text-[#F8EEDD]/90">
+              <p className="mt-5 whitespace-pre-line text-[15px] leading-relaxed text-[#302019] dark:text-[#F8EEDD]/90">
                 {work.summary}
               </p>
 
@@ -178,15 +196,34 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
               >
                 업데이트 영수증 보기
               </button>
-              <a
-                href={work.externalUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 rounded-sm bg-[#713D16] px-5 py-2.5 text-xs font-semibold text-[#F8EEDD] transition-colors hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C] dark:hover:bg-[#BE8F67]"
-              >
-                <span>{work.platformLabel}</span>
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
+
+              {(crackLink || extraLinks.length > 0) && (
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {extraLinks.map((link) => (
+                    <a
+                      key={link.id}
+                      href={link.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-sm border border-[#713D16] bg-[#F3E6D0] px-3.5 py-2.5 text-xs font-semibold text-[#713D16] transition-colors hover:bg-[#EFE3CE] dark:border-[#AC7D55] dark:bg-[#1B110C] dark:text-[#F5DFA4] dark:hover:bg-[#302019]"
+                    >
+                      <span>{link.label}</span>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  ))}
+                  {crackLink && (
+                    <a
+                      href={crackLink.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 rounded-sm bg-[#713D16] px-5 py-2.5 text-xs font-semibold text-[#F8EEDD] transition-colors hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C] dark:hover:bg-[#BE8F67]"
+                    >
+                      <span>{crackLink.label}</span>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
