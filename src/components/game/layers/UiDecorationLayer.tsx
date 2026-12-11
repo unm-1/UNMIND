@@ -2,6 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {Clock, MessageCircle, Move, X} from 'lucide-react';
 import {resolveMouseExpressionSlot} from '../../../data/assets';
 import type {
+  AdminDefaultTimePreset,
   AssetSlot,
   MouseExpressionKey,
   SeasonType,
@@ -13,6 +14,7 @@ import {SafeImage} from '../../common/SafeImage';
 interface UiDecorationLayerProps {
   scene: 'exterior' | 'interior';
   timeOfDay: TimeOfDay;
+  timePreset?: AdminDefaultTimePreset;
   season: SeasonType;
   brand: SiteBrandConfig;
   assets: Record<string, AssetSlot>;
@@ -37,6 +39,13 @@ const SEASON_KO: Record<SeasonType, string> = {
 const TIME_KO: Record<TimeOfDay, string> = {
   morning: '낮',
   evening: '밤',
+};
+
+const PRESET_KO: Record<AdminDefaultTimePreset, string> = {
+  dawn: '아침',
+  day: '낮',
+  dusk: '저녁',
+  night: '밤',
 };
 
 const EXPRESSION_BADGE_KO: Record<MouseExpressionKey, string> = {
@@ -79,6 +88,7 @@ function formatLiveClock(now: Date): {desktop: string; compact: string} {
 export const UiDecorationLayer: React.FC<UiDecorationLayerProps> = ({
   scene,
   timeOfDay,
+  timePreset,
   season,
   brand,
   assets,
@@ -131,7 +141,7 @@ export const UiDecorationLayer: React.FC<UiDecorationLayerProps> = ({
         }`}
       >
         {scene === 'exterior' ? 'EXTERIOR · 입구' : 'INTERIOR · 홀'} · {SEASON_KO[season]} ·{' '}
-        {TIME_KO[timeOfDay]}
+        {timePreset ? PRESET_KO[timePreset] : TIME_KO[timeOfDay]}
       </div>
 
       {/* Right Live Date & Time HUD Readout */}

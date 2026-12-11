@@ -22,6 +22,7 @@ import {
   Settings,
   ShieldAlert,
   Sparkles,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -63,11 +64,13 @@ import {
   AdminRadioSection,
   AdminSettingsSection,
 } from '../admin/AdminMediaAndConfigSections';
+import {AdminGuestsSection} from '../admin/AdminGuestsSection';
 import {PixelStaffDoor} from '../pixel/PixelSprites';
 
 type ConsoleTab =
   | 'dashboard'
   | 'works'
+  | 'guests'
   | 'notices'
   | 'letters'
   | 'radio'
@@ -467,6 +470,12 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
       badge: bundle?.works.length,
     },
     {
+      id: 'guests',
+      label: '손님 캐릭터',
+      icon: <Users className="h-4 w-4" />,
+      badge: bundle?.siteSettings.cafeGuests?.length ?? 0,
+    },
+    {
       id: 'notices',
       label: '공지 · 게시판',
       icon: <Megaphone className="h-4 w-4" />,
@@ -738,9 +747,10 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
                     </div>
 
                     {/* Quick Jump Shortcuts */}
-                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-7">
                       {[
                         {tab: 'works' as const, label: '작품 추가·수정'},
+                        {tab: 'guests' as const, label: '손님 캐릭터 배치'},
                         {tab: 'notices' as const, label: '공지 작성'},
                         {tab: 'letters' as const, label: '쪽지함 열기'},
                         {tab: 'radio' as const, label: '음원·가사 편집'},
@@ -861,6 +871,20 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
                     roasting={bundle.roasting}
                     notes={bundle.notes}
                     receipts={bundle.receipts}
+                    assets={effectiveAssets}
+                    onReload={refreshAllAndPublic}
+                    onToast={pushToast}
+                    onRequestConfirm={setConfirmDialog}
+                    onDirtyChange={setIsDirty}
+                  />
+                )}
+
+                {activeTab === 'guests' && (
+                  <AdminGuestsSection
+                    siteSettings={bundle.siteSettings}
+                    brand={bundle.brand}
+                    environment={bundle.environment}
+                    works={bundle.works}
                     assets={effectiveAssets}
                     onReload={refreshAllAndPublic}
                     onToast={pushToast}

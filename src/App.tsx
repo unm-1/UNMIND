@@ -28,6 +28,7 @@ import {
 } from './services/firestoreService';
 import {cafeRadioPlayer} from './services/radioPlayer';
 import type {
+  AdminDefaultTimePreset,
   PageId,
   RadioRepeatMode,
   RadioTrack,
@@ -40,6 +41,7 @@ const VISITOR_ENV_STORAGE_KEY = 'unmind_visitor_env_v1';
 
 interface VisitorEnvPreference {
   timeOfDay?: TimeOfDay;
+  timePreset?: AdminDefaultTimePreset;
   season?: SeasonType;
 }
 
@@ -51,6 +53,14 @@ function readVisitorEnvPreference(): VisitorEnvPreference {
     const pref: VisitorEnvPreference = {};
     if (parsed.timeOfDay === 'morning' || parsed.timeOfDay === 'evening') {
       pref.timeOfDay = parsed.timeOfDay;
+    }
+    if (
+      parsed.timePreset === 'dawn' ||
+      parsed.timePreset === 'day' ||
+      parsed.timePreset === 'dusk' ||
+      parsed.timePreset === 'night'
+    ) {
+      pref.timePreset = parsed.timePreset;
     }
     if (
       parsed.season === 'spring' ||
@@ -111,6 +121,14 @@ export default function App() {
   // Visitor Environment State (Admin defaults unless visitor overrides locally)
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>(
     initialVisitorPref.timeOfDay ?? DEFAULT_ENVIRONMENT_CONFIG.defaultTimeOfDay
+  );
+  const [timePreset, setTimePreset] = useState<AdminDefaultTimePreset>(
+    initialVisitorPref.timePreset ??
+      (initialVisitorPref.timeOfDay
+        ? initialVisitorPref.timeOfDay === 'evening'
+          ? 'night'
+          : 'day'
+        : DEFAULT_ENVIRONMENT_CONFIG.defaultTimePreset)
   );
   const [season, setSeason] = useState<SeasonType>(
     initialVisitorPref.season ?? initialLocalSnapshot.brand.seasonalMood
@@ -192,8 +210,9 @@ export default function App() {
 
     // Apply Admin's default environment ONLY if visitor has not set local preference
     const visitorPref = readVisitorEnvPreference();
-    if (!visitorPref.timeOfDay) {
+    if (!visitorPref.timePreset && !visitorPref.timeOfDay) {
       setTimeOfDay(remote.environment.defaultTimeOfDay);
+      setTimePreset(remote.environment.defaultTimePreset);
     }
     if (!visitorPref.season) {
       setSeason(remote.environment.defaultSeason);
@@ -277,9 +296,20 @@ export default function App() {
   }, []);
 
   const handleVisitorChangeTimeOfDay = (nextTime: TimeOfDay) => {
+    const nextPreset: AdminDefaultTimePreset = nextTime === 'evening' ? 'night' : 'day';
+    setTimeOfDay(nextTime);
+    setTimePreset(nextPreset);
+    const current = readVisitorEnvPreference();
+    writeVisitorEnvPreference({...current, timeOfDay: nextTime, timePreset: nextPreset});
+  };
+
+  const handleVisitorChangeTimePreset = (nextPreset: AdminDefaultTimePreset) => {
+    const nextTime: TimeOfDay =
+      nextPreset === 'dusk' || nextPreset === 'night' ? 'evening' : 'morning';
+    setTimePreset(nextPreset);
     setTimeOfDay(nextTime);
     const current = readVisitorEnvPreference();
-    writeVisitorEnvPreference({...current, timeOfDay: nextTime});
+    writeVisitorEnvPreference({...current, timeOfDay: nextTime, timePreset: nextPreset});
   };
 
   const handleVisitorChangeSeason = (nextSeason: SeasonType) => {
@@ -437,8 +467,11 @@ export default function App() {
         scene={scene}
         brand={publicData.brand}
         timeOfDay={timeOfDay}
+        timePreset={timePreset}
         season={season}
         assets={publicData.assets}
+        guests={publicData.siteSettings.cafeGuests ?? []}
+        guestDragEnabled={publicData.siteSettings.guestDragEnabled !== false}
         activeTrack={activeTrack}
         isRadioPlaying={isRadioPlaying}
         weatherEffectsEnabled={publicData.environment.weatherEffectsEnabled}
@@ -450,6 +483,7 @@ export default function App() {
         }}
         onOpenModal={handleOpenModal}
         onChangeTimeOfDay={handleVisitorChangeTimeOfDay}
+        onChangeTimePreset={handleVisitorChangeTimePreset}
         onChangeSeason={handleVisitorChangeSeason}
         onToggleRadio={handleToggleRadio}
       />

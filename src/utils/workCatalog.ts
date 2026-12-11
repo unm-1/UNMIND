@@ -579,22 +579,40 @@ export function sortSeriesByMode(
 }
 
 export function getSeasonalWorks(works: WorkItem[]): WorkItem[] {
+  const seen = new Set<string>();
   return works
-    .filter((w) => w.isPublic !== false && (w.isSeasonal ?? w.category === 'seasonal'))
+    .filter((w) => {
+      if (w.isPublic === false) return false;
+      const matches = Boolean(w.isNew) || Boolean(w.isSeasonal) || w.category === 'seasonal';
+      if (!matches || seen.has(w.id)) return false;
+      seen.add(w.id);
+      return true;
+    })
     .sort(
       (a, b) =>
         parseDateSortScore(b.releasedAt) - parseDateSortScore(a.releasedAt) ||
-        (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
+        (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+        a.title.localeCompare(b.title, 'ko')
     );
 }
 
 export function getBaristaPickWorks(works: WorkItem[]): WorkItem[] {
+  const seen = new Set<string>();
   return works
-    .filter((w) => w.isPublic !== false && Boolean(w.isFeatured))
+    .filter((w) => {
+      if (w.isPublic === false || !w.isFeatured) return false;
+      if (seen.has(w.id)) return false;
+      seen.add(w.id);
+      return true;
+    })
     .sort((a, b) => {
       const sa = parseDateSortScore(a.workUpdatedAt) || parseDateSortScore(a.releasedAt);
       const sb = parseDateSortScore(b.workUpdatedAt) || parseDateSortScore(b.releasedAt);
-      return sb - sa || (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+      return (
+        sb - sa ||
+        (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+        a.title.localeCompare(b.title, 'ko')
+      );
     });
 }
 

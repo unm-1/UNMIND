@@ -63,10 +63,14 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
     setSortMode(menuSortMode);
   }, [menuSortMode]);
 
-  const publicWorks = useMemo(
-    () => works.filter((w) => w.isPublic !== false),
-    [works]
-  );
+  const publicWorks = useMemo(() => {
+    const seen = new Set<string>();
+    return works.filter((w) => {
+      if (w.isPublic === false || seen.has(w.id)) return false;
+      seen.add(w.id);
+      return true;
+    });
+  }, [works]);
 
   const effectiveSeries = useMemo(
     () =>

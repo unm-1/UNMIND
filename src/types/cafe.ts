@@ -333,6 +333,29 @@ export interface CafeEnvironmentConfig {
   animationsEnabled: boolean;
 }
 
+export type GuestTimeSlot = 'all' | 'morning' | 'day' | 'evening' | 'night';
+
+export interface CafeGuestCharacter {
+  id: string;
+  name: string;
+  workId?: string;
+  imageUrl: string;
+  scale: number;
+  flipX: boolean;
+  layerOrder: number;
+  defaultX: number;
+  defaultY: number;
+  isVisible: boolean;
+  timeSlot: GuestTimeSlot;
+  isRandomSpawn: boolean;
+  spawnProbability: number;
+  movementEnabled: boolean;
+  moveRange: number;
+  dialogueEnabled: boolean;
+  dialogues: string[];
+  sortOrder: number;
+}
+
 export interface SiteSettingsConfig {
   maintenanceMode: boolean;
   maintenanceMessage: string;
@@ -347,6 +370,8 @@ export interface SiteSettingsConfig {
   menuSortMode?: WorkSortMode;
   pairingMenuCatalog?: PairingMenuItem[];
   workMetaMap?: Record<string, WorkExtendedMeta>;
+  cafeGuests?: CafeGuestCharacter[];
+  guestDragEnabled?: boolean;
 }
 
 export type LetterStatus = 'unread' | 'read' | 'archived' | 'trash';
@@ -394,7 +419,14 @@ export interface DbConnectionState {
 export interface ContentBackupBundle {
   schemaVersion: number;
   exportedAt: string;
-  kind: 'full-content' | 'works' | 'notices' | 'radio' | 'environment' | 'site_settings';
+  kind:
+    | 'full-content'
+    | 'works'
+    | 'notices'
+    | 'radio'
+    | 'environment'
+    | 'site_settings'
+    | 'cafe_guests';
   brand?: SiteBrandConfig;
   environment?: CafeEnvironmentConfig;
   siteSettings?: SiteSettingsConfig;
@@ -402,6 +434,8 @@ export interface ContentBackupBundle {
   seriesCatalog?: WorkSeriesItem[];
   menuSortMode?: WorkSortMode;
   pairingMenuCatalog?: PairingMenuItem[];
+  cafeGuests?: CafeGuestCharacter[];
+  guestDragEnabled?: boolean;
   works?: WorkItem[];
   roasting?: RoastingProject[];
   notes?: BaristaNote[];

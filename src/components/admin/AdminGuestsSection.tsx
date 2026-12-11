@@ -1,0 +1,1387 @@
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  Edit3,
+  Eye,
+  EyeOff,
+  FlipHorizontal2,
+  Layers,
+  MessageSquare,
+  Move,
+  Plus,
+  RotateCcw,
+  Save,
+  Sparkles,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import {firestoreService, makeSafeDocId} from '../../services/firestoreService';
+import type {
+  AdminDefaultTimePreset,
+  AssetSlot,
+  CafeEnvironmentConfig,
+  CafeGuestCharacter,
+  GuestTimeSlot,
+  SiteBrandConfig,
+  SiteSettingsConfig,
+  TimeOfDay,
+  WorkItem,
+} from '../../types/cafe';
+import {
+  clampGuestCoordinates,
+  clampGuestScale,
+  doesGuestMatchTimeSlot,
+  GUEST_COORD_BOUNDS,
+  GUEST_SCALE_BOUNDS,
+  GUEST_TIME_SLOT_OPTIONS,
+  isDataOrBase64ImageUrl,
+  sanitizeGuestDialogues,
+  sanitizeGuestImageUrl,
+} from '../../utils/cafeGuests';
+import {BackgroundLayer} from '../game/layers/BackgroundLayer';
+import {ObjectsLayer} from '../game/layers/ObjectsLayer';
+import {
+  formatSafeErrorMessage,
+  type ConfirmDialogState,
+  type ToastKind,
+} from './AdminHelpers';
+
+interface AdminGuestsSectionProps {
+  siteSettings: SiteSettingsConfig;
+  brand: SiteBrandConfig;
+  environment: CafeEnvironmentConfig;
+  works: WorkItem[];
+  assets: Record<string, AssetSlot>;
+  onReload: () => Promise<void>;
+  onToast: (kind: ToastKind, text: string) => void;
+  onRequestConfirm: (dialog: ConfirmDialogState) => void;
+  onDirtyChange: (dirty: boolean) => void;
+}
+
+function presetToTimeOfDay(preset: AdminDefaultTimePreset): TimeOfDay {
+  return preset === 'dusk' || preset === 'night' ? 'evening' : 'morning';
+}
+
+function createBlankGuest(nextIndex: number): CafeGuestCharacter {
+  return {
+    id: makeSafeDocId('guest'),
+    name: '',
+    workId: '',
+    imageUrl: '',
+    scale: 1,
+    flipX: false,
+    layerOrder: nextIndex,
+    defaultX: Math.min(82, 22 + ((nextIndex - 1) % 5) * 14),
+    defaultY: 84,
+    isVisible: true,
+    timeSlot: 'all',
+    isRandomSpawn: false,
+    spawnProbability: 100,
+    movementEnabled: false,
+    moveRange: 8,
+    dialogueEnabled: true,
+    dialogues: [],
+    sortOrder: nextIndex,
+  };
+}
+
+export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
+  siteSettings,
+  brand,
+  environment,
+  works,
+  assets,
+  onReload,
+  onToast,
+  onRequestConfirm,
+  onDirtyChange,
+}) => {
+  const savedGuests = useMemo(
+    () => siteSettings.cafeGuests ?? [],
+    [siteSettings.cafeGuests]
+  );
+  const savedDragEnabled = siteSettings.guestDragEnabled !== false;
+
+  const [guestsDraft, setGuestsDraft] = useState<CafeGuestCharacter[]>(savedGuests);
+  const [guestDragEnabled, setGuestDragEnabled] = useState<boolean>(savedDragEnabled);
+  const [selectedGuestId, setSelectedGuestId] = useState<string>(
+    () => savedGuests[0]?.id ?? ''
+  );
+  const [hasStageDraftChanges, setHasStageDraftChanges] = useState(false);
+
+  // Preview time filter in Placement Editor
+  const [previewPreset, setPreviewPreset] = useState<AdminDefaultTimePreset>(
+    environment.defaultTimePreset ?? 'day'
+  );
+  const [showHiddenInEditor, setShowHiddenInEditor] = useState(true);
+
+  // Character CRUD modal / form state
+  const [editingGuest, setEditingGuest] = useState<CafeGuestCharacter | null>(null);
+  const [isNewGuest, setIsNewGuest] = useState(false);
+  const [newDialogueText, setNewDialogueText] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  // Stage pointer drag state
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [draggingGuestId, setDraggingGuestId] = useState<string | null>(null);
+  const dragMetaRef = useRef<{
+    guestId: string;
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
+
+  useEffect(() => {
+    setGuestsDraft(savedGuests);
+    setGuestDragEnabled(savedDragEnabled);
+    setHasStageDraftChanges(false);
+    setSelectedGuestId((prev) =>
+      prev && savedGuests.some((g) => g.id === prev) ? prev : savedGuests[0]?.id ?? ''
+    );
+  }, [savedGuests, savedDragEnabled]);
+
+  useEffect(() => {
+    onDirtyChange(hasStageDraftChanges || editingGuest !== null);
+  }, [hasStageDraftChanges, editingGuest, onDirtyChange]);
+
+  const selectedGuest = useMemo(
+    () => guestsDraft.find((g) => g.id === selectedGuestId) ?? null,
+    [guestsDraft, selectedGuestId]
+  );
+
+  // Global drag listeners for the Placement Editor stage
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      const meta = dragMetaRef.current;
+      const stageEl = stageRef.current;
+      if (!meta || e.pointerId !== meta.pointerId || !stageEl) return;
+
+      const rect = stageEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const dxPct = ((e.clientX - meta.startClientX) / rect.width) * 100;
+      const dyPct = ((e.clientY - meta.startClientY) / rect.height) * 100;
+      const next = clampGuestCoordinates(meta.startX + dxPct, meta.startY + dyPct);
+
+      setGuestsDraft((prev) =>
+        prev.map((g) =>
+          g.id === meta.guestId ? {...g, defaultX: next.x, defaultY: next.y} : g
+        )
+      );
+      setHasStageDraftChanges(true);
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      const meta = dragMetaRef.current;
+      if (!meta || e.pointerId !== meta.pointerId) return;
+      dragMetaRef.current = null;
+      setDraggingGuestId(null);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, []);
+
+  const persistGuestsList = async (
+    nextList: CafeGuestCharacter[],
+    nextDragEnabled: boolean,
+    auditLabel: string,
+    rollbackList: CafeGuestCharacter[] = guestsDraft,
+    rollbackDrag: boolean = guestDragEnabled
+  ) => {
+    setSaving(true);
+    try {
+      await firestoreService.saveCafeGuestsState({
+        cafeGuests: nextList,
+        guestDragEnabled: nextDragEnabled,
+        auditLabel,
+      });
+      setHasStageDraftChanges(false);
+      await onReload();
+      onToast('success', 'CAFÉ GUESTS 설정이 저장되었습니다.');
+      return true;
+    } catch (err) {
+      // Restore previous valid state cleanly on save failure
+      setGuestsDraft(rollbackList);
+      setGuestDragEnabled(rollbackDrag);
+      onToast('error', `손님 캐릭터 저장 실패: ${formatSafeErrorMessage(err)}`);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSavePlacementEditor = async () => {
+    await persistGuestsList(
+      guestsDraft,
+      guestDragEnabled,
+      `손님 캐릭터 배치 편집 (${guestsDraft.length}명)`,
+      savedGuests,
+      savedDragEnabled
+    );
+  };
+
+  const handleResetAllUnsavedPlacement = () => {
+    setGuestsDraft(savedGuests);
+    setGuestDragEnabled(savedDragEnabled);
+    setHasStageDraftChanges(false);
+    onToast('info', '배치 편집 내용을 마지막 저장 상태로 되돌렸습니다.');
+  };
+
+  const handleResetSelectedGuestPosition = () => {
+    if (!selectedGuest) return;
+    const savedMatch = savedGuests.find((g) => g.id === selectedGuest.id);
+    const targetCoords = savedMatch
+      ? {x: savedMatch.defaultX, y: savedMatch.defaultY}
+      : {x: 50, y: 84};
+    setGuestsDraft((prev) =>
+      prev.map((g) =>
+        g.id === selectedGuest.id
+          ? {...g, defaultX: targetCoords.x, defaultY: targetCoords.y}
+          : g
+      )
+    );
+    setHasStageDraftChanges(true);
+  };
+
+  const updateSelectedGuestDraft = (patch: Partial<CafeGuestCharacter>) => {
+    if (!selectedGuestId) return;
+    setGuestsDraft((prev) =>
+      prev.map((g) => (g.id === selectedGuestId ? {...g, ...patch} : g))
+    );
+    setHasStageDraftChanges(true);
+  };
+
+  const handleToggleGuestDragGlobal = async (nextVal: boolean) => {
+    const prevDrag = guestDragEnabled;
+    setGuestDragEnabled(nextVal);
+    await persistGuestsList(
+      guestsDraft,
+      nextVal,
+      `방문자 손님 드래그 ${nextVal ? '허용' : '비활성화'}`,
+      guestsDraft,
+      prevDrag
+    );
+  };
+
+  const handleToggleGuestVisibility = async (guest: CafeGuestCharacter) => {
+    const prevList = guestsDraft;
+    const nextList = prevList.map((g) =>
+      g.id === guest.id ? {...g, isVisible: !g.isVisible} : g
+    );
+    setGuestsDraft(nextList);
+    await persistGuestsList(
+      nextList,
+      guestDragEnabled,
+      `손님 캐릭터 노출 변경: ${guest.name} (${!guest.isVisible ? 'ON' : 'OFF'})`,
+      prevList,
+      guestDragEnabled
+    );
+  };
+
+  const handleMoveSortOrder = async (index: number, delta: -1 | 1) => {
+    const targetIdx = index + delta;
+    if (targetIdx < 0 || targetIdx >= guestsDraft.length) return;
+    const prevList = guestsDraft;
+    const copy = [...prevList];
+    const [moved] = copy.splice(index, 1);
+    copy.splice(targetIdx, 0, moved);
+    const reindexed = copy.map((g, idx) => ({...g, sortOrder: idx + 1}));
+    setGuestsDraft(reindexed);
+    await persistGuestsList(
+      reindexed,
+      guestDragEnabled,
+      `손님 목록 순서 변경: ${moved.name}`,
+      prevList,
+      guestDragEnabled
+    );
+  };
+
+  const startNewGuest = () => {
+    setIsNewGuest(true);
+    setEditingGuest(createBlankGuest(guestsDraft.length + 1));
+    setNewDialogueText('');
+  };
+
+  const startEditGuest = (guest: CafeGuestCharacter) => {
+    setIsNewGuest(false);
+    setEditingGuest({...guest, dialogues: [...guest.dialogues]});
+    setNewDialogueText('');
+  };
+
+  const handleDuplicateGuest = (guest: CafeGuestCharacter) => {
+    const nextIndex = guestsDraft.length + 1;
+    const offsetCoords = clampGuestCoordinates(guest.defaultX + 4, guest.defaultY);
+    setIsNewGuest(true);
+    setEditingGuest({
+      ...guest,
+      id: makeSafeDocId('guest'),
+      name: `${guest.name} (복사)`,
+      defaultX: offsetCoords.x,
+      defaultY: offsetCoords.y,
+      layerOrder: Math.min(99, guest.layerOrder + 1),
+      sortOrder: nextIndex,
+      dialogues: [...guest.dialogues],
+    });
+    setNewDialogueText('');
+  };
+
+  const handleDeleteGuest = (guest: CafeGuestCharacter) => {
+    onRequestConfirm({
+      title: '손님 캐릭터 삭제 확인',
+      description: `"${guest.name}" 손님 캐릭터와 등록된 대사·배치 설정을 삭제하시겠습니까?`,
+      confirmLabel: '캐릭터 삭제',
+      danger: true,
+      onConfirm: async () => {
+        const prevList = guestsDraft;
+        const nextList = prevList
+          .filter((g) => g.id !== guest.id)
+          .map((g, idx) => ({...g, sortOrder: idx + 1}));
+        setGuestsDraft(nextList);
+        if (editingGuest?.id === guest.id) {
+          setEditingGuest(null);
+        }
+        await persistGuestsList(
+          nextList,
+          guestDragEnabled,
+          `손님 캐릭터 삭제: ${guest.name}`,
+          prevList,
+          guestDragEnabled
+        );
+      },
+    });
+  };
+
+  const handleSaveGuestForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingGuest) return;
+    const cleanName = editingGuest.name.trim();
+    if (!cleanName) {
+      onToast('error', '캐릭터 이름을 입력해 주세요.');
+      return;
+    }
+
+    const rawUrl = editingGuest.imageUrl.trim();
+    if (!rawUrl) {
+      onToast('error', '도트 이미지 URL을 입력해 주세요. (PNG 또는 GIF URL)');
+      return;
+    }
+    if (isDataOrBase64ImageUrl(rawUrl)) {
+      onToast(
+        'error',
+        'Base64(data:) 이미지는 Firestore에 직접 저장할 수 없습니다. 외부 URL(https://) 또는 / 경로를 사용해 주세요.'
+      );
+      return;
+    }
+    const safeUrl = sanitizeGuestImageUrl(rawUrl);
+    if (!safeUrl) {
+      onToast('error', '도트 이미지 URL은 https://, http:// 또는 / 경로만 허용됩니다.');
+      return;
+    }
+
+    const coords = clampGuestCoordinates(editingGuest.defaultX, editingGuest.defaultY);
+    const cleanedGuest: CafeGuestCharacter = {
+      ...editingGuest,
+      name: cleanName,
+      workId: editingGuest.workId || '',
+      imageUrl: safeUrl,
+      scale: clampGuestScale(editingGuest.scale),
+      layerOrder: Math.max(1, Math.min(99, Math.round(editingGuest.layerOrder || 1))),
+      defaultX: coords.x,
+      defaultY: coords.y,
+      spawnProbability: Math.max(
+        0,
+        Math.min(100, Math.round(Number(editingGuest.spawnProbability) || 0))
+      ),
+      moveRange: Math.max(
+        0,
+        Math.min(35, Math.round((Number(editingGuest.moveRange) || 0) * 10) / 10)
+      ),
+      dialogues: sanitizeGuestDialogues(editingGuest.dialogues),
+    };
+
+    const prevList = guestsDraft;
+    const nextList = isNewGuest
+      ? [...prevList, cleanedGuest]
+      : prevList.map((g) => (g.id === cleanedGuest.id ? cleanedGuest : g));
+
+    const ok = await persistGuestsList(
+      nextList,
+      guestDragEnabled,
+      isNewGuest ? `손님 캐릭터 등록: ${cleanName}` : `손님 캐릭터 수정: ${cleanName}`,
+      prevList,
+      guestDragEnabled
+    );
+    if (ok) {
+      setSelectedGuestId(cleanedGuest.id);
+      setEditingGuest(null);
+    }
+  };
+
+  const addDialogueToEditing = () => {
+    if (!editingGuest) return;
+    const line = newDialogueText.trim();
+    if (!line) return;
+    if (editingGuest.dialogues.length >= 20) {
+      onToast('error', '캐릭터별 대사는 최대 20개까지 등록할 수 있습니다.');
+      return;
+    }
+    setEditingGuest({
+      ...editingGuest,
+      dialogues: [...editingGuest.dialogues, line.slice(0, 180)],
+    });
+    setNewDialogueText('');
+  };
+
+  const previewTimeOfDay = presetToTimeOfDay(previewPreset);
+  const previewVisibleGuests = useMemo(() => {
+    return [...guestsDraft]
+      .filter((g) => {
+        if (!showHiddenInEditor && !g.isVisible) return false;
+        return doesGuestMatchTimeSlot(g.timeSlot, previewPreset, previewTimeOfDay);
+      })
+      .sort((a, b) => a.layerOrder - b.layerOrder || a.sortOrder - b.sortOrder);
+  }, [guestsDraft, showHiddenInEditor, previewPreset, previewTimeOfDay]);
+
+  const workTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    works.forEach((w) => map.set(w.id, w.title));
+    return map;
+  }, [works]);
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DCC3A3] pb-4 dark:border-[#4A3226]">
+        <div>
+          <p className="font-pixel text-xs font-semibold text-[#713D16] dark:text-[#AC7D55]">
+            P3 CAFÉ GUESTS · INTERACTIVE STAGE PLACEMENT
+          </p>
+          <h2 className="mt-1 text-xl font-bold text-[#302019] dark:text-[#F8EEDD]">
+            카페 손님 캐릭터 관리 및 배치 편집기 ({guestsDraft.length}명)
+          </h2>
+          <p className="mt-1 text-xs text-[#302019]/75 dark:text-[#DCC3A3]/75">
+            이미지 URL 참조 방식만 사용합니다(Base64 저장 차단). 배치 편집기에서 실제 카페 배경을 보며 드래그·배율·반전·레이어를 조절하세요.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-2 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs font-semibold dark:border-[#4A3226] dark:bg-[#1B110C]">
+            <input
+              type="checkbox"
+              disabled={saving}
+              checked={guestDragEnabled}
+              onChange={(e) => void handleToggleGuestDragGlobal(e.target.checked)}
+              className="accent-[#713D16]"
+            />
+            <span>방문자 손님 드래그 허용</span>
+          </label>
+          <button
+            type="button"
+            onClick={startNewGuest}
+            className="inline-flex items-center gap-1.5 rounded-sm bg-[#713D16] px-4 py-2 text-xs font-semibold text-[#F8EEDD] hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>새 손님 등록</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Interactive Stage Placement Editor */}
+      <section className="space-y-4 rounded-sm border border-[#AC7D55] bg-[#F3E6D0] p-4 dark:border-[#6A4835] dark:bg-[#1B110C]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DCC3A3] pb-3 dark:border-[#4A3226]">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#302019] dark:text-[#F8EEDD]">
+              <Move className="h-4 w-4 text-[#713D16] dark:text-[#AC7D55]" />
+              <span>실시간 카페 배경 배치 편집기</span>
+              {hasStageDraftChanges && (
+                <span className="rounded-xs bg-[#8C2B22] px-1.5 py-0.5 text-[10px] text-[#F8EEDD]">
+                  미저장 배치 있음
+                </span>
+              )}
+            </h3>
+            <p className="mt-0.5 text-[11px] text-[#302019]/75 dark:text-[#DCC3A3]/75">
+              캐릭터를 클릭해 선택한 뒤 스테이지 위에서 직접 드래그하거나 아래 수치로 미세 조정하세요.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <select
+              value={previewPreset}
+              onChange={(e) => setPreviewPreset(e.target.value as AdminDefaultTimePreset)}
+              aria-label="배치 편집기 시간대 미리보기"
+              className="rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1.5 text-xs font-semibold dark:border-[#4A3226] dark:bg-[#241711]"
+            >
+              <option value="dawn">미리보기: 아침</option>
+              <option value="day">미리보기: 낮</option>
+              <option value="dusk">미리보기: 저녁</option>
+              <option value="night">미리보기: 밤</option>
+            </select>
+
+            <label className="flex items-center gap-1.5 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1.5 text-[11px] font-semibold dark:border-[#4A3226] dark:bg-[#241711]">
+              <input
+                type="checkbox"
+                checked={showHiddenInEditor}
+                onChange={(e) => setShowHiddenInEditor(e.target.checked)}
+                className="accent-[#713D16]"
+              />
+              <span>숨김 캐릭터 포함</span>
+            </label>
+
+            {hasStageDraftChanges && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleResetAllUnsavedPlacement}
+                className="inline-flex items-center gap-1 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1.5 text-[11px] font-semibold dark:border-[#4A3226] dark:bg-[#241711]"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>변경 취소</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={saving || !hasStageDraftChanges}
+              onClick={() => void handleSavePlacementEditor()}
+              className="inline-flex items-center gap-1.5 rounded-sm bg-[#713D16] px-3.5 py-1.5 text-xs font-semibold text-[#F8EEDD] disabled:opacity-45 dark:bg-[#AC7D55] dark:text-[#1A100C]"
+            >
+              <Save className="h-3.5 w-3.5" />
+              <span>{saving ? '저장 중...' : '배치 상태 저장'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Live Café Stage Canvas */}
+        <div
+          ref={stageRef}
+          className="relative aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] select-none dark:border-[#AC7D55]"
+        >
+          <BackgroundLayer
+            scene="interior"
+            timeOfDay={previewTimeOfDay}
+            season={environment.defaultSeason}
+            brand={brand}
+            assets={assets}
+            weatherEffectsEnabled={false}
+            animationsEnabled={false}
+          />
+          <div className="pointer-events-none absolute inset-0">
+            <ObjectsLayer
+              scene="interior"
+              timeOfDay={previewTimeOfDay}
+              season={environment.defaultSeason}
+              brand={brand}
+              assets={assets}
+              isRadioPlaying={false}
+              animationsEnabled={false}
+              onEnterCafe={() => undefined}
+              onOpenModal={() => undefined}
+              onHoverTip={() => undefined}
+            />
+          </div>
+
+          {/* Reference Mouse Barista marker so admin avoids overlap */}
+          {assets.mascotSmile?.src && (
+            <div
+              style={{left: '38%', top: '84.5%', width: '7.6%'}}
+              className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-full opacity-55"
+              title="오너 쥐 바리스타 기본 위치(참고용)"
+            >
+              <img
+                src={assets.mascotSmile.src}
+                alt="바리스타 기본 위치 참고"
+                referrerPolicy="no-referrer"
+                className="pixel-art h-auto w-full object-contain"
+              />
+            </div>
+          )}
+
+          {/* Guest Sprites on Stage */}
+          {previewVisibleGuests.map((guest) => {
+            const isSelected = guest.id === selectedGuestId;
+            const isDragging = draggingGuestId === guest.id;
+            const widthPct = Math.round(7.4 * guest.scale * 100) / 100;
+            return (
+              <React.Fragment key={guest.id}>
+                {/* Movement range preview band when selected & movementEnabled */}
+                {isSelected && guest.movementEnabled && guest.moveRange > 0 && (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      left: `${Math.max(
+                        GUEST_COORD_BOUNDS.minX,
+                        guest.defaultX - guest.moveRange
+                      )}%`,
+                      width: `${
+                        Math.min(
+                          GUEST_COORD_BOUNDS.maxX,
+                          guest.defaultX + guest.moveRange
+                        ) -
+                        Math.max(GUEST_COORD_BOUNDS.minX, guest.defaultX - guest.moveRange)
+                      }%`,
+                      top: `${Math.max(GUEST_COORD_BOUNDS.minY, guest.defaultY - 4)}%`,
+                      height: '6%',
+                      zIndex: 18,
+                    }}
+                    className="pointer-events-none absolute rounded-xs border border-dashed border-[#96B78B] bg-[#566B50]/20"
+                  />
+                )}
+
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    if (e.button !== 0 && e.pointerType === 'mouse') return;
+                    e.stopPropagation();
+                    setSelectedGuestId(guest.id);
+                    setDraggingGuestId(guest.id);
+                    dragMetaRef.current = {
+                      guestId: guest.id,
+                      pointerId: e.pointerId,
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                      startX: guest.defaultX,
+                      startY: guest.defaultY,
+                    };
+                  }}
+                  style={{
+                    left: `${guest.defaultX}%`,
+                    top: `${guest.defaultY}%`,
+                    width: `${widthPct}%`,
+                    zIndex: 20 + Math.min(20, Math.max(1, guest.layerOrder)),
+                  }}
+                  className={`group absolute -translate-x-1/2 -translate-y-full touch-none select-none focus:outline-none ${
+                    isDragging ? 'cursor-grabbing' : 'cursor-grab'
+                  } ${!guest.isVisible ? 'opacity-45' : ''}`}
+                >
+                  <div
+                    className={`flex flex-col items-center rounded-xs p-0.5 ${
+                      isSelected
+                        ? 'ring-2 ring-[#F5DFA4] ring-offset-1 ring-offset-[#1A100C]'
+                        : 'hover:ring-1 hover:ring-[#DCC3A3]/70'
+                    }`}
+                  >
+                    <span className="mb-0.5 whitespace-nowrap rounded-xs bg-[#1A100C]/85 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-[#F8EEDD]">
+                      {guest.name}
+                      {!guest.isVisible ? ' (OFF)' : ''}
+                    </span>
+                    {guest.imageUrl ? (
+                      <img
+                        src={guest.imageUrl}
+                        alt={guest.name}
+                        draggable={false}
+                        referrerPolicy="no-referrer"
+                        style={{
+                          transform: guest.flipX ? 'scaleX(-1)' : undefined,
+                        }}
+                        className="pixel-art pointer-events-none h-auto w-full object-contain drop-shadow-[0_3px_5px_rgba(0,0,0,0.45)]"
+                      />
+                    ) : (
+                      <div className="flex h-12 w-10 items-center justify-center rounded-xs border border-dashed border-[#AC7D55] bg-[#302019]/85 text-[9px] text-[#F5DFA4]">
+                        NO IMG
+                      </div>
+                    )}
+                  </div>
+                </button>
+              </React.Fragment>
+            );
+          })}
+
+          {previewVisibleGuests.length === 0 && (
+            <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
+              <p className="rounded-sm border border-[#AC7D55] bg-[#1A100C]/85 px-4 py-2 text-xs text-[#F5DFA4]">
+                현재 시간대에 등장하는 손님 캐릭터가 없습니다.
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Selected Guest Fine-Tuning Inspector */}
+        {guestsDraft.length > 0 && (
+          <div className="grid grid-cols-1 gap-3 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-3.5 text-xs lg:grid-cols-12 dark:border-[#4A3226] dark:bg-[#241711]">
+            <div className="space-y-1.5 lg:col-span-3">
+              <label className="block font-bold text-[#713D16] dark:text-[#AC7D55]">
+                편집 대상 캐릭터
+              </label>
+              <select
+                value={selectedGuestId}
+                onChange={(e) => setSelectedGuestId(e.target.value)}
+                className="w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2.5 py-2 font-semibold dark:border-[#4A3226] dark:bg-[#1B110C]"
+              >
+                {guestsDraft.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name} ({g.isVisible ? '등장 ON' : '등장 OFF'})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {selectedGuest && (
+              <>
+                <div className="grid grid-cols-2 gap-2 lg:col-span-3">
+                  <div>
+                    <label className="block font-semibold">X 좌표 (%)</label>
+                    <input
+                      type="number"
+                      step={0.5}
+                      min={GUEST_COORD_BOUNDS.minX}
+                      max={GUEST_COORD_BOUNDS.maxX}
+                      value={selectedGuest.defaultX}
+                      onChange={(e) => {
+                        const c = clampGuestCoordinates(
+                          Number(e.target.value),
+                          selectedGuest.defaultY
+                        );
+                        updateSelectedGuestDraft({defaultX: c.x});
+                      }}
+                      className="mt-1 w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2.5 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#1B110C]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold">Y 좌표 (%)</label>
+                    <input
+                      type="number"
+                      step={0.5}
+                      min={GUEST_COORD_BOUNDS.minY}
+                      max={GUEST_COORD_BOUNDS.maxY}
+                      value={selectedGuest.defaultY}
+                      onChange={(e) => {
+                        const c = clampGuestCoordinates(
+                          selectedGuest.defaultX,
+                          Number(e.target.value)
+                        );
+                        updateSelectedGuestDraft({defaultY: c.y});
+                      }}
+                      className="mt-1 w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2.5 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#1B110C]"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 lg:col-span-3">
+                  <div className="flex items-center justify-between font-semibold">
+                    <span>크기 배율</span>
+                    <span className="font-mono-tabular">{selectedGuest.scale.toFixed(2)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={GUEST_SCALE_BOUNDS.min}
+                    max={GUEST_SCALE_BOUNDS.max}
+                    step={0.05}
+                    value={selectedGuest.scale}
+                    onChange={(e) =>
+                      updateSelectedGuestDraft({scale: clampGuestScale(e.target.value)})
+                    }
+                    className="w-full accent-[#713D16]"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-end gap-1.5 lg:col-span-3">
+                  <button
+                    type="button"
+                    onClick={() => updateSelectedGuestDraft({flipX: !selectedGuest.flipX})}
+                    className={`inline-flex items-center gap-1 rounded-xs border px-2.5 py-1.5 font-semibold ${
+                      selectedGuest.flipX
+                        ? 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                        : 'border-[#DCC3A3] bg-[#F8EEDD] dark:border-[#4A3226] dark:bg-[#1B110C]'
+                    }`}
+                    title="좌우 방향 반전"
+                  >
+                    <FlipHorizontal2 className="h-3.5 w-3.5" />
+                    <span>반전</span>
+                  </button>
+
+                  <div className="inline-flex items-center gap-1 rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-1 dark:border-[#4A3226] dark:bg-[#1B110C]">
+                    <Layers className="h-3.5 w-3.5 text-[#713D16] dark:text-[#AC7D55]" />
+                    <span className="font-mono-tabular">L{selectedGuest.layerOrder}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSelectedGuestDraft({
+                          layerOrder: Math.max(1, selectedGuest.layerOrder - 1),
+                        })
+                      }
+                      title="뒤로(레이어 감소)"
+                      className="rounded-xs border border-[#DCC3A3] px-1 py-0.5 text-[10px] dark:border-[#4A3226]"
+                    >
+                      뒤
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSelectedGuestDraft({
+                          layerOrder: Math.min(99, selectedGuest.layerOrder + 1),
+                        })
+                      }
+                      title="앞으로(레이어 증가)"
+                      className="rounded-xs border border-[#DCC3A3] px-1 py-0.5 text-[10px] dark:border-[#4A3226]"
+                    >
+                      앞
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSelectedGuestDraft({isVisible: !selectedGuest.isVisible})
+                    }
+                    className={`inline-flex items-center gap-1 rounded-xs border px-2.5 py-1.5 font-semibold ${
+                      selectedGuest.isVisible
+                        ? 'border-[#566B50] bg-[#566B50] text-[#F8EEDD]'
+                        : 'border-[#8C2B22]/60 bg-[#F8EEDD] text-[#8C2B22] dark:bg-[#1B110C] dark:text-[#F4ACA4]'
+                    }`}
+                  >
+                    {selectedGuest.isVisible ? (
+                      <Eye className="h-3.5 w-3.5" />
+                    ) : (
+                      <EyeOff className="h-3.5 w-3.5" />
+                    )}
+                    <span>{selectedGuest.isVisible ? 'ON' : 'OFF'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleResetSelectedGuestPosition}
+                    className="inline-flex items-center gap-1 rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2.5 py-1.5 font-semibold dark:border-[#4A3226] dark:bg-[#1B110C]"
+                    title="선택 캐릭터 위치 초기화"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>초기화</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Character Create / Edit Form */}
+      {editingGuest && (
+        <form
+          onSubmit={handleSaveGuestForm}
+          className="space-y-4 rounded-sm border-2 border-[#713D16] bg-[#F8EEDD] p-5 text-xs dark:border-[#AC7D55] dark:bg-[#1B110C]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCC3A3] pb-3 dark:border-[#4A3226]">
+            <h3 className="text-sm font-bold text-[#713D16] dark:text-[#AC7D55]">
+              {isNewGuest
+                ? '새 손님 캐릭터 등록'
+                : `손님 캐릭터 수정: ${editingGuest.name}`}
+            </h3>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingGuest(null)}
+                className="rounded-sm border border-[#DCC3A3] px-3 py-1.5 dark:border-[#4A3226]"
+              >
+                취소
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-sm bg-[#713D16] px-4 py-1.5 font-semibold text-[#F8EEDD] dark:bg-[#AC7D55] dark:text-[#1A100C]"
+              >
+                {saving ? '저장 중...' : '캐릭터 저장'}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label className="block font-semibold">캐릭터 이름 *</label>
+              <input
+                type="text"
+                required
+                value={editingGuest.name}
+                onChange={(e) =>
+                  setEditingGuest({...editingGuest, name: e.target.value})
+                }
+                placeholder="예: 루카스 / 로렌조"
+                className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold">연결 작품 (선택)</label>
+              <select
+                value={editingGuest.workId ?? ''}
+                onChange={(e) =>
+                  setEditingGuest({...editingGuest, workId: e.target.value})
+                }
+                className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
+              >
+                <option value="">연결 작품 없음</option>
+                {works.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.title} ({w.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-semibold">등장 시간대</label>
+              <select
+                value={editingGuest.timeSlot}
+                onChange={(e) =>
+                  setEditingGuest({
+                    ...editingGuest,
+                    timeSlot: e.target.value as GuestTimeSlot,
+                  })
+                }
+                className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
+              >
+                {GUEST_TIME_SLOT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Image URL + Preview */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+            <div className="sm:col-span-9">
+              <label className="block font-semibold">
+                도트 이미지 URL * (PNG / GIF 외부 URL 또는 /assets/... 경로 · Base64 금지)
+              </label>
+              <input
+                type="text"
+                required
+                value={editingGuest.imageUrl}
+                onChange={(e) =>
+                  setEditingGuest({...editingGuest, imageUrl: e.target.value})
+                }
+                placeholder="https://... 또는 /assets/guests/char.png"
+                className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
+              />
+              {isDataOrBase64ImageUrl(editingGuest.imageUrl) && (
+                <p className="mt-1 font-semibold text-[#8C2B22] dark:text-[#F4ACA4]">
+                  Base64(`data:`) 이미지는 Firestore에 저장할 수 없습니다. URL만 입력해 주세요.
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-center rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-2 sm:col-span-3 dark:border-[#4A3226] dark:bg-[#241711]">
+              {sanitizeGuestImageUrl(editingGuest.imageUrl) ? (
+                <img
+                  src={sanitizeGuestImageUrl(editingGuest.imageUrl)}
+                  alt="미리보기"
+                  referrerPolicy="no-referrer"
+                  style={{
+                    transform: editingGuest.flipX ? 'scaleX(-1)' : undefined,
+                  }}
+                  className="pixel-art h-16 w-16 object-contain"
+                />
+              ) : (
+                <span className="text-[11px] opacity-60">도트 미리보기</span>
+              )}
+            </div>
+          </div>
+
+          {/* Placement / Visual Params */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <div>
+              <label className="block font-semibold">기본 X (%)</label>
+              <input
+                type="number"
+                step={0.5}
+                min={GUEST_COORD_BOUNDS.minX}
+                max={GUEST_COORD_BOUNDS.maxX}
+                value={editingGuest.defaultX}
+                onChange={(e) =>
+                  setEditingGuest({
+                    ...editingGuest,
+                    defaultX: Number(e.target.value),
+                  })
+                }
+                className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#241711]"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold">기본 Y (%)</label>
+              <input
+                type="number"
+                step={0.5}
+                min={GUEST_COORD_BOUNDS.minY}
+                max={GUEST_COORD_BOUNDS.maxY}
+                value={editingGuest.defaultY}
+                onChange={(e) =>
+                  setEditingGuest({
+                    ...editingGuest,
+                    defaultY: Number(e.target.value),
+                  })
+                }
+                className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#241711]"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold">배율 (0.4~2.5)</label>
+              <input
+                type="number"
+                step={0.05}
+                min={GUEST_SCALE_BOUNDS.min}
+                max={GUEST_SCALE_BOUNDS.max}
+                value={editingGuest.scale}
+                onChange={(e) =>
+                  setEditingGuest({...editingGuest, scale: Number(e.target.value)})
+                }
+                className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#241711]"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold">레이어 순서 (1~99)</label>
+              <input
+                type="number"
+                min={1}
+                max={99}
+                value={editingGuest.layerOrder}
+                onChange={(e) =>
+                  setEditingGuest({
+                    ...editingGuest,
+                    layerOrder: Number(e.target.value),
+                  })
+                }
+                className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#241711]"
+              />
+            </div>
+            <div className="flex flex-col justify-end gap-1.5">
+              <label className="flex items-center gap-1.5 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={editingGuest.flipX}
+                  onChange={(e) =>
+                    setEditingGuest({...editingGuest, flipX: e.target.checked})
+                  }
+                  className="accent-[#713D16]"
+                />
+                <span>좌우 반전</span>
+              </label>
+              <label className="flex items-center gap-1.5 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={editingGuest.isVisible}
+                  onChange={(e) =>
+                    setEditingGuest({...editingGuest, isVisible: e.target.checked})
+                  }
+                  className="accent-[#713D16]"
+                />
+                <span>방문자 화면 등장</span>
+              </label>
+            </div>
+          </div>
+
+          {/* Spawn & Movement Settings */}
+          <div className="grid grid-cols-1 gap-3 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-3.5 sm:grid-cols-2 dark:border-[#4A3226] dark:bg-[#241711]">
+            <div className="space-y-2">
+              <label className="flex items-center gap-2 font-bold">
+                <input
+                  type="checkbox"
+                  checked={editingGuest.isRandomSpawn}
+                  onChange={(e) =>
+                    setEditingGuest({
+                      ...editingGuest,
+                      isRandomSpawn: e.target.checked,
+                    })
+                  }
+                  className="accent-[#713D16]"
+                />
+                <Sparkles className="h-3.5 w-3.5 text-[#AC7D55]" />
+                <span>랜덤 등장 사용 (확률에 따라 카페 방문)</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="w-24 text-[11px] opacity-80">등장 확률 (%):</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  disabled={!editingGuest.isRandomSpawn}
+                  value={editingGuest.spawnProbability}
+                  onChange={(e) =>
+                    setEditingGuest({
+                      ...editingGuest,
+                      spawnProbability: Number(e.target.value),
+                    })
+                  }
+                  className="w-24 rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2.5 py-1 font-mono-tabular disabled:opacity-45 dark:border-[#4A3226] dark:bg-[#1B110C]"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="flex items-center gap-2 font-bold">
+                <input
+                  type="checkbox"
+                  checked={editingGuest.movementEnabled}
+                  onChange={(e) =>
+                    setEditingGuest({
+                      ...editingGuest,
+                      movementEnabled: e.target.checked,
+                    })
+                  }
+                  className="accent-[#713D16]"
+                />
+                <Move className="h-3.5 w-3.5 text-[#566B50]" />
+                <span>자동 산책/움직임 ON (기본 위치 기준 왕복)</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="w-24 text-[11px] opacity-80">이동 범위 (%):</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={35}
+                  step={1}
+                  disabled={!editingGuest.movementEnabled}
+                  value={editingGuest.moveRange}
+                  onChange={(e) =>
+                    setEditingGuest({
+                      ...editingGuest,
+                      moveRange: Number(e.target.value),
+                    })
+                  }
+                  className="w-24 rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2.5 py-1 font-mono-tabular disabled:opacity-45 dark:border-[#4A3226] dark:bg-[#1B110C]"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Click Random Dialogues Manager */}
+          <div className="space-y-3 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-3.5 dark:border-[#4A3226] dark:bg-[#241711]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 font-bold text-[#713D16] dark:text-[#AC7D55]">
+                <MessageSquare className="h-3.5 w-3.5" />
+                <span>클릭 랜덤 대사 ({editingGuest.dialogues.length}/20)</span>
+              </span>
+              <label className="flex items-center gap-1.5 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={editingGuest.dialogueEnabled}
+                  onChange={(e) =>
+                    setEditingGuest({
+                      ...editingGuest,
+                      dialogueEnabled: e.target.checked,
+                    })
+                  }
+                  className="accent-[#713D16]"
+                />
+                <span>클릭 대사 말풍선 사용</span>
+              </label>
+            </div>
+
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newDialogueText}
+                onChange={(e) => setNewDialogueText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addDialogueToEditing();
+                  }
+                }}
+                placeholder="손님을 클릭했을 때 출력할 랜덤 대사를 입력하고 추가를 누르세요."
+                className="flex-1 rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-1.5 dark:border-[#4A3226] dark:bg-[#1B110C]"
+              />
+              <button
+                type="button"
+                onClick={addDialogueToEditing}
+                className="inline-flex items-center gap-1 rounded-xs bg-[#713D16] px-3 py-1.5 font-semibold text-[#F8EEDD] dark:bg-[#AC7D55] dark:text-[#1A100C]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>대사 추가</span>
+              </button>
+            </div>
+
+            {editingGuest.dialogues.length === 0 ? (
+              <p className="text-[11px] opacity-70">
+                등록된 대사가 없습니다. 대사가 0개이거나 클릭 대사가 OFF인 경우 말풍선이 뜨지 않습니다.
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {editingGuest.dialogues.map((line, dIdx) => (
+                  <div key={`${editingGuest.id}-dlg-${dIdx}`} className="flex items-center gap-2">
+                    <span className="w-6 shrink-0 font-mono-tabular text-[11px] opacity-65">
+                      #{dIdx + 1}
+                    </span>
+                    <input
+                      type="text"
+                      value={line}
+                      onChange={(e) => {
+                        const next = [...editingGuest.dialogues];
+                        next[dIdx] = e.target.value;
+                        setEditingGuest({...editingGuest, dialogues: next});
+                      }}
+                      className="flex-1 rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2.5 py-1 dark:border-[#4A3226] dark:bg-[#1B110C]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingGuest({
+                          ...editingGuest,
+                          dialogues: editingGuest.dialogues.filter((_, i) => i !== dIdx),
+                        })
+                      }
+                      className="rounded-xs border border-[#8C2B22]/50 p-1 text-[#8C2B22]"
+                      title="대사 삭제"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </form>
+      )}
+
+      {/* Registered Guest List */}
+      <div className="space-y-2">
+        {guestsDraft.length === 0 ? (
+          <div className="rounded-sm border border-dashed border-[#DCC3A3] bg-[#F8EEDD] p-8 text-center text-xs text-[#302019]/75 dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3]/75">
+            <Users className="mx-auto mb-2 h-6 w-6 text-[#713D16] dark:text-[#AC7D55]" />
+            <p className="font-semibold">등록된 카페 손님 캐릭터가 없습니다.</p>
+            <p className="mt-1">상단의 &quot;새 손님 등록&quot; 버튼을 눌러 첫 캐릭터를 배치해 보세요.</p>
+          </div>
+        ) : (
+          guestsDraft.map((g, idx) => {
+            const linkedWorkTitle = g.workId ? workTitleById.get(g.workId) : undefined;
+            const slotMeta =
+              GUEST_TIME_SLOT_OPTIONS.find((opt) => opt.value === g.timeSlot) ??
+              GUEST_TIME_SLOT_OPTIONS[0];
+            return (
+              <div
+                key={g.id}
+                className={`flex flex-wrap items-center justify-between gap-3 rounded-sm border p-3 text-xs ${
+                  selectedGuestId === g.id
+                    ? 'border-[#713D16] bg-[#F3E6D0] dark:border-[#AC7D55] dark:bg-[#241711]'
+                    : 'border-[#DCC3A3] bg-[#F8EEDD] dark:border-[#4A3226] dark:bg-[#1B110C]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setSelectedGuestId(g.id)}
+                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                >
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] dark:border-[#4A3226] dark:bg-[#1B110C]">
+                    {g.imageUrl ? (
+                      <img
+                        src={g.imageUrl}
+                        alt={g.name}
+                        referrerPolicy="no-referrer"
+                        style={{transform: g.flipX ? 'scaleX(-1)' : undefined}}
+                        className="pixel-art h-full w-full object-contain"
+                      />
+                    ) : (
+                      <span className="text-[10px] opacity-50">NO IMG</span>
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono-tabular font-bold text-[#713D16] dark:text-[#AC7D55]">
+                        #{idx + 1} · L{g.layerOrder}
+                      </span>
+                      <span className="font-bold text-[#302019] dark:text-[#F8EEDD]">
+                        {g.name}
+                      </span>
+                      {!g.isVisible && (
+                        <span className="rounded-xs bg-[#8C2B22] px-1.5 py-0.5 text-[10px] font-semibold text-[#F8EEDD]">
+                          비공개
+                        </span>
+                      )}
+                      <span className="rounded-xs border border-[#DCC3A3] px-1.5 py-0.5 text-[10px] dark:border-[#4A3226]">
+                        {slotMeta.shortLabel}
+                      </span>
+                      {g.isRandomSpawn && (
+                        <span className="rounded-xs border border-[#AC7D55] px-1.5 py-0.5 text-[10px] text-[#713D16] dark:text-[#F5DFA4]">
+                          랜덤 {g.spawnProbability}%
+                        </span>
+                      )}
+                      {g.movementEnabled && (
+                        <span className="rounded-xs border border-[#566B50] px-1.5 py-0.5 text-[10px] text-[#566B50] dark:text-[#96B78B]">
+                          이동 ±{g.moveRange}%
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 truncate text-[11px] opacity-75">
+                      위치 ({g.defaultX}%, {g.defaultY}%) · 배율 {g.scale.toFixed(2)}x · 대사{' '}
+                      {g.dialogueEnabled ? `${g.dialogues.length}개` : 'OFF'}
+                      {linkedWorkTitle ? ` · 작품: ${linkedWorkTitle}` : ''}
+                    </p>
+                  </div>
+                </button>
+
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={saving || idx === 0}
+                    onClick={() => void handleMoveSortOrder(idx, -1)}
+                    className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
+                    title="위로"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving || idx === guestsDraft.length - 1}
+                    onClick={() => void handleMoveSortOrder(idx, 1)}
+                    className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
+                    title="아래로"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleToggleGuestVisibility(g)}
+                    className="rounded-xs border border-[#DCC3A3] p-1.5 dark:border-[#4A3226]"
+                    title={g.isVisible ? '등장 OFF' : '등장 ON'}
+                  >
+                    {g.isVisible ? (
+                      <Eye className="h-3.5 w-3.5 text-[#566B50]" />
+                    ) : (
+                      <EyeOff className="h-3.5 w-3.5 text-[#8C2B22]" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDuplicateGuest(g)}
+                    className="rounded-xs border border-[#DCC3A3] p-1.5 dark:border-[#4A3226]"
+                    title="캐릭터 복제"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => startEditGuest(g)}
+                    className="inline-flex items-center gap-1 rounded-xs border border-[#713D16] px-2.5 py-1 font-semibold text-[#713D16] dark:border-[#AC7D55] dark:text-[#F5DFA4]"
+                  >
+                    <Edit3 className="h-3 w-3" />
+                    <span>수정</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteGuest(g)}
+                    className="rounded-xs border border-[#8C2B22]/50 p-1.5 text-[#8C2B22] dark:text-[#F4ACA4]"
+                    title="삭제"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+};

@@ -11,7 +11,9 @@ import {
 import {resolveMouseExpressionSlot} from '../../data/assets';
 import {playCuteMouseSqueak, playCuteStepPop} from '../../services/soundEffects';
 import type {
+  AdminDefaultTimePreset,
   AssetSlot,
+  CafeGuestCharacter,
   MouseExpressionKey,
   PageId,
   RadioTrack,
@@ -36,6 +38,7 @@ import {
 } from '../pixel/PixelSprites';
 import type {MenuBoardTab} from './CafeMenuBoardModal';
 import {BackgroundLayer} from './layers/BackgroundLayer';
+import {CafeGuestsLayer} from './layers/CafeGuestsLayer';
 import {MascotLayer, type MouseStagePosition} from './layers/MascotLayer';
 import {ObjectsLayer} from './layers/ObjectsLayer';
 import {UiDecorationLayer} from './layers/UiDecorationLayer';
@@ -89,22 +92,28 @@ const SEASON_BUTTONS: Array<{id: SeasonType; label: string}> = [
   {id: 'winter', label: '겨울'},
 ];
 
-const TIME_BUTTONS: Array<{
-  id: TimeOfDay;
+const TIME_PRESET_BUTTONS: Array<{
+  preset: AdminDefaultTimePreset;
+  timeOfDay: TimeOfDay;
   label: string;
   aria: string;
   icon: 'morning' | 'evening';
 }> = [
-  {id: 'morning', label: '낮', aria: '낮(아침) 분위기 선택', icon: 'morning'},
-  {id: 'evening', label: '밤', aria: '밤(저녁) 분위기 선택', icon: 'evening'},
+  {preset: 'dawn', timeOfDay: 'morning', label: '아침', aria: '아침 시간대 선택', icon: 'morning'},
+  {preset: 'day', timeOfDay: 'morning', label: '낮', aria: '낮 시간대 선택', icon: 'morning'},
+  {preset: 'dusk', timeOfDay: 'evening', label: '저녁', aria: '저녁 시간대 선택', icon: 'evening'},
+  {preset: 'night', timeOfDay: 'evening', label: '밤', aria: '밤 시간대 선택', icon: 'evening'},
 ];
 
 interface CafeGameWorldProps {
   scene: CafeScene;
   brand: SiteBrandConfig;
   timeOfDay: TimeOfDay;
+  timePreset?: AdminDefaultTimePreset;
   season: SeasonType;
   assets: Record<string, AssetSlot>;
+  guests?: CafeGuestCharacter[];
+  guestDragEnabled?: boolean;
   activeTrack?: RadioTrack;
   isRadioPlaying: boolean;
   weatherEffectsEnabled?: boolean;
@@ -113,6 +122,7 @@ interface CafeGameWorldProps {
   onExitCafe: () => void;
   onOpenModal: (page: PageId, menuTab?: MenuBoardTab) => void;
   onChangeTimeOfDay: (time: TimeOfDay) => void;
+  onChangeTimePreset?: (preset: AdminDefaultTimePreset) => void;
   onChangeSeason: (season: SeasonType) => void;
   onToggleRadio: () => void;
 }
@@ -121,8 +131,11 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   scene,
   brand,
   timeOfDay,
+  timePreset,
   season,
   assets,
+  guests = [],
+  guestDragEnabled = true,
   activeTrack,
   isRadioPlaying,
   weatherEffectsEnabled = true,
@@ -131,6 +144,7 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   onExitCafe,
   onOpenModal,
   onChangeTimeOfDay,
+  onChangeTimePreset,
   onChangeSeason,
   onToggleRadio,
 }) => {
@@ -356,6 +370,18 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               onHoverTip={setHoveredTip}
             />
 
+            {/* Layer 2.5: Interactive Café Guests Layer */}
+            <CafeGuestsLayer
+              scene={scene}
+              stageRef={stageRef}
+              guests={guests}
+              guestDragEnabled={guestDragEnabled}
+              timeOfDay={timeOfDay}
+              timePreset={timePreset}
+              animationsEnabled={animationsEnabled}
+              onHoverTip={setHoveredTip}
+            />
+
             {/* Layer 3: Expressive Touch-Movable Mouse Barista Layer */}
             <MascotLayer
               scene={scene}
@@ -392,6 +418,7 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
             <UiDecorationLayer
               scene={scene}
               timeOfDay={timeOfDay}
+              timePreset={timePreset}
               season={season}
               brand={brand}
               assets={assets}
@@ -535,21 +562,28 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               </>
             )}
 
-            {/* Time of Day Selector: 낮 / 밤 */}
+            {/* Time of Day Selector: 아침 / 낮 / 저녁 / 밤 */}
             <div
               role="group"
-              aria-label="낮과 밤 선택"
+              aria-label="카페 시간대 선택"
               className="flex items-center gap-0.5 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-0.5 dark:border-[#4A3226] dark:bg-[#1B110C]"
             >
-              {TIME_BUTTONS.map((tb) => {
-                const active = timeOfDay === tb.id;
+              {TIME_PRESET_BUTTONS.map((tb) => {
+                const activePreset = timePreset ?? (timeOfDay === 'evening' ? 'night' : 'day');
+                const active = activePreset === tb.preset;
                 return (
                   <button
-                    key={tb.id}
+                    key={tb.preset}
                     type="button"
                     aria-label={tb.aria}
-                    onClick={() => onChangeTimeOfDay(tb.id)}
-                    className={`inline-flex items-center gap-1 rounded-xs px-2.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    onClick={() => {
+                      if (onChangeTimePreset) {
+                        onChangeTimePreset(tb.preset);
+                      } else {
+                        onChangeTimeOfDay(tb.timeOfDay);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-xs px-2 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
                       active
                         ? 'bg-[#713D16] text-[#F8EEDD] dark:bg-[#AC7D55] dark:text-[#1A100C]'
                         : 'text-[#302019]/75 hover:text-[#302019] dark:text-[#DCC3A3]/75 dark:hover:text-[#F8EEDD]'

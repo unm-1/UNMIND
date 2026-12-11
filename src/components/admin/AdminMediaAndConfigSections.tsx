@@ -1177,6 +1177,7 @@ const VALID_BACKUP_KINDS = new Set([
   'radio',
   'environment',
   'site_settings',
+  'cafe_guests',
   'letters',
 ]);
 
@@ -1213,6 +1214,10 @@ export const AdminBackupSection: React.FC<AdminBackupSectionProps> = ({
       bundle.brand = brand;
       bundle.siteSettings = siteSettings;
       bundle.assetOverrides = assetOverrides;
+    }
+    if (kind === 'full-content' || kind === 'site_settings' || kind === 'cafe_guests') {
+      bundle.cafeGuests = siteSettings.cafeGuests ?? [];
+      bundle.guestDragEnabled = siteSettings.guestDragEnabled !== false;
     }
     if (kind === 'full-content' || kind === 'environment') {
       bundle.environment = environment;
@@ -1281,6 +1286,7 @@ export const AdminBackupSection: React.FC<AdminBackupSectionProps> = ({
         'works',
         'seriesCatalog',
         'pairingMenuCatalog',
+        'cafeGuests',
         'roasting',
         'notes',
         'receipts',
@@ -1316,6 +1322,9 @@ export const AdminBackupSection: React.FC<AdminBackupSectionProps> = ({
     if (parsedPreview.pairingMenuCatalog) {
       parts.push(`페어링 메뉴 ${parsedPreview.pairingMenuCatalog.length}종`);
     }
+    const guestsList =
+      parsedPreview.cafeGuests ?? parsedPreview.siteSettings?.cafeGuests;
+    if (guestsList) parts.push(`손님 캐릭터 ${guestsList.length}명`);
     if (parsedPreview.works) parts.push(`작품 ${parsedPreview.works.length}건`);
     if (parsedPreview.roasting) parts.push(`로스팅 ${parsedPreview.roasting.length}건`);
     if (parsedPreview.notes) parts.push(`노트 ${parsedPreview.notes.length}건`);
@@ -1419,6 +1428,15 @@ export const AdminBackupSection: React.FC<AdminBackupSectionProps> = ({
           className="flex items-center justify-between rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-4 text-left text-xs font-semibold dark:border-[#4A3226] dark:bg-[#1B110C]"
         >
           <span>환경·설정 백업</span>
+          <Download className="h-4 w-4 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => exportContent('cafe_guests')}
+          className="flex items-center justify-between rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-4 text-left text-xs font-semibold dark:border-[#4A3226] dark:bg-[#1B110C]"
+        >
+          <span>손님 캐릭터 백업 ({siteSettings.cafeGuests?.length ?? 0}명)</span>
           <Download className="h-4 w-4 shrink-0" />
         </button>
 

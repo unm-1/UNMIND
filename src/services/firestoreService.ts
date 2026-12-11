@@ -37,6 +37,7 @@ import type {
   AuditLogEntry,
   BaristaNote,
   CafeEnvironmentConfig,
+  CafeGuestCharacter,
   ContentBackupBundle,
   DbConnectionState,
   LetterPolicyConfig,
@@ -55,6 +56,7 @@ import type {
   WorkSeriesItem,
   WorkSortMode,
 } from '../types/cafe';
+import {sanitizeCafeGuests, stripPrivateGuests} from '../utils/cafeGuests';
 import {
   isValidRoastLevelCode,
   ROAST_LEVEL_MAP,
@@ -104,6 +106,8 @@ export const DEFAULT_SITE_SETTINGS: SiteSettingsConfig = {
     order: idx + 1,
   })),
   faqs: PREVIEW_FAQS,
+  cafeGuests: [],
+  guestDragEnabled: true,
 };
 
 export interface PublicCafeSnapshot {
@@ -691,6 +695,8 @@ export const firestoreService = {
         seriesCatalog: rawSeriesCatalog?.filter((s) => s.isPublic !== false),
         pairingMenuCatalog: rawPairingMenuCatalog.filter((m) => m.isPublic !== false),
         workMetaMap: publicWorkMetaMap,
+        cafeGuests: stripPrivateGuests(rawSettingsPayload?.cafeGuests),
+        guestDragEnabled: rawSettingsPayload?.guestDragEnabled !== false,
       };
       const roasting = roastingSnap.docs
         .map((d) => mapRoastingFromDoc(d.data()))
@@ -1049,6 +1055,9 @@ export const firestoreService = {
         ? sanitizePairingMenuCatalog(rawSettingsPayload.pairingMenuCatalog)
         : [];
       const resolvedWorkMetaMap = rawSettingsPayload?.workMetaMap ?? {};
+      const resolvedCafeGuests = Array.isArray(rawSettingsPayload?.cafeGuests)
+        ? sanitizeCafeGuests(rawSettingsPayload.cafeGuests)
+        : [];
 
       const siteSettings: SiteSettingsConfig = {
         ...DEFAULT_SITE_SETTINGS,
@@ -1057,6 +1066,8 @@ export const firestoreService = {
         seriesCatalog: resolvedSeriesCatalog,
         pairingMenuCatalog: resolvedPairingMenuCatalog,
         workMetaMap: resolvedWorkMetaMap,
+        cafeGuests: resolvedCafeGuests,
+        guestDragEnabled: rawSettingsPayload?.guestDragEnabled !== false,
       };
 
       return {
@@ -1164,6 +1175,14 @@ export const firestoreService = {
             existingPayload.workMetaMap === undefined
               ? {}
               : {workMetaMap: existingPayload.workMetaMap}),
+            ...(Object.prototype.hasOwnProperty.call(payload, 'cafeGuests') ||
+            existingPayload.cafeGuests === undefined
+              ? {}
+              : {cafeGuests: existingPayload.cafeGuests}),
+            ...(Object.prototype.hasOwnProperty.call(payload, 'guestDragEnabled') ||
+            existingPayload.guestDragEnabled === undefined
+              ? {}
+              : {guestDragEnabled: existingPayload.guestDragEnabled}),
           };
           if (Array.isArray(rawNextPayload.seriesCatalog)) {
             rawNextPayload.seriesCatalog = sanitizeSeriesCatalog(
@@ -1173,6 +1192,11 @@ export const firestoreService = {
           if (Array.isArray(rawNextPayload.pairingMenuCatalog)) {
             rawNextPayload.pairingMenuCatalog = sanitizePairingMenuCatalog(
               rawNextPayload.pairingMenuCatalog as PairingMenuItem[]
+            );
+          }
+          if (Array.isArray(rawNextPayload.cafeGuests)) {
+            rawNextPayload.cafeGuests = sanitizeCafeGuests(
+              rawNextPayload.cafeGuests as CafeGuestCharacter[]
             );
           }
           if (rawNextPayload.menuSortMode !== undefined) {
@@ -1581,6 +1605,64 @@ export const firestoreService = {
 
       invalidatePublicCache();
       await this.appendAuditLog('UPDATE_PAIRING_MENU', 'site_settings', params.auditLabel);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'public_config/site_settings');
+    }
+  },
+
+  async saveCafeGuestsState(params: {
+    cafeGuests: CafeGuestCharacter[];
+    guestDragEnabled?: boolean;
+    auditLabel: string;
+  }): Promise<void> {
+    const uid = auth.currentUser?.uid ?? '';
+    if (!uid) {
+      throw new Error('관리자 로그인 세션이 확인되지 않았습니다.');
+    }
+    const settingsRef = doc(db, 'public_config', 'site_settings');
+    const cleanGuests = sanitizeCafeGuests(params.cafeGuests);
+
+    try {
+      await runTransaction(db, async (tx) => {
+        const existingSettingsSnap = await tx.get(settingsRef);
+        const rawSettings = existingSettingsSnap.exists()
+          ? ((existingSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+          : {};
+
+        const nextSettingsPayload = sanitizeFirestoreValue({
+          ...DEFAULT_SITE_SETTINGS,
+          ...rawSettings,
+          ...(Array.isArray(rawSettings.seriesCatalog)
+            ? {seriesCatalog: sanitizeSeriesCatalog(rawSettings.seriesCatalog)}
+            : {}),
+          ...(Array.isArray(rawSettings.pairingMenuCatalog)
+            ? {pairingMenuCatalog: sanitizePairingMenuCatalog(rawSettings.pairingMenuCatalog)}
+            : {}),
+          cafeGuests: cleanGuests,
+          guestDragEnabled:
+            params.guestDragEnabled !== undefined
+              ? Boolean(params.guestDragEnabled)
+              : rawSettings.guestDragEnabled !== false,
+        });
+
+        if (existingSettingsSnap.exists()) {
+          tx.update(settingsRef, {
+            payload: nextSettingsPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(settingsRef, {
+            configType: 'site_settings',
+            payload: nextSettingsPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+
+      invalidatePublicCache();
+      await this.appendAuditLog('UPDATE_CAFE_GUESTS', 'site_settings', params.auditLabel);
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'public_config/site_settings');
     }
@@ -2074,6 +2156,15 @@ export const firestoreService = {
               : existingSettingsPayload.menuSortMode !== undefined
                 ? {menuSortMode: normalizeWorkSortMode(existingSettingsPayload.menuSortMode)}
                 : {}),
+            ...(Array.isArray(bundle.siteSettings.cafeGuests)
+              ? {cafeGuests: sanitizeCafeGuests(bundle.siteSettings.cafeGuests)}
+              : Array.isArray(existingSettingsPayload.cafeGuests)
+                ? {cafeGuests: sanitizeCafeGuests(existingSettingsPayload.cafeGuests)}
+                : {}),
+            guestDragEnabled:
+              bundle.siteSettings.guestDragEnabled !== undefined
+                ? Boolean(bundle.siteSettings.guestDragEnabled)
+                : existingSettingsPayload.guestDragEnabled !== false,
             workMetaMap: {
               ...nextWorkMetaMap,
               ...(bundle.siteSettings.workMetaMap ?? {}),
@@ -2098,6 +2189,43 @@ export const firestoreService = {
           nextSettingsPayload = {
             ...nextSettingsPayload,
             pairingMenuCatalog: sanitizePairingMenuCatalog(bundle.pairingMenuCatalog),
+          };
+          shouldWriteSettings = true;
+        }
+      }
+
+      if (Array.isArray(bundle.cafeGuests)) {
+        const existingGuests = Array.isArray(existingSettingsPayload.cafeGuests)
+          ? sanitizeCafeGuests(existingSettingsPayload.cafeGuests)
+          : [];
+        const incomingGuests = sanitizeCafeGuests(bundle.cafeGuests);
+        if (overwriteExisting || existingGuests.length === 0) {
+          nextSettingsPayload = {
+            ...nextSettingsPayload,
+            cafeGuests: incomingGuests,
+          };
+          shouldWriteSettings = true;
+        } else {
+          const existingIds = new Set(existingGuests.map((g) => g.id));
+          const merged = [
+            ...existingGuests,
+            ...incomingGuests.filter((g) => !existingIds.has(g.id)),
+          ];
+          if (merged.length > existingGuests.length) {
+            nextSettingsPayload = {
+              ...nextSettingsPayload,
+              cafeGuests: sanitizeCafeGuests(merged),
+            };
+            shouldWriteSettings = true;
+          }
+        }
+      }
+
+      if (bundle.guestDragEnabled !== undefined) {
+        if (overwriteExisting || existingSettingsPayload.guestDragEnabled === undefined) {
+          nextSettingsPayload = {
+            ...nextSettingsPayload,
+            guestDragEnabled: Boolean(bundle.guestDragEnabled),
           };
           shouldWriteSettings = true;
         }
