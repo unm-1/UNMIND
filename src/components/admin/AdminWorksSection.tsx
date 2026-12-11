@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -43,7 +43,11 @@ import {
   WORK_SORT_MODE_LABELS,
 } from '../../utils/workCatalog';
 import {SafeImage} from '../common/SafeImage';
-import type {ConfirmDialogState, ToastKind} from './AdminHelpers';
+import {
+  formatSafeErrorMessage,
+  type ConfirmDialogState,
+  type ToastKind,
+} from './AdminHelpers';
 
 interface AdminWorksSectionProps {
   works: WorkItem[];
@@ -103,6 +107,23 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
   const [dragWorkState, setDragWorkState] = useState<{workId: string; groupKey: string} | null>(
     null
   );
+  const [optimisticSeriesCatalog, setOptimisticSeriesCatalog] = useState<WorkSeriesItem[] | null>(
+    null
+  );
+  const [optimisticWorks, setOptimisticWorks] = useState<WorkItem[] | null>(null);
+  const [orderBusy, setOrderBusy] = useState(false);
+
+  useEffect(() => {
+    if (!orderBusy) {
+      setOptimisticSeriesCatalog(null);
+    }
+  }, [siteSettings.seriesCatalog, orderBusy]);
+
+  useEffect(() => {
+    if (!orderBusy) {
+      setOptimisticWorks(null);
+    }
+  }, [works, orderBusy]);
 
   // Work editor state
   const [editingWork, setEditingWork] = useState<WorkItem | null>(null);
@@ -121,14 +142,25 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
   const [editingReceipt, setEditingReceipt] = useState<ReceiptEntry | null>(null);
   const [isNewReceipt, setIsNewReceipt] = useState(false);
 
+  const currentWorks = optimisticWorks ?? works;
+  const currentConfiguredSeries = optimisticSeriesCatalog ?? siteSettings.seriesCatalog;
+
   const effectiveSeries = useMemo(
-    () => resolveEffectiveSeriesCatalog(works, siteSettings.seriesCatalog),
-    [works, siteSettings.seriesCatalog]
+    () => resolveEffectiveSeriesCatalog(currentWorks, currentConfiguredSeries),
+    [currentWorks, currentConfiguredSeries]
+  );
+
+  const manualSeriesList = useMemo(
+    () =>
+      [...effectiveSeries].sort(
+        (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ko')
+      ),
+    [effectiveSeries]
   );
 
   const orderedSeries = useMemo(
-    () => sortSeriesByMode(effectiveSeries, works, activeSortMode, false),
-    [effectiveSeries, works, activeSortMode]
+    () => sortSeriesByMode(effectiveSeries, currentWorks, activeSortMode, false),
+    [effectiveSeries, currentWorks, activeSortMode]
   );
 
   const groupedBuckets = useMemo(() => {
@@ -154,7 +186,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
     }> = [];
 
     orderedSeries.forEach((series) => {
-      const members = works.filter((w) => isWorkInSeries(w, series));
+      const members = currentWorks.filter((w) => isWorkInSeries(w, series));
       members.forEach((m) => assignedIds.add(m.id));
       const sortedMembers = sortWorksByMode(members, activeSortMode);
       const visible = sortedMembers.filter(matchesFilters);
@@ -174,7 +206,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
     });
 
     const uncategorizedAll = sortWorksByMode(
-      works.filter((w) => !assignedIds.has(w.id)),
+      currentWorks.filter((w) => !assignedIds.has(w.id)),
       activeSortMode
     );
     const uncategorizedVisible = uncategorizedAll.filter(matchesFilters);
@@ -189,7 +221,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
       uncategorizedVisible,
       showUncategorized,
     };
-  }, [works, orderedSeries, activeSortMode, searchQuery, filterSeriesId, filterVisibility]);
+  }, [currentWorks, orderedSeries, activeSortMode, searchQuery, filterSeriesId, filterVisibility]);
 
   const isReorderAllowed =
     activeSortMode === 'manual' &&
@@ -230,11 +262,16 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
     setSaving(true);
     try {
       const cleanName = editingSeries.name.trim();
+      const cleanCover = rawCover ? sanitizeCatalogUrl(rawCover) : '';
       const updatedItem: WorkSeriesItem = {
-        ...editingSeries,
+        id: editingSeries.id,
         name: cleanName,
         description: editingSeries.description.trim(),
-        coverUrl: rawCover ? sanitizeCatalogUrl(rawCover) : undefined,
+        ...(cleanCover ? {coverUrl: cleanCover} : {}),
+        sortOrder: Number.isFinite(editingSeries.sortOrder)
+          ? editingSeries.sortOrder
+          : effectiveSeries.length + 1,
+        isPublic: editingSeries.isPublic !== false,
       };
 
       const nextSeriesList = isNewSeries
@@ -263,58 +300,81 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
       await onReload();
       onToast('success', `"${cleanName}" 시리즈가 저장되었습니다.`);
     } catch (err) {
-      onToast('error', `시리즈 저장 실패: ${err instanceof Error ? err.message : '오류'}`);
+      onToast('error', `시리즈 저장 실패: ${formatSafeErrorMessage(err)}`);
     } finally {
       setSaving(false);
     }
   };
 
   const handleMoveSeriesOrder = async (index: number, delta: -1 | 1) => {
-    const manualList = [...effectiveSeries].sort((a, b) => a.sortOrder - b.sortOrder);
+    if (orderBusy) return;
     const targetIdx = index + delta;
-    if (targetIdx < 0 || targetIdx >= manualList.length) return;
-    const copy = [...manualList];
+    if (targetIdx < 0 || targetIdx >= manualSeriesList.length) return;
+    const copy = [...manualSeriesList];
     const [moved] = copy.splice(index, 1);
     copy.splice(targetIdx, 0, moved);
     const reindexed = copy.map((s, idx) => ({...s, sortOrder: idx + 1}));
 
+    const prevOptimistic = optimisticSeriesCatalog;
+    setOptimisticSeriesCatalog(reindexed);
+    setOrderBusy(true);
     try {
       await firestoreService.saveMenuAndSeriesState({
         seriesCatalog: reindexed,
         auditLabel: `시리즈 순서 변경: ${moved.name}`,
       });
       await onReload();
-      onToast('info', '시리즈 노출 순서를 변경했습니다.');
+      setOptimisticSeriesCatalog(null);
+      onToast(
+        'info',
+        activeSortMode === 'manual'
+          ? '시리즈 노출 순서를 변경했습니다.'
+          : '시리즈 수동 노출 순서를 저장했습니다. (수동 정렬 모드 전환 시 메뉴판에 반영됩니다.)'
+      );
     } catch (err) {
-      onToast('error', `시리즈 순서 변경 실패: ${err instanceof Error ? err.message : '오류'}`);
+      setOptimisticSeriesCatalog(prevOptimistic);
+      onToast('error', `시리즈 순서 변경 실패: ${formatSafeErrorMessage(err)}`);
+    } finally {
+      setOrderBusy(false);
     }
   };
 
   const handleDropSeriesOrder = async (targetSeriesId: string) => {
-    if (!dragSeriesId || dragSeriesId === targetSeriesId) {
+    if (orderBusy || !dragSeriesId || dragSeriesId === targetSeriesId) {
       setDragSeriesId(null);
       return;
     }
-    const manualList = [...effectiveSeries].sort((a, b) => a.sortOrder - b.sortOrder);
-    const fromIdx = manualList.findIndex((s) => s.id === dragSeriesId);
-    const toIdx = manualList.findIndex((s) => s.id === targetSeriesId);
+    const fromIdx = manualSeriesList.findIndex((s) => s.id === dragSeriesId);
+    const toIdx = manualSeriesList.findIndex((s) => s.id === targetSeriesId);
     setDragSeriesId(null);
     if (fromIdx < 0 || toIdx < 0) return;
 
-    const copy = [...manualList];
+    const copy = [...manualSeriesList];
     const [moved] = copy.splice(fromIdx, 1);
     copy.splice(toIdx, 0, moved);
     const reindexed = copy.map((s, idx) => ({...s, sortOrder: idx + 1}));
 
+    const prevOptimistic = optimisticSeriesCatalog;
+    setOptimisticSeriesCatalog(reindexed);
+    setOrderBusy(true);
     try {
       await firestoreService.saveMenuAndSeriesState({
         seriesCatalog: reindexed,
         auditLabel: `시리즈 드래그 정렬: ${moved.name}`,
       });
       await onReload();
-      onToast('info', `"${moved.name}" 시리즈 순서를 변경했습니다.`);
+      setOptimisticSeriesCatalog(null);
+      onToast(
+        'info',
+        activeSortMode === 'manual'
+          ? `"${moved.name}" 시리즈 순서를 변경했습니다.`
+          : `"${moved.name}" 시리즈 수동 순서를 저장했습니다. (수동 정렬 모드 전환 시 반영됩니다.)`
+      );
     } catch (err) {
-      onToast('error', `시리즈 순서 변경 실패: ${err instanceof Error ? err.message : '오류'}`);
+      setOptimisticSeriesCatalog(prevOptimistic);
+      onToast('error', `시리즈 순서 변경 실패: ${formatSafeErrorMessage(err)}`);
+    } finally {
+      setOrderBusy(false);
     }
   };
 
@@ -348,7 +408,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
             `"${series.name}" 시리즈를 삭제하고 작품 ${members.length}편을 미분류로 이동했습니다.`
           );
         } catch (err) {
-          onToast('error', `시리즈 삭제 실패: ${err instanceof Error ? err.message : '오류'}`);
+          onToast('error', `시리즈 삭제 실패: ${formatSafeErrorMessage(err)}`);
         }
       },
     });
@@ -359,6 +419,8 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
   /* ------------------------------------------------------------------------ */
 
   const handleChangeSortMode = async (nextMode: WorkSortMode) => {
+    if (orderBusy) return;
+    setOrderBusy(true);
     try {
       await firestoreService.saveMenuAndSeriesState({
         menuSortMode: nextMode,
@@ -370,25 +432,25 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
         `메뉴 정렬을 "${WORK_SORT_MODE_LABELS[nextMode]}"으로 저장했습니다. (기존 수동 정렬값 보존)`
       );
     } catch (err) {
-      onToast('error', `정렬 설정 변경 실패: ${err instanceof Error ? err.message : '오류'}`);
+      onToast('error', `정렬 설정 변경 실패: ${formatSafeErrorMessage(err)}`);
+    } finally {
+      setOrderBusy(false);
     }
   };
 
-  const commitGroupReindex = async (
+  const buildGroupReindexResult = (
     groupKey: string,
-    reorderedGroupWorks: WorkItem[],
-    auditLabel: string
+    reorderedGroupWorks: WorkItem[]
   ) => {
-    const manualSeries = [...effectiveSeries].sort((a, b) => a.sortOrder - b.sortOrder);
     const assignedIds = new Set<string>();
     const combinedOrder: WorkItem[] = [];
 
-    manualSeries.forEach((ser) => {
+    manualSeriesList.forEach((ser) => {
       const members =
         ser.id === groupKey
           ? reorderedGroupWorks
           : sortWorksByMode(
-              works.filter((w) => isWorkInSeries(w, ser)),
+              currentWorks.filter((w) => isWorkInSeries(w, ser)),
               'manual'
             );
       members.forEach((m) => {
@@ -401,17 +463,26 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
       groupKey === 'UNASSIGNED'
         ? reorderedGroupWorks
         : sortWorksByMode(
-            works.filter((w) => !assignedIds.has(w.id)),
+            currentWorks.filter((w) => !assignedIds.has(w.id)),
             'manual'
           );
     uncategorized.forEach((m) => combinedOrder.push(m));
 
-    const updates = combinedOrder.map((w, idx) => ({
-      id: w.id,
-      sortOrder: idx + 1,
-    }));
+    const sortOrderById = new Map<string, number>();
+    const updates = combinedOrder.map((w, idx) => {
+      const nextSortOrder = idx + 1;
+      sortOrderById.set(w.id, nextSortOrder);
+      return {
+        id: w.id,
+        sortOrder: nextSortOrder,
+      };
+    });
 
-    await firestoreService.reorderWorksManualBatch(updates, auditLabel);
+    const optimisticList = currentWorks.map((w) =>
+      sortOrderById.has(w.id) ? {...w, sortOrder: sortOrderById.get(w.id)!} : w
+    );
+
+    return {updates, optimisticList};
   };
 
   const handleMoveWorkInGroup = async (
@@ -420,6 +491,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
     index: number,
     delta: -1 | 1
   ) => {
+    if (orderBusy) return;
     if (!isReorderAllowed) {
       onToast('info', '수동 정렬 모드 및 전체 보기 상태에서만 순서를 변경할 수 있습니다.');
       return;
@@ -431,12 +503,20 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
     const [moved] = copy.splice(index, 1);
     copy.splice(targetIdx, 0, moved);
 
+    const {updates, optimisticList} = buildGroupReindexResult(groupKey, copy);
+    const prevOptimisticWorks = optimisticWorks;
+    setOptimisticWorks(optimisticList);
+    setOrderBusy(true);
     try {
-      await commitGroupReindex(groupKey, copy, `작품 순서 이동: ${moved.title}`);
+      await firestoreService.reorderWorksManualBatch(updates, `작품 순서 이동: ${moved.title}`);
       await onReload();
+      setOptimisticWorks(null);
       onToast('info', `"${moved.title}" 표시 순서를 변경했습니다.`);
     } catch (err) {
-      onToast('error', `순서 변경 실패: ${err instanceof Error ? err.message : '오류'}`);
+      setOptimisticWorks(prevOptimisticWorks);
+      onToast('error', `순서 변경 실패: ${formatSafeErrorMessage(err)}`);
+    } finally {
+      setOrderBusy(false);
     }
   };
 
@@ -449,6 +529,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
     const {workId: sourceWorkId, groupKey: sourceGroupKey} = dragWorkState;
     setDragWorkState(null);
 
+    if (orderBusy) return;
     if (!isReorderAllowed) {
       onToast('info', '수동 정렬 모드 및 전체 보기 상태에서만 드래그 정렬이 가능합니다.');
       return;
@@ -465,22 +546,32 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
     const [moved] = copy.splice(fromIdx, 1);
     copy.splice(toIdx, 0, moved);
 
+    const {updates, optimisticList} = buildGroupReindexResult(groupKey, copy);
+    const prevOptimisticWorks = optimisticWorks;
+    setOptimisticWorks(optimisticList);
+    setOrderBusy(true);
     try {
-      await commitGroupReindex(groupKey, copy, `작품 드래그 정렬: ${moved.title}`);
+      await firestoreService.reorderWorksManualBatch(updates, `작품 드래그 정렬: ${moved.title}`);
       await onReload();
+      setOptimisticWorks(null);
       onToast('info', `"${moved.title}" 순서를 변경했습니다.`);
     } catch (err) {
-      onToast('error', `드래그 정렬 실패: ${err instanceof Error ? err.message : '오류'}`);
+      setOptimisticWorks(prevOptimisticWorks);
+      onToast('error', `드래그 정렬 실패: ${formatSafeErrorMessage(err)}`);
+    } finally {
+      setOrderBusy(false);
     }
   };
 
   const handleMoveWorkToSeries = async (work: WorkItem, nextSeriesId: string) => {
+    if (orderBusy) return;
     const matchedSeries = effectiveSeries.find((s) => s.id === nextSeriesId);
     const nextWork: WorkItem = {
       ...work,
       seriesId: matchedSeries ? matchedSeries.id : '',
       seriesName: matchedSeries ? matchedSeries.name : '',
     };
+    setOrderBusy(true);
     try {
       await firestoreService.saveWorkWithMeta(nextWork, false, {stampSiteEdited: false});
       await onReload();
@@ -491,7 +582,9 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
           : `"${work.title}" 작품을 미분류로 이동했습니다.`
       );
     } catch (err) {
-      onToast('error', `시리즈 이동 실패: ${err instanceof Error ? err.message : '오류'}`);
+      onToast('error', `시리즈 이동 실패: ${formatSafeErrorMessage(err)}`);
+    } finally {
+      setOrderBusy(false);
     }
   };
 
@@ -669,7 +762,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
       await onReload();
       onToast('success', `"${normalized.title}" 작품이 저장되었습니다.`);
     } catch (err) {
-      onToast('error', `작품 저장 실패: ${err instanceof Error ? err.message : '오류'}`);
+      onToast('error', `작품 저장 실패: ${formatSafeErrorMessage(err)}`);
     } finally {
       setSaving(false);
     }
@@ -694,7 +787,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
       await onReload();
       onToast('success', `"${work.title}" 설정이 업데이트되었습니다.`);
     } catch (err) {
-      onToast('error', `변경 실패: ${err instanceof Error ? err.message : '오류'}`);
+      onToast('error', `변경 실패: ${formatSafeErrorMessage(err)}`);
     }
   };
 
@@ -714,7 +807,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
           await onReload();
           onToast('success', `"${work.title}" 작품을 삭제했습니다.`);
         } catch (err) {
-          onToast('error', `삭제 실패: ${err instanceof Error ? err.message : '오류'}`);
+          onToast('error', `삭제 실패: ${formatSafeErrorMessage(err)}`);
         }
       },
     });
@@ -743,14 +836,14 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
     return (
       <div
         key={w.id}
-        draggable={isReorderAllowed}
+        draggable={isReorderAllowed && !orderBusy}
         onDragStart={() => {
-          if (isReorderAllowed) {
+          if (isReorderAllowed && !orderBusy) {
             setDragWorkState({workId: w.id, groupKey});
           }
         }}
         onDragOver={(e) => {
-          if (isReorderAllowed && dragWorkState?.groupKey === groupKey) {
+          if (isReorderAllowed && !orderBusy && dragWorkState?.groupKey === groupKey) {
             e.preventDefault();
           }
         }}
@@ -825,10 +918,11 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {/* Quick move between series / unassign */}
           <select
+            disabled={orderBusy}
             value={w.seriesId || ''}
             onChange={(e) => void handleMoveWorkToSeries(w, e.target.value)}
             aria-label={`${w.title} 시리즈 이동`}
-            className="max-w-[140px] rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2 py-1 text-[11px] dark:border-[#4A3226] dark:bg-[#241711]"
+            className="max-w-[140px] rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2 py-1 text-[11px] disabled:opacity-50 dark:border-[#4A3226] dark:bg-[#241711]"
           >
             <option value="">미분류 (그룹 해제)</option>
             {effectiveSeries.map((ser) => (
@@ -840,7 +934,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
 
           <button
             type="button"
-            disabled={!isReorderAllowed || idxInGroup === 0}
+            disabled={orderBusy || !isReorderAllowed || idxInGroup === 0}
             onClick={() => void handleMoveWorkInGroup(groupKey, groupItems, idxInGroup, -1)}
             title={isReorderAllowed ? '위로 이동' : '수동 정렬 모드에서 활성화'}
             className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
@@ -849,7 +943,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
           </button>
           <button
             type="button"
-            disabled={!isReorderAllowed || idxInGroup === groupItems.length - 1}
+            disabled={orderBusy || !isReorderAllowed || idxInGroup === groupItems.length - 1}
             onClick={() => void handleMoveWorkInGroup(groupKey, groupItems, idxInGroup, 1)}
             title={isReorderAllowed ? '아래로 이동' : '수동 정렬 모드에서 활성화'}
             className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
@@ -1115,22 +1209,24 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                 </form>
               )}
 
-              {effectiveSeries.length === 0 ? (
+              {manualSeriesList.length === 0 ? (
                 <p className="py-4 text-center text-xs opacity-70">
                   등록된 시리즈가 없습니다. &quot;시리즈 추가&quot;로 첫 시리즈를 만들어 보세요.
                 </p>
               ) : (
                 <div className="space-y-2">
-                  {[...effectiveSeries]
-                    .sort((a, b) => a.sortOrder - b.sortOrder)
-                    .map((ser, idx, arr) => {
-                      const memberCount = works.filter((w) => isWorkInSeries(w, ser)).length;
+                  {manualSeriesList.map((ser, idx, arr) => {
+                      const memberCount = currentWorks.filter((w) => isWorkInSeries(w, ser)).length;
                       return (
                         <div
                           key={ser.id}
-                          draggable
-                          onDragStart={() => setDragSeriesId(ser.id)}
-                          onDragOver={(e) => e.preventDefault()}
+                          draggable={!orderBusy}
+                          onDragStart={() => {
+                            if (!orderBusy) setDragSeriesId(ser.id);
+                          }}
+                          onDragOver={(e) => {
+                            if (!orderBusy) e.preventDefault();
+                          }}
                           onDrop={(e) => {
                             e.preventDefault();
                             void handleDropSeriesOrder(ser.id);
@@ -1179,7 +1275,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                           <div className="flex shrink-0 items-center gap-1">
                             <button
                               type="button"
-                              disabled={idx === 0}
+                              disabled={orderBusy || idx === 0}
                               onClick={() => void handleMoveSeriesOrder(idx, -1)}
                               title="시리즈 위로"
                               className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
@@ -1188,7 +1284,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                             </button>
                             <button
                               type="button"
-                              disabled={idx === arr.length - 1}
+                              disabled={orderBusy || idx === arr.length - 1}
                               onClick={() => void handleMoveSeriesOrder(idx, 1)}
                               title="시리즈 아래로"
                               className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
@@ -1197,20 +1293,22 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                             </button>
                             <button
                               type="button"
+                              disabled={orderBusy}
                               onClick={() => {
                                 setIsNewSeries(false);
                                 setEditingSeries({...ser});
                                 onDirtyChange(false);
                               }}
-                              className="rounded-xs border border-[#713D16] px-2.5 py-1 font-semibold text-[#713D16] dark:border-[#AC7D55] dark:text-[#F5DFA4]"
+                              className="rounded-xs border border-[#713D16] px-2.5 py-1 font-semibold text-[#713D16] disabled:opacity-45 dark:border-[#AC7D55] dark:text-[#F5DFA4]"
                             >
                               수정
                             </button>
                             <button
                               type="button"
+                              disabled={orderBusy}
                               onClick={() => handleDeleteSeries(ser)}
                               title="시리즈 삭제 (작품 유지)"
-                              className="rounded-xs border border-[#8C2B22]/50 p-1.5 text-[#8C2B22] dark:text-[#F4ACA4]"
+                              className="rounded-xs border border-[#8C2B22]/50 p-1.5 text-[#8C2B22] disabled:opacity-45 dark:text-[#F4ACA4]"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -1231,9 +1329,10 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                   메뉴판 / 관리자 기본 정렬 방식
                 </label>
                 <select
+                  disabled={orderBusy}
                   value={activeSortMode}
                   onChange={(e) => void handleChangeSortMode(e.target.value as WorkSortMode)}
-                  className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 font-semibold dark:border-[#4A3226] dark:bg-[#241711]"
+                  className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 font-semibold disabled:opacity-50 dark:border-[#4A3226] dark:bg-[#241711]"
                 >
                   {SORT_OPTIONS.map((mode) => (
                     <option key={mode} value={mode}>
@@ -2070,7 +2169,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                   await onReload();
                   onToast('success', '로스팅 예정작이 저장되었습니다.');
                 } catch (err) {
-                  onToast('error', `저장 실패: ${err instanceof Error ? err.message : ''}`);
+                  onToast('error', `저장 실패: ${formatSafeErrorMessage(err)}`);
                 } finally {
                   setSaving(false);
                 }
@@ -2185,7 +2284,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                         await onReload();
                         onToast('success', `"${r.workingTitle}" 공개 상태를 변경했습니다.`);
                       } catch (err) {
-                        onToast('error', `변경 실패: ${err instanceof Error ? err.message : ''}`);
+                        onToast('error', `변경 실패: ${formatSafeErrorMessage(err)}`);
                       }
                     }}
                     title={r.isPublic === false ? '공개로 전환' : '비공개로 전환'}
@@ -2280,7 +2379,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                   await onReload();
                   onToast('success', '바리스타 노트가 저장되었습니다.');
                 } catch (err) {
-                  onToast('error', `저장 실패: ${err instanceof Error ? err.message : ''}`);
+                  onToast('error', `저장 실패: ${formatSafeErrorMessage(err)}`);
                 } finally {
                   setSaving(false);
                 }
@@ -2381,7 +2480,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                         await onReload();
                         onToast('success', `"${n.title}" 공개 상태를 변경했습니다.`);
                       } catch (err) {
-                        onToast('error', `변경 실패: ${err instanceof Error ? err.message : ''}`);
+                        onToast('error', `변경 실패: ${formatSafeErrorMessage(err)}`);
                       }
                     }}
                     title={n.isPublic === false ? '공개로 전환' : '비공개로 전환'}
@@ -2473,7 +2572,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                   await onReload();
                   onToast('success', '업데이트 영수증이 저장되었습니다.');
                 } catch (err) {
-                  onToast('error', `저장 실패: ${err instanceof Error ? err.message : ''}`);
+                  onToast('error', `저장 실패: ${formatSafeErrorMessage(err)}`);
                 } finally {
                   setSaving(false);
                 }
@@ -2615,7 +2714,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                         await onReload();
                         onToast('success', `"${rcpt.workTitle}" 공개 상태를 변경했습니다.`);
                       } catch (err) {
-                        onToast('error', `변경 실패: ${err instanceof Error ? err.message : ''}`);
+                        onToast('error', `변경 실패: ${formatSafeErrorMessage(err)}`);
                       }
                     }}
                     title={rcpt.isPublic === false ? '공개로 전환' : '비공개로 전환'}

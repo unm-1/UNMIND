@@ -116,6 +116,59 @@ export function sanitizeWorkExternalLinks(links?: WorkExternalLink[]): WorkExter
     .filter((entry): entry is WorkExternalLink => entry !== null);
 }
 
+/**
+ * Recursively removes `undefined`, functions, and symbols from plain objects/arrays
+ * and normalizes non-finite numbers (`NaN`, `Infinity`) to `0` so Firestore
+ * `set` / `update` / `WriteBatch` / `Transaction` payloads never fail validation.
+ * Preserves Firestore sentinels (e.g. `serverTimestamp()`), `Timestamp`, and `Date`.
+ */
+export function sanitizeFirestoreValue<T>(value: T): T {
+  if (value === null || value === undefined) {
+    return null as T;
+  }
+  if (typeof value === 'number') {
+    return (Number.isFinite(value) ? value : 0) as T;
+  }
+  if (typeof value === 'string' || typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value !== 'object') {
+    return null as T;
+  }
+  if (Array.isArray(value)) {
+    const cleanedArr: unknown[] = [];
+    for (const item of value) {
+      if (
+        item === undefined ||
+        typeof item === 'function' ||
+        typeof item === 'symbol' ||
+        typeof item === 'bigint'
+      ) {
+        continue;
+      }
+      cleanedArr.push(sanitizeFirestoreValue(item));
+    }
+    return cleanedArr as unknown as T;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    return value;
+  }
+  const cleanedObj: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+    if (
+      val === undefined ||
+      typeof val === 'function' ||
+      typeof val === 'symbol' ||
+      typeof val === 'bigint'
+    ) {
+      continue;
+    }
+    cleanedObj[key] = sanitizeFirestoreValue(val);
+  }
+  return cleanedObj as T;
+}
+
 export function sanitizeSeriesCatalog(seriesList?: WorkSeriesItem[]): WorkSeriesItem[] {
   if (!Array.isArray(seriesList)) return [];
   const seenIds = new Set<string>();
@@ -128,16 +181,20 @@ export function sanitizeSeriesCatalog(seriesList?: WorkSeriesItem[]): WorkSeries
     const id = rawId && !seenIds.has(rawId) ? rawId : makeDeterministicSeriesId(`${name}-${idx}`);
     if (seenIds.has(id)) return;
     seenIds.add(id);
-    cleaned.push({
+    const safeCoverUrl = sanitizeCatalogUrl(item.coverUrl);
+    const entry: WorkSeriesItem = {
       id,
       name,
       description: sanitizeCatalogText(item.description ?? '', 600),
-      coverUrl: sanitizeCatalogUrl(item.coverUrl) || undefined,
+      ...(safeCoverUrl ? {coverUrl: safeCoverUrl} : {}),
       sortOrder: Number.isFinite(item.sortOrder) ? Number(item.sortOrder) : idx + 1,
       isPublic: item.isPublic !== false,
-    });
+    };
+    cleaned.push(sanitizeFirestoreValue(entry));
   });
-  return cleaned.sort((a, b) => a.sortOrder - b.sortOrder);
+  return cleaned.sort(
+    (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ko')
+  );
 }
 
 export function normalizeWorkSortMode(raw: unknown): WorkSortMode {
@@ -233,7 +290,7 @@ export function mergeWorkWithMeta(
 }
 
 export function buildWorkExtendedMeta(work: WorkItem): WorkExtendedMeta {
-  return {
+  return sanitizeFirestoreValue({
     seriesId: sanitizeCatalogText(work.seriesId ?? '', 80).replace(/[^a-zA-Z0-9_-]/g, ''),
     workUpdatedAt: sanitizeCatalogText(work.workUpdatedAt ?? '', 32),
     siteEditedAt: sanitizeCatalogText(work.siteEditedAt ?? '', 32),
@@ -244,7 +301,7 @@ export function buildWorkExtendedMeta(work: WorkItem): WorkExtendedMeta {
     crackLabel: sanitizeCatalogText(work.crackLabel ?? work.platformLabel, 120) || 'CRACK에서 플레이',
     crackEnabled: work.crackEnabled !== false,
     externalLinks: sanitizeWorkExternalLinks(work.externalLinks),
-  };
+  });
 }
 
 /**

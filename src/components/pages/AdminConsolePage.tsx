@@ -51,6 +51,7 @@ import type {
 import {AdminNoticesSection, AdminWorksSection} from '../admin/AdminContentSections';
 import {
   formatKoreanDateTime,
+  formatSafeErrorMessage,
   type AdminToast,
   type ConfirmDialogState,
   type ToastKind,
@@ -161,7 +162,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
     } catch (err) {
       pushToast(
         'error',
-        `관리자 데이터를 불러오지 못했습니다: ${err instanceof Error ? err.message : ''}`
+        `관리자 데이터를 불러오지 못했습니다: ${formatSafeErrorMessage(err)}`
       );
     } finally {
       setLoadingData(false);
@@ -254,7 +255,10 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
         setAuthError('Google 로그인 창이 닫혔습니다. 다시 로그인 버튼을 눌러 주세요.');
       } else {
         setAuthError(
-          err instanceof Error ? err.message : 'Google 로그인 창이 닫혔거나 인증에 실패했습니다.'
+          formatSafeErrorMessage(
+            err,
+            'Google 로그인 창이 닫혔거나 인증에 실패했습니다.'
+          )
         );
       }
     } finally {
@@ -311,7 +315,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
       }
       await refreshAllAndPublic();
     } catch (err) {
-      pushToast('error', `초기 데이터 등록 실패: ${err instanceof Error ? err.message : ''}`);
+      pushToast('error', `초기 데이터 등록 실패: ${formatSafeErrorMessage(err)}`);
     } finally {
       setMigrating(false);
     }

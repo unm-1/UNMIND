@@ -1,4 +1,5 @@
 import type {RadioLyricLine} from '../../types/cafe';
+export {formatSafeErrorMessage} from '../../lib/firebase';
 
 export type ToastKind = 'success' | 'error' | 'info';
 

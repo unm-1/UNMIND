@@ -13,7 +13,11 @@ import type {
   NoticeItem,
   SiteSettingsConfig,
 } from '../../types/cafe';
-import type {ConfirmDialogState, ToastKind} from './AdminHelpers';
+import {
+  formatSafeErrorMessage,
+  type ConfirmDialogState,
+  type ToastKind,
+} from './AdminHelpers';
 export {AdminWorksSection} from './AdminWorksSection';
 
 interface AdminNoticesSectionProps {
@@ -78,7 +82,7 @@ export const AdminNoticesSection: React.FC<AdminNoticesSectionProps> = ({
       await onReload();
       onToast('success', '공지/게시글이 저장되었습니다.');
     } catch (err) {
-      onToast('error', `저장 실패: ${err instanceof Error ? err.message : ''}`);
+      onToast('error', `저장 실패: ${formatSafeErrorMessage(err)}`);
     } finally {
       setSaving(false);
     }
@@ -90,7 +94,7 @@ export const AdminNoticesSection: React.FC<AdminNoticesSectionProps> = ({
       await onSaveSiteSettings(next);
       onToast('success', '게시판 운영 설정이 변경되었습니다.');
     } catch (err) {
-      onToast('error', `변경 실패: ${err instanceof Error ? err.message : ''}`);
+      onToast('error', `변경 실패: ${formatSafeErrorMessage(err)}`);
     }
   };
 
@@ -107,7 +111,7 @@ export const AdminNoticesSection: React.FC<AdminNoticesSectionProps> = ({
       await onReload();
       onToast('info', '게시글 정렬 순서를 변경했습니다.');
     } catch (err) {
-      onToast('error', `순서 변경 실패: ${err instanceof Error ? err.message : ''}`);
+      onToast('error', `순서 변경 실패: ${formatSafeErrorMessage(err)}`);
     }
   };
 

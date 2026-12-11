@@ -5,7 +5,7 @@ import {
   type User,
 } from 'firebase/auth';
 import {doc, getDoc} from 'firebase/firestore';
-import {auth, db, googleProvider} from '../lib/firebase';
+import {auth, db, formatSafeErrorMessage, googleProvider} from '../lib/firebase';
 
 export interface AdminAuthSession {
   authReady: boolean;
@@ -39,10 +39,10 @@ export async function verifyAdminUidRecord(user: User | null): Promise<{
   } catch (error) {
     return {
       isAdmin: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : '관리자 UID 권한 확인 중 오류가 발생했습니다.',
+      error: formatSafeErrorMessage(
+        error,
+        '관리자 UID 권한 확인 중 오류가 발생했습니다.'
+      ),
     };
   }
 }

@@ -30,6 +30,7 @@ import type {
 } from '../../types/cafe';
 import {
   downloadJsonFile,
+  formatSafeErrorMessage,
   formatSyncedLyricsText,
   parseSyncedLyricsText,
   type ConfirmDialogState,
@@ -108,7 +109,7 @@ export const AdminRadioSection: React.FC<AdminRadioSectionProps> = ({
       await onReload();
       onToast('success', `"${next.title}" 트랙이 저장되었습니다.`);
     } catch (err) {
-      onToast('error', `트랙 저장 실패: ${err instanceof Error ? err.message : ''}`);
+      onToast('error', `트랙 저장 실패: ${formatSafeErrorMessage(err)}`);
     } finally {
       setSaving(false);
     }
@@ -127,7 +128,7 @@ export const AdminRadioSection: React.FC<AdminRadioSectionProps> = ({
       await onReload();
       onToast('info', '재생 순서를 변경했습니다.');
     } catch (err) {
-      onToast('error', `순서 변경 실패: ${err instanceof Error ? err.message : ''}`);
+      onToast('error', `순서 변경 실패: ${formatSafeErrorMessage(err)}`);
     }
   };
 
@@ -490,7 +491,7 @@ export const AdminAssetsSection: React.FC<AdminAssetsSectionProps> = ({
       onDirtyChange(false);
       onToast('success', '이미지 URL 레지스트리가 저장되었습니다.');
     } catch (err) {
-      onToast('error', `저장 실패: ${err instanceof Error ? err.message : ''}`);
+      onToast('error', `저장 실패: ${formatSafeErrorMessage(err)}`);
     } finally {
       setSaving(false);
     }
@@ -682,7 +683,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
       onDirtyChange(false);
       onToast('success', '카페 기본 환경 및 사이트 설정이 저장되었습니다.');
     } catch (err) {
-      onToast('error', `설정 저장 실패: ${err instanceof Error ? err.message : ''}`);
+      onToast('error', `설정 저장 실패: ${formatSafeErrorMessage(err)}`);
     } finally {
       setSaving(false);
     }
@@ -1247,7 +1248,7 @@ export const AdminBackupSection: React.FC<AdminBackupSectionProps> = ({
       downloadJsonFile(`unmind-coffee-letters-${stamp}.json`, bundle);
       onToast('success', `익명 쪽지 ${bundle.letters.length}건 별도 백업을 다운로드했습니다.`);
     } catch (err) {
-      onToast('error', `백업 실패: ${err instanceof Error ? err.message : ''}`);
+      onToast('error', `백업 실패: ${formatSafeErrorMessage(err)}`);
     } finally {
       setBusy(false);
     }
@@ -1345,7 +1346,7 @@ export const AdminBackupSection: React.FC<AdminBackupSectionProps> = ({
           await onReload();
           onToast('success', `백업 복원 완료: ${count}건 반영됨`);
         } catch (err) {
-          onToast('error', `복원 실패: ${err instanceof Error ? err.message : ''}`);
+          onToast('error', `복원 실패: ${formatSafeErrorMessage(err)}`);
         } finally {
           setBusy(false);
         }

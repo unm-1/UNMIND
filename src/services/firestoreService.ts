@@ -8,6 +8,7 @@ import {
   limit,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   startAfter,
@@ -60,6 +61,7 @@ import {
   mergeWorkWithMeta,
   normalizeWorkSortMode,
   sanitizeCatalogText,
+  sanitizeFirestoreValue,
   sanitizeSeriesCatalog,
 } from '../utils/workCatalog';
 import {contentService} from './contentService';
@@ -1072,43 +1074,59 @@ export const firestoreService = {
     auditLabel: string
   ): Promise<void> {
     const uid = auth.currentUser?.uid ?? '';
+    if (!uid) {
+      throw new Error('관리자 로그인 세션이 확인되지 않았습니다.');
+    }
     const ref = doc(db, 'public_config', docId);
     try {
-      const existing = await getDoc(ref);
-      let nextPayload = payload;
-      if (docId === 'site_settings' && existing.exists()) {
-        const existingPayload = (existing.data()?.payload as Record<string, unknown>) || {};
-        nextPayload = {
-          ...payload,
-          ...(Object.prototype.hasOwnProperty.call(payload, 'seriesCatalog') ||
-          existingPayload.seriesCatalog === undefined
-            ? {}
-            : {seriesCatalog: existingPayload.seriesCatalog}),
-          ...(Object.prototype.hasOwnProperty.call(payload, 'menuSortMode') ||
-          existingPayload.menuSortMode === undefined
-            ? {}
-            : {menuSortMode: existingPayload.menuSortMode}),
-          ...(Object.prototype.hasOwnProperty.call(payload, 'workMetaMap') ||
-          existingPayload.workMetaMap === undefined
-            ? {}
-            : {workMetaMap: existingPayload.workMetaMap}),
-        };
-      }
-      const data = {
-        configType: docId,
-        payload: nextPayload,
-        updatedBy: uid,
-        updatedAt: serverTimestamp(),
-      };
-      if (existing.exists()) {
-        await updateDoc(ref, {
-          payload: nextPayload,
-          updatedBy: uid,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        await setDoc(ref, data);
-      }
+      await runTransaction(db, async (tx) => {
+        const existing = await tx.get(ref);
+        let rawNextPayload: Record<string, unknown> = {...payload};
+        if (docId === 'site_settings') {
+          const existingPayload = existing.exists()
+            ? ((existing.data()?.payload as Record<string, unknown>) || {})
+            : {};
+          rawNextPayload = {
+            ...DEFAULT_SITE_SETTINGS,
+            ...rawNextPayload,
+            ...(Object.prototype.hasOwnProperty.call(payload, 'seriesCatalog') ||
+            existingPayload.seriesCatalog === undefined
+              ? {}
+              : {seriesCatalog: existingPayload.seriesCatalog}),
+            ...(Object.prototype.hasOwnProperty.call(payload, 'menuSortMode') ||
+            existingPayload.menuSortMode === undefined
+              ? {}
+              : {menuSortMode: existingPayload.menuSortMode}),
+            ...(Object.prototype.hasOwnProperty.call(payload, 'workMetaMap') ||
+            existingPayload.workMetaMap === undefined
+              ? {}
+              : {workMetaMap: existingPayload.workMetaMap}),
+          };
+          if (Array.isArray(rawNextPayload.seriesCatalog)) {
+            rawNextPayload.seriesCatalog = sanitizeSeriesCatalog(
+              rawNextPayload.seriesCatalog as WorkSeriesItem[]
+            );
+          }
+          if (rawNextPayload.menuSortMode !== undefined) {
+            rawNextPayload.menuSortMode = normalizeWorkSortMode(rawNextPayload.menuSortMode);
+          }
+        }
+        const nextPayload = sanitizeFirestoreValue(rawNextPayload);
+        if (existing.exists()) {
+          tx.update(ref, {
+            payload: nextPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(ref, {
+            configType: docId,
+            payload: nextPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
       invalidatePublicCache();
       await this.appendAuditLog('UPDATE_CONFIG', docId, auditLabel);
     } catch (error) {
@@ -1126,74 +1144,84 @@ export const firestoreService = {
     options?: {stampSiteEdited?: boolean}
   ): Promise<void> {
     const uid = auth.currentUser?.uid ?? '';
+    if (!uid) {
+      throw new Error('관리자 로그인 세션이 확인되지 않았습니다.');
+    }
     const id = work.id.replace(/[^a-zA-Z0-9_-]/g, '') || makeSafeDocId('work');
     const workRef = doc(db, 'works', id);
     const settingsRef = doc(db, 'public_config', 'site_settings');
 
     try {
-      const [existingWork, existingSettingsSnap] = await Promise.all([
-        getDoc(workRef),
-        getDoc(settingsRef),
-      ]);
+      let savedTitle = '';
+      await runTransaction(db, async (tx) => {
+        const [existingWork, existingSettingsSnap] = await Promise.all([
+          tx.get(workRef),
+          tx.get(settingsRef),
+        ]);
 
-      const rawSettings = existingSettingsSnap.exists()
-        ? ((existingSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
-        : {};
-      const existingSeries = Array.isArray(rawSettings.seriesCatalog)
-        ? sanitizeSeriesCatalog(rawSettings.seriesCatalog)
-        : undefined;
-      const existingMetaMap = {...(rawSettings.workMetaMap ?? {})};
-
-      const matchedSeries =
-        work.seriesId && existingSeries
-          ? existingSeries.find((s) => s.id === work.seriesId)
+        const rawSettings = existingSettingsSnap.exists()
+          ? ((existingSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+          : {};
+        const existingSeries = Array.isArray(rawSettings.seriesCatalog)
+          ? sanitizeSeriesCatalog(rawSettings.seriesCatalog)
           : undefined;
+        const existingMetaMap = {...(rawSettings.workMetaMap ?? {})};
 
-      const resolvedWork: WorkItem = {
-        ...work,
-        id,
-        seriesId: work.seriesId ?? (work.seriesName?.trim() ? makeDeterministicSeriesId(work.seriesName) : ''),
-        seriesName: matchedSeries ? matchedSeries.name : work.seriesName ?? '',
-        siteEditedAt: options?.stampSiteEdited ? getKstTodayDotDate() : work.siteEditedAt ?? '',
-      };
+        const matchedSeries =
+          work.seriesId && existingSeries
+            ? existingSeries.find((s) => s.id === work.seriesId)
+            : undefined;
 
-      const basePayload = buildWorkPayload(resolvedWork, id);
-      existingMetaMap[id] = buildWorkExtendedMeta(resolvedWork);
+        const resolvedWork: WorkItem = {
+          ...work,
+          id,
+          seriesId:
+            work.seriesId ??
+            (work.seriesName?.trim() ? makeDeterministicSeriesId(work.seriesName) : ''),
+          seriesName: matchedSeries ? matchedSeries.name : work.seriesName ?? '',
+          siteEditedAt: options?.stampSiteEdited ? getKstTodayDotDate() : work.siteEditedAt ?? '',
+        };
 
-      const nextSettingsPayload: SiteSettingsConfig = {
-        ...DEFAULT_SITE_SETTINGS,
-        ...rawSettings,
-        workMetaMap: existingMetaMap,
-      };
+        const basePayload = sanitizeFirestoreValue(buildWorkPayload(resolvedWork, id));
+        savedTitle = basePayload.title;
+        existingMetaMap[id] = buildWorkExtendedMeta(resolvedWork);
 
-      const batch = writeBatch(db);
-      if (isNewRecord || !existingWork.exists()) {
-        batch.set(workRef, {...basePayload, createdAt: serverTimestamp()});
-      } else {
-        batch.update(workRef, {...basePayload, createdAt: existingWork.data().createdAt});
-      }
-
-      if (existingSettingsSnap.exists()) {
-        batch.update(settingsRef, {
-          payload: nextSettingsPayload,
-          updatedBy: uid,
-          updatedAt: serverTimestamp(),
+        const nextSettingsPayload = sanitizeFirestoreValue({
+          ...DEFAULT_SITE_SETTINGS,
+          ...rawSettings,
+          ...(Array.isArray(rawSettings.seriesCatalog)
+            ? {seriesCatalog: sanitizeSeriesCatalog(rawSettings.seriesCatalog)}
+            : {}),
+          workMetaMap: existingMetaMap,
         });
-      } else {
-        batch.set(settingsRef, {
-          configType: 'site_settings',
-          payload: nextSettingsPayload,
-          updatedBy: uid,
-          updatedAt: serverTimestamp(),
-        });
-      }
 
-      await batch.commit();
+        if (isNewRecord || !existingWork.exists()) {
+          tx.set(workRef, {...basePayload, createdAt: serverTimestamp()});
+        } else {
+          tx.update(workRef, basePayload);
+        }
+
+        if (existingSettingsSnap.exists()) {
+          tx.update(settingsRef, {
+            payload: nextSettingsPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(settingsRef, {
+            configType: 'site_settings',
+            payload: nextSettingsPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+
       invalidatePublicCache();
       await this.appendAuditLog(
         isNewRecord ? 'CREATE_WORK' : 'UPDATE_WORK',
         'works',
-        basePayload.title
+        savedTitle || work.title
       );
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `works/${id}`);
@@ -1205,17 +1233,31 @@ export const firestoreService = {
     auditLabel = '작품 수동 정렬 순서 변경'
   ): Promise<void> {
     if (updates.length === 0) return;
+    const uid = auth.currentUser?.uid ?? '';
+    if (!uid) {
+      throw new Error('관리자 로그인 세션이 확인되지 않았습니다.');
+    }
+    const dedupMap = new Map<string, number>();
+    updates.forEach((u) => {
+      const cleanId = u.id.replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!cleanId) return;
+      dedupMap.set(cleanId, Number.isFinite(u.sortOrder) ? Math.trunc(u.sortOrder) : 0);
+    });
+    const cleanUpdates = Array.from(dedupMap.entries()).map(([id, sortOrder]) => ({id, sortOrder}));
+    if (cleanUpdates.length === 0) return;
+
     try {
-      const batch = writeBatch(db);
-      updates.forEach((u) => {
-        const cleanId = u.id.replace(/[^a-zA-Z0-9_-]/g, '');
-        if (!cleanId) return;
-        batch.update(doc(db, 'works', cleanId), {
-          sortOrder: Number(u.sortOrder) || 0,
-          updatedAt: serverTimestamp(),
+      await runTransaction(db, async (tx) => {
+        const refs = cleanUpdates.map((u) => doc(db, 'works', u.id));
+        const snaps = await Promise.all(refs.map((r) => tx.get(r)));
+        cleanUpdates.forEach((u, idx) => {
+          if (!snaps[idx].exists()) return;
+          tx.update(refs[idx], {
+            sortOrder: u.sortOrder,
+            updatedAt: serverTimestamp(),
+          });
         });
       });
-      await batch.commit();
       invalidatePublicCache();
       await this.appendAuditLog('REORDER_WORKS', 'works', auditLabel);
     } catch (error) {
@@ -1230,63 +1272,75 @@ export const firestoreService = {
     auditLabel: string;
   }): Promise<void> {
     const uid = auth.currentUser?.uid ?? '';
+    if (!uid) {
+      throw new Error('관리자 로그인 세션이 확인되지 않았습니다.');
+    }
     const settingsRef = doc(db, 'public_config', 'site_settings');
+    const sanitizedWorkUpdates = (params.workUpdates ?? [])
+      .map((w) => {
+        const id = w.id.replace(/[^a-zA-Z0-9_-]/g, '');
+        return id ? {id, work: w, ref: doc(db, 'works', id)} : null;
+      })
+      .filter((entry): entry is {id: string; work: WorkItem; ref: ReturnType<typeof doc>} => entry !== null);
 
     try {
-      const existingSettingsSnap = await getDoc(settingsRef);
-      const rawSettings = existingSettingsSnap.exists()
-        ? ((existingSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
-        : {};
-      const nextMetaMap = {...(rawSettings.workMetaMap ?? {})};
+      await runTransaction(db, async (tx) => {
+        const [existingSettingsSnap, ...existingWorkSnaps] = await Promise.all([
+          tx.get(settingsRef),
+          ...sanitizedWorkUpdates.map((entry) => tx.get(entry.ref)),
+        ]);
 
-      const batch = writeBatch(db);
-      if (params.workUpdates && params.workUpdates.length > 0) {
-        const existingSnaps = await Promise.all(
-          params.workUpdates.map((w) => getDoc(doc(db, 'works', w.id)))
-        );
-        params.workUpdates.forEach((w, idx) => {
-          const id = w.id.replace(/[^a-zA-Z0-9_-]/g, '');
-          if (!id) return;
-          const snap = existingSnaps[idx];
-          const payload = buildWorkPayload(w, id);
-          nextMetaMap[id] = buildWorkExtendedMeta(w);
-          const workRef = doc(db, 'works', id);
+        const rawSettings = existingSettingsSnap.exists()
+          ? ((existingSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+          : {};
+        const nextMetaMap: Record<string, WorkExtendedMeta> = {
+          ...(rawSettings.workMetaMap ?? {}),
+        };
+
+        sanitizedWorkUpdates.forEach((entry, idx) => {
+          const snap = existingWorkSnaps[idx];
+          const payload = sanitizeFirestoreValue(buildWorkPayload(entry.work, entry.id));
+          nextMetaMap[entry.id] = buildWorkExtendedMeta(entry.work);
           if (snap.exists()) {
-            batch.update(workRef, {...payload, createdAt: snap.data().createdAt});
+            tx.update(entry.ref, payload);
           } else {
-            batch.set(workRef, {...payload, createdAt: serverTimestamp()});
+            tx.set(entry.ref, {...payload, createdAt: serverTimestamp()});
           }
         });
-      }
 
-      const nextSettingsPayload: SiteSettingsConfig = {
-        ...DEFAULT_SITE_SETTINGS,
-        ...rawSettings,
-        ...(params.seriesCatalog !== undefined
-          ? {seriesCatalog: sanitizeSeriesCatalog(params.seriesCatalog)}
-          : {}),
-        ...(params.menuSortMode !== undefined
-          ? {menuSortMode: normalizeWorkSortMode(params.menuSortMode)}
-          : {}),
-        workMetaMap: nextMetaMap,
-      };
+        const resolvedSeriesCatalog =
+          params.seriesCatalog !== undefined
+            ? sanitizeSeriesCatalog(params.seriesCatalog)
+            : Array.isArray(rawSettings.seriesCatalog)
+              ? sanitizeSeriesCatalog(rawSettings.seriesCatalog)
+              : undefined;
 
-      if (existingSettingsSnap.exists()) {
-        batch.update(settingsRef, {
-          payload: nextSettingsPayload,
-          updatedBy: uid,
-          updatedAt: serverTimestamp(),
+        const nextSettingsPayload = sanitizeFirestoreValue({
+          ...DEFAULT_SITE_SETTINGS,
+          ...rawSettings,
+          ...(resolvedSeriesCatalog !== undefined ? {seriesCatalog: resolvedSeriesCatalog} : {}),
+          ...(params.menuSortMode !== undefined
+            ? {menuSortMode: normalizeWorkSortMode(params.menuSortMode)}
+            : {}),
+          workMetaMap: nextMetaMap,
         });
-      } else {
-        batch.set(settingsRef, {
-          configType: 'site_settings',
-          payload: nextSettingsPayload,
-          updatedBy: uid,
-          updatedAt: serverTimestamp(),
-        });
-      }
 
-      await batch.commit();
+        if (existingSettingsSnap.exists()) {
+          tx.update(settingsRef, {
+            payload: nextSettingsPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(settingsRef, {
+            configType: 'site_settings',
+            payload: nextSettingsPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+
       invalidatePublicCache();
       await this.appendAuditLog('UPDATE_MENU_CATALOG', 'site_settings', params.auditLabel);
     } catch (error) {
@@ -1296,24 +1350,37 @@ export const firestoreService = {
 
   async deleteWork(id: string, title: string): Promise<void> {
     const uid = auth.currentUser?.uid ?? '';
+    if (!uid) {
+      throw new Error('관리자 로그인 세션이 확인되지 않았습니다.');
+    }
     const settingsRef = doc(db, 'public_config', 'site_settings');
+    const workRef = doc(db, 'works', id);
     try {
-      const batch = writeBatch(db);
-      batch.delete(doc(db, 'works', id));
-      const existingSettingsSnap = await getDoc(settingsRef);
-      if (existingSettingsSnap.exists()) {
-        const rawSettings = (existingSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {};
-        if (rawSettings.workMetaMap && id in rawSettings.workMetaMap) {
-          const nextMetaMap = {...rawSettings.workMetaMap};
-          delete nextMetaMap[id];
-          batch.update(settingsRef, {
-            payload: {...DEFAULT_SITE_SETTINGS, ...rawSettings, workMetaMap: nextMetaMap},
-            updatedBy: uid,
-            updatedAt: serverTimestamp(),
-          });
+      await runTransaction(db, async (tx) => {
+        const existingSettingsSnap = await tx.get(settingsRef);
+        tx.delete(workRef);
+        if (existingSettingsSnap.exists()) {
+          const rawSettings =
+            (existingSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {};
+          if (rawSettings.workMetaMap && id in rawSettings.workMetaMap) {
+            const nextMetaMap = {...rawSettings.workMetaMap};
+            delete nextMetaMap[id];
+            const nextSettingsPayload = sanitizeFirestoreValue({
+              ...DEFAULT_SITE_SETTINGS,
+              ...rawSettings,
+              ...(Array.isArray(rawSettings.seriesCatalog)
+                ? {seriesCatalog: sanitizeSeriesCatalog(rawSettings.seriesCatalog)}
+                : {}),
+              workMetaMap: nextMetaMap,
+            });
+            tx.update(settingsRef, {
+              payload: nextSettingsPayload,
+              updatedBy: uid,
+              updatedAt: serverTimestamp(),
+            });
+          }
         }
-      }
-      await batch.commit();
+      });
       invalidatePublicCache();
       await this.appendAuditLog('DELETE_WORK', 'works', title);
     } catch (error) {
@@ -1324,13 +1391,13 @@ export const firestoreService = {
   async saveNotice(notice: NoticeItem, isNewRecord: boolean): Promise<void> {
     const id = notice.id.replace(/[^a-zA-Z0-9_-]/g, '') || makeSafeDocId('notice');
     const ref = doc(db, 'notices', id);
-    const payload = buildNoticePayload(notice, id);
+    const payload = sanitizeFirestoreValue(buildNoticePayload(notice, id));
     try {
       const existing = await getDoc(ref);
       if (isNewRecord || !existing.exists()) {
         await setDoc(ref, {...payload, createdAt: serverTimestamp()});
       } else {
-        await updateDoc(ref, {...payload, createdAt: existing.data().createdAt});
+        await updateDoc(ref, payload);
       }
       invalidatePublicCache();
       await this.appendAuditLog(
@@ -1356,13 +1423,13 @@ export const firestoreService = {
   async saveRoasting(item: RoastingProject, isNewRecord: boolean): Promise<void> {
     const id = item.id.replace(/[^a-zA-Z0-9_-]/g, '') || makeSafeDocId('roast');
     const ref = doc(db, 'roasting', id);
-    const payload = buildRoastingPayload(item, id);
+    const payload = sanitizeFirestoreValue(buildRoastingPayload(item, id));
     try {
       const existing = await getDoc(ref);
       if (isNewRecord || !existing.exists()) {
         await setDoc(ref, {...payload, createdAt: serverTimestamp()});
       } else {
-        await updateDoc(ref, {...payload, createdAt: existing.data().createdAt});
+        await updateDoc(ref, payload);
       }
       invalidatePublicCache();
       await this.appendAuditLog(
@@ -1388,13 +1455,13 @@ export const firestoreService = {
   async saveNote(note: BaristaNote, isNewRecord: boolean): Promise<void> {
     const id = note.id.replace(/[^a-zA-Z0-9_-]/g, '') || makeSafeDocId('note');
     const ref = doc(db, 'notes', id);
-    const payload = buildNotePayload(note, id);
+    const payload = sanitizeFirestoreValue(buildNotePayload(note, id));
     try {
       const existing = await getDoc(ref);
       if (isNewRecord || !existing.exists()) {
         await setDoc(ref, {...payload, createdAt: serverTimestamp()});
       } else {
-        await updateDoc(ref, {...payload, createdAt: existing.data().createdAt});
+        await updateDoc(ref, payload);
       }
       invalidatePublicCache();
       await this.appendAuditLog(
@@ -1420,13 +1487,13 @@ export const firestoreService = {
   async saveReceipt(rcpt: ReceiptEntry, isNewRecord: boolean): Promise<void> {
     const id = rcpt.id.replace(/[^a-zA-Z0-9_-]/g, '') || makeSafeDocId('rcpt');
     const ref = doc(db, 'receipts', id);
-    const payload = buildReceiptPayload(rcpt, id);
+    const payload = sanitizeFirestoreValue(buildReceiptPayload(rcpt, id));
     try {
       const existing = await getDoc(ref);
       if (isNewRecord || !existing.exists()) {
         await setDoc(ref, {...payload, createdAt: serverTimestamp()});
       } else {
-        await updateDoc(ref, {...payload, createdAt: existing.data().createdAt});
+        await updateDoc(ref, payload);
       }
       invalidatePublicCache();
       await this.appendAuditLog(
@@ -1452,13 +1519,13 @@ export const firestoreService = {
   async saveRadioTrack(track: RadioTrack, isNewRecord: boolean): Promise<void> {
     const id = track.id.replace(/[^a-zA-Z0-9_-]/g, '') || makeSafeDocId('ost');
     const ref = doc(db, 'radio_tracks', id);
-    const payload = buildRadioTrackPayload(track, id);
+    const payload = sanitizeFirestoreValue(buildRadioTrackPayload(track, id));
     try {
       const existing = await getDoc(ref);
       if (isNewRecord || !existing.exists()) {
         await setDoc(ref, {...payload, createdAt: serverTimestamp()});
       } else {
-        await updateDoc(ref, {...payload, createdAt: existing.data().createdAt});
+        await updateDoc(ref, payload);
       }
       invalidatePublicCache();
       await this.appendAuditLog(isNewRecord ? 'CREATE_TRACK' : 'UPDATE_TRACK', 'radio_tracks', payload.title);
@@ -1679,6 +1746,9 @@ export const firestoreService = {
     overwriteExisting: boolean
   ): Promise<number> {
     const uid = auth.currentUser?.uid ?? '';
+    if (!uid) {
+      throw new Error('관리자 로그인 세션이 확인되지 않았습니다.');
+    }
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
 
     try {
@@ -1686,13 +1756,20 @@ export const firestoreService = {
         const brandRef = doc(db, 'public_config', 'brand');
         const brandSnap = await getDoc(brandRef);
         if (overwriteExisting || !brandSnap.exists()) {
+          const cleanBrand = sanitizeFirestoreValue(bundle.brand);
           ops.push((batch) =>
-            batch.set(brandRef, {
-              configType: 'brand',
-              payload: bundle.brand,
-              updatedBy: uid,
-              updatedAt: serverTimestamp(),
-            })
+            brandSnap.exists()
+              ? batch.update(brandRef, {
+                  payload: cleanBrand,
+                  updatedBy: uid,
+                  updatedAt: serverTimestamp(),
+                })
+              : batch.set(brandRef, {
+                  configType: 'brand',
+                  payload: cleanBrand,
+                  updatedBy: uid,
+                  updatedAt: serverTimestamp(),
+                })
           );
         }
       }
@@ -1700,13 +1777,20 @@ export const firestoreService = {
         const envRef = doc(db, 'public_config', 'environment');
         const envSnap = await getDoc(envRef);
         if (overwriteExisting || !envSnap.exists()) {
+          const cleanEnv = sanitizeFirestoreValue(bundle.environment);
           ops.push((batch) =>
-            batch.set(envRef, {
-              configType: 'environment',
-              payload: bundle.environment,
-              updatedBy: uid,
-              updatedAt: serverTimestamp(),
-            })
+            envSnap.exists()
+              ? batch.update(envRef, {
+                  payload: cleanEnv,
+                  updatedBy: uid,
+                  updatedAt: serverTimestamp(),
+                })
+              : batch.set(envRef, {
+                  configType: 'environment',
+                  payload: cleanEnv,
+                  updatedBy: uid,
+                  updatedAt: serverTimestamp(),
+                })
           );
         }
       }
@@ -1729,13 +1813,16 @@ export const firestoreService = {
           nextSettingsPayload = {
             ...DEFAULT_SITE_SETTINGS,
             ...bundle.siteSettings,
-            seriesCatalog: Array.isArray(bundle.siteSettings.seriesCatalog)
-              ? sanitizeSeriesCatalog(bundle.siteSettings.seriesCatalog)
-              : existingSettingsPayload.seriesCatalog,
-            menuSortMode:
-              bundle.siteSettings.menuSortMode !== undefined
-                ? normalizeWorkSortMode(bundle.siteSettings.menuSortMode)
-                : existingSettingsPayload.menuSortMode,
+            ...(Array.isArray(bundle.siteSettings.seriesCatalog)
+              ? {seriesCatalog: sanitizeSeriesCatalog(bundle.siteSettings.seriesCatalog)}
+              : Array.isArray(existingSettingsPayload.seriesCatalog)
+                ? {seriesCatalog: sanitizeSeriesCatalog(existingSettingsPayload.seriesCatalog)}
+                : {}),
+            ...(bundle.siteSettings.menuSortMode !== undefined
+              ? {menuSortMode: normalizeWorkSortMode(bundle.siteSettings.menuSortMode)}
+              : existingSettingsPayload.menuSortMode !== undefined
+                ? {menuSortMode: normalizeWorkSortMode(existingSettingsPayload.menuSortMode)}
+                : {}),
             workMetaMap: {
               ...nextWorkMetaMap,
               ...(bundle.siteSettings.workMetaMap ?? {}),
@@ -1769,13 +1856,20 @@ export const firestoreService = {
         const assetsRef = doc(db, 'public_config', 'assets_registry');
         const assetsSnap = await getDoc(assetsRef);
         if (overwriteExisting || !assetsSnap.exists()) {
+          const cleanOverrides = sanitizeFirestoreValue(bundle.assetOverrides);
           ops.push((batch) =>
-            batch.set(assetsRef, {
-              configType: 'assets_registry',
-              payload: {overrides: bundle.assetOverrides},
-              updatedBy: uid,
-              updatedAt: serverTimestamp(),
-            })
+            assetsSnap.exists()
+              ? batch.update(assetsRef, {
+                  payload: {overrides: cleanOverrides},
+                  updatedBy: uid,
+                  updatedAt: serverTimestamp(),
+                })
+              : batch.set(assetsRef, {
+                  configType: 'assets_registry',
+                  payload: {overrides: cleanOverrides},
+                  updatedBy: uid,
+                  updatedAt: serverTimestamp(),
+                })
           );
         }
       }
@@ -1788,26 +1882,35 @@ export const firestoreService = {
           const snap = await getDoc(ref);
           if (snap.exists() && !overwriteExisting) continue;
           const normalizedWork: WorkItem = {...w, id, sortOrder: w.sortOrder ?? idx + 1};
-          const payload = buildWorkPayload(normalizedWork, id);
-          const createdAtValue = snap.exists() ? snap.data().createdAt : serverTimestamp();
-          ops.push((batch) => batch.set(ref, {...payload, createdAt: createdAtValue}));
+          const payload = sanitizeFirestoreValue(buildWorkPayload(normalizedWork, id));
+          ops.push((batch) =>
+            snap.exists()
+              ? batch.update(ref, payload)
+              : batch.set(ref, {...payload, createdAt: serverTimestamp()})
+          );
           nextWorkMetaMap[id] = buildWorkExtendedMeta(normalizedWork);
           shouldWriteSettings = true;
         }
       }
 
       if (shouldWriteSettings) {
-        const finalSettingsPayload: SiteSettingsConfig = {
+        const finalSettingsPayload = sanitizeFirestoreValue({
           ...nextSettingsPayload,
           workMetaMap: nextWorkMetaMap,
-        };
+        });
         ops.push((batch) =>
-          batch.set(settingsRef, {
-            configType: 'site_settings',
-            payload: finalSettingsPayload,
-            updatedBy: uid,
-            updatedAt: serverTimestamp(),
-          })
+          settingsSnap.exists()
+            ? batch.update(settingsRef, {
+                payload: finalSettingsPayload,
+                updatedBy: uid,
+                updatedAt: serverTimestamp(),
+              })
+            : batch.set(settingsRef, {
+                configType: 'site_settings',
+                payload: finalSettingsPayload,
+                updatedBy: uid,
+                updatedAt: serverTimestamp(),
+              })
         );
       }
 
@@ -1818,9 +1921,14 @@ export const firestoreService = {
           const ref = doc(db, 'roasting', id);
           const snap = await getDoc(ref);
           if (snap.exists() && !overwriteExisting) continue;
-          const payload = buildRoastingPayload({...r, sortOrder: r.sortOrder ?? idx + 1}, id);
-          const createdAtValue = snap.exists() ? snap.data().createdAt : serverTimestamp();
-          ops.push((batch) => batch.set(ref, {...payload, createdAt: createdAtValue}));
+          const payload = sanitizeFirestoreValue(
+            buildRoastingPayload({...r, sortOrder: r.sortOrder ?? idx + 1}, id)
+          );
+          ops.push((batch) =>
+            snap.exists()
+              ? batch.update(ref, payload)
+              : batch.set(ref, {...payload, createdAt: serverTimestamp()})
+          );
         }
       }
 
@@ -1831,9 +1939,14 @@ export const firestoreService = {
           const ref = doc(db, 'notes', id);
           const snap = await getDoc(ref);
           if (snap.exists() && !overwriteExisting) continue;
-          const payload = buildNotePayload({...n, sortOrder: n.sortOrder ?? idx + 1}, id);
-          const createdAtValue = snap.exists() ? snap.data().createdAt : serverTimestamp();
-          ops.push((batch) => batch.set(ref, {...payload, createdAt: createdAtValue}));
+          const payload = sanitizeFirestoreValue(
+            buildNotePayload({...n, sortOrder: n.sortOrder ?? idx + 1}, id)
+          );
+          ops.push((batch) =>
+            snap.exists()
+              ? batch.update(ref, payload)
+              : batch.set(ref, {...payload, createdAt: serverTimestamp()})
+          );
         }
       }
 
@@ -1844,9 +1957,14 @@ export const firestoreService = {
           const ref = doc(db, 'receipts', id);
           const snap = await getDoc(ref);
           if (snap.exists() && !overwriteExisting) continue;
-          const payload = buildReceiptPayload({...rcpt, sortOrder: rcpt.sortOrder ?? idx + 1}, id);
-          const createdAtValue = snap.exists() ? snap.data().createdAt : serverTimestamp();
-          ops.push((batch) => batch.set(ref, {...payload, createdAt: createdAtValue}));
+          const payload = sanitizeFirestoreValue(
+            buildReceiptPayload({...rcpt, sortOrder: rcpt.sortOrder ?? idx + 1}, id)
+          );
+          ops.push((batch) =>
+            snap.exists()
+              ? batch.update(ref, payload)
+              : batch.set(ref, {...payload, createdAt: serverTimestamp()})
+          );
         }
       }
 
@@ -1857,9 +1975,14 @@ export const firestoreService = {
           const ref = doc(db, 'notices', id);
           const snap = await getDoc(ref);
           if (snap.exists() && !overwriteExisting) continue;
-          const payload = buildNoticePayload({...n, sortOrder: n.sortOrder ?? idx + 1}, id);
-          const createdAtValue = snap.exists() ? snap.data().createdAt : serverTimestamp();
-          ops.push((batch) => batch.set(ref, {...payload, createdAt: createdAtValue}));
+          const payload = sanitizeFirestoreValue(
+            buildNoticePayload({...n, sortOrder: n.sortOrder ?? idx + 1}, id)
+          );
+          ops.push((batch) =>
+            snap.exists()
+              ? batch.update(ref, payload)
+              : batch.set(ref, {...payload, createdAt: serverTimestamp()})
+          );
         }
       }
 
@@ -1870,9 +1993,14 @@ export const firestoreService = {
           const ref = doc(db, 'radio_tracks', id);
           const snap = await getDoc(ref);
           if (snap.exists() && !overwriteExisting) continue;
-          const payload = buildRadioTrackPayload({...t, sortOrder: t.sortOrder ?? idx + 1}, id);
-          const createdAtValue = snap.exists() ? snap.data().createdAt : serverTimestamp();
-          ops.push((batch) => batch.set(ref, {...payload, createdAt: createdAtValue}));
+          const payload = sanitizeFirestoreValue(
+            buildRadioTrackPayload({...t, sortOrder: t.sortOrder ?? idx + 1}, id)
+          );
+          ops.push((batch) =>
+            snap.exists()
+              ? batch.update(ref, payload)
+              : batch.set(ref, {...payload, createdAt: serverTimestamp()})
+          );
         }
       }
 

@@ -15,7 +15,12 @@ import {
 import type {DocumentData, QueryDocumentSnapshot} from 'firebase/firestore';
 import {firestoreService} from '../../services/firestoreService';
 import type {AdminLetterItem, LetterPolicyConfig, LetterStatus} from '../../types/cafe';
-import {formatKoreanDateTime, type ConfirmDialogState, type ToastKind} from './AdminHelpers';
+import {
+  formatKoreanDateTime,
+  formatSafeErrorMessage,
+  type ConfirmDialogState,
+  type ToastKind,
+} from './AdminHelpers';
 
 type InboxFolder = 'all' | 'unread' | 'starred' | 'archived' | 'trash';
 
@@ -110,7 +115,7 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
         setHasMore(res.hasMore);
         if (!append) setSelectedIds([]);
       } catch (err) {
-        onToast('error', `쪽지 목록을 불러오지 못했습니다: ${err instanceof Error ? err.message : ''}`);
+        onToast('error', `쪽지 목록을 불러오지 못했습니다: ${formatSafeErrorMessage(err)}`);
       } finally {
         setLoading(false);
       }
@@ -166,7 +171,7 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
       setSelectedIds([]);
       await Promise.all([loadFolder(folder, false), onRefreshDashboardCounts()]);
     } catch (err) {
-      onToast('error', `변경 실패: ${err instanceof Error ? err.message : '오류'}`);
+      onToast('error', `변경 실패: ${formatSafeErrorMessage(err)}`);
     }
   };
 
@@ -184,7 +189,7 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
           setSelectedIds([]);
           await Promise.all([loadFolder(folder, false), onRefreshDashboardCounts()]);
         } catch (err) {
-          onToast('error', `영구 삭제 실패: ${err instanceof Error ? err.message : '오류'}`);
+          onToast('error', `영구 삭제 실패: ${formatSafeErrorMessage(err)}`);
         }
       },
     });
@@ -199,7 +204,7 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
       onDirtyChange(false);
       onToast('success', '익명 쪽지 수신 및 스팸 방지 설정이 저장되었습니다.');
     } catch (err) {
-      onToast('error', `설정 저장 실패: ${err instanceof Error ? err.message : '오류'}`);
+      onToast('error', `설정 저장 실패: ${formatSafeErrorMessage(err)}`);
     } finally {
       setSavingPolicy(false);
     }
@@ -216,7 +221,7 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
           : '정리할 만료 제한 로그가 없습니다.'
       );
     } catch (err) {
-      onToast('error', `로그 정리 실패: ${err instanceof Error ? err.message : '오류'}`);
+      onToast('error', `로그 정리 실패: ${formatSafeErrorMessage(err)}`);
     } finally {
       setPurgingLogs(false);
     }
