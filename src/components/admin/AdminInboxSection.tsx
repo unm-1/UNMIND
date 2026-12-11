@@ -60,6 +60,33 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
   const [lettersEnabledDraft, setLettersEnabledDraft] = useState<boolean>(lettersEnabled);
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [purgingLogs, setPurgingLogs] = useState(false);
+  const [apiStatus, setApiStatus] = useState<{
+    checked: boolean;
+    configured: boolean;
+    acceptingLetters: boolean;
+  }>({checked: false, configured: false, acceptingLetters: false});
+
+  const refreshApiStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/letters', {method: 'GET', headers: {Accept: 'application/json'}});
+      if (!res.ok) {
+        setApiStatus({checked: true, configured: false, acceptingLetters: false});
+        return;
+      }
+      const data = (await res.json()) as {configured?: boolean; acceptingLetters?: boolean};
+      setApiStatus({
+        checked: true,
+        configured: Boolean(data.configured),
+        acceptingLetters: Boolean(data.acceptingLetters),
+      });
+    } catch {
+      setApiStatus({checked: true, configured: false, acceptingLetters: false});
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshApiStatus();
+  }, [refreshApiStatus]);
 
   useEffect(() => {
     setPolicyDraft(letterPolicy);
@@ -168,6 +195,7 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
     setSavingPolicy(true);
     try {
       await onSaveLetterPolicy(policyDraft, lettersEnabledDraft);
+      await refreshApiStatus();
       onDirtyChange(false);
       onToast('success', '익명 쪽지 수신 및 스팸 방지 설정이 저장되었습니다.');
     } catch (err) {
@@ -232,7 +260,13 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
       </div>
 
       <div className="rounded-sm border border-[#AC7D55] bg-[#F3E6D0] px-4 py-3 text-xs text-[#302019] dark:border-[#6A4835] dark:bg-[#1B110C] dark:text-[#DCC3A3]">
-        익명 쪽지 수신함 관리·정책 저장·백업 기능은 활성화되어 있으며, 방문자 공개 전송(서버 API·보안 검증)은 추후 별도 작업 시 연결됩니다.
+        {!apiStatus.checked
+          ? 'Cloudflare Pages 서버 API(/api/letters) 연결 상태를 확인하는 중입니다...'
+          : !apiStatus.configured
+            ? 'Cloudflare Pages Secrets(FIREBASE_SERVICE_ACCOUNT_JSON, RATE_LIMIT_PEPPER) 및 서비스 계정 IAM 설정이 완료되기 전까지 방문자 공개 전송은 안전하게 비활성화됩니다.'
+            : apiStatus.acceptingLetters && lettersEnabled && letterPolicy.acceptingLetters
+              ? 'Cloudflare Pages 서버 API(/api/letters) 및 Turnstile 검증이 정상 연결되어 익명 쪽지를 공개 수신 중입니다.'
+              : 'Cloudflare Pages 서버 API(/api/letters) 보안 키 연결 확인됨 · 현재 공개 수신은 비활성화(OFF) 상태입니다. 보안 검증 확인 후 아래 설정에서 공개 수신을 켤 수 있습니다.'}
       </div>
 
       {/* Policy Panel */}
@@ -247,7 +281,7 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
                 익명 쪽지 수신 및 자동 스팸 방어 정책
               </h3>
               <p className="mt-0.5 text-xs text-[#302019]/75 dark:text-[#DCC3A3]/75">
-                향후 서버 API 연동 시 아래 수신 여부·한도·금지 안내 문구 정책이 그대로 적용됩니다.
+                Cloudflare Pages 서버 API(/api/letters)가 아래 수신 여부·한도·금지 안내 문구 정책을 트랜잭션으로 실시간 적용합니다.
               </p>
             </div>
             <button

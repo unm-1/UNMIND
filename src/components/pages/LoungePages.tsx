@@ -1,6 +1,7 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertCircle,
+  CheckCircle2,
   ChevronDown,
   ExternalLink,
   FileText,
@@ -146,6 +147,46 @@ export const NoticeBoardPage: React.FC<NoticeBoardPageProps> = ({
   );
 };
 
+interface TurnstileApi {
+  render: (
+    container: HTMLElement,
+    options: {
+      sitekey: string;
+      action?: string;
+      theme?: 'light' | 'dark' | 'auto';
+      callback?: (token: string) => void;
+      'expired-callback'?: () => void;
+      'error-callback'?: () => void;
+    }
+  ) => string;
+  reset: (widgetId?: string) => void;
+  remove: (widgetId?: string) => void;
+}
+
+declare global {
+  interface Window {
+    turnstile?: TurnstileApi;
+  }
+}
+
+interface LetterServerStatus {
+  loading: boolean;
+  configured: boolean;
+  acceptingLetters: boolean;
+  limits?: {
+    intervalSeconds: number;
+    dailyPerIpLimit: number;
+    dailyGlobalLimit: number;
+  };
+}
+
+function makeClientRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID().replace(/[^a-zA-Z0-9_-]/g, '');
+  }
+  return `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
 interface LetterBoxPageProps {
   brand: SiteBrandConfig;
   lettersEnabled?: boolean;
@@ -154,20 +195,259 @@ interface LetterBoxPageProps {
 
 export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
   brand,
-  lettersEnabled = true,
+  lettersEnabled = false,
   forbiddenNoticeOverride,
 }) => {
   const [senderNick, setSenderNick] = useState('');
   const [topic, setTopic] = useState('작품 감상');
   const [message, setMessage] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileLoadError, setTurnstileLoadError] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitFeedback, setSubmitFeedback] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [clientRequestId, setClientRequestId] = useState<string>(() => makeClientRequestId());
 
-  const handleLetterSubmit = (e: React.FormEvent) => {
+  const [serverStatus, setServerStatus] = useState<LetterServerStatus>({
+    loading: true,
+    configured: false,
+    acceptingLetters: false,
+  });
+
+  const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
+  const turnstileWidgetIdRef = useRef<string | null>(null);
+
+  const turnstileSiteKey = (import.meta.env.VITE_TURNSTILE_SITE_KEY ?? '').trim();
+
+  useEffect(() => {
+    let cancelled = false;
+    const checkServerStatus = async () => {
+      try {
+        const res = await fetch('/api/letters', {
+          method: 'GET',
+          headers: {Accept: 'application/json'},
+        });
+        if (!res.ok) {
+          if (!cancelled) {
+            setServerStatus({loading: false, configured: false, acceptingLetters: false});
+          }
+          return;
+        }
+        const data = (await res.json()) as {
+          configured?: boolean;
+          acceptingLetters?: boolean;
+          limits?: LetterServerStatus['limits'];
+        };
+        if (!cancelled) {
+          setServerStatus({
+            loading: false,
+            configured: Boolean(data.configured),
+            acceptingLetters: Boolean(data.acceptingLetters),
+            limits: data.limits,
+          });
+        }
+      } catch {
+        if (!cancelled) {
+          setServerStatus({loading: false, configured: false, acceptingLetters: false});
+        }
+      }
+    };
+    void checkServerStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const canSendLive =
+    lettersEnabled &&
+    !serverStatus.loading &&
+    serverStatus.configured &&
+    serverStatus.acceptingLetters &&
+    Boolean(turnstileSiteKey);
+
+  useEffect(() => {
+    if (!canSendLive || !turnstileContainerRef.current) {
+      setTurnstileToken('');
+      return;
+    }
+
+    let cancelled = false;
+    const renderWidget = () => {
+      if (cancelled || !turnstileContainerRef.current || !window.turnstile) return;
+      if (turnstileWidgetIdRef.current) {
+        try {
+          window.turnstile.remove(turnstileWidgetIdRef.current);
+        } catch {
+          // ignore remove errors
+        }
+        turnstileWidgetIdRef.current = null;
+      }
+      turnstileContainerRef.current.innerHTML = '';
+      turnstileWidgetIdRef.current = window.turnstile.render(turnstileContainerRef.current, {
+        sitekey: turnstileSiteKey,
+        action: 'submit_letter',
+        theme: 'auto',
+        callback: (token: string) => {
+          if (!cancelled) {
+            setTurnstileToken(token);
+            setTurnstileLoadError(false);
+          }
+        },
+        'expired-callback': () => {
+          if (!cancelled) setTurnstileToken('');
+        },
+        'error-callback': () => {
+          if (!cancelled) {
+            setTurnstileToken('');
+            setTurnstileLoadError(true);
+          }
+        },
+      });
+    };
+
+    let attachedScript: HTMLScriptElement | null = null;
+    if (window.turnstile) {
+      renderWidget();
+    } else {
+      const existingScript = document.querySelector<HTMLScriptElement>(
+        'script[data-turnstile-script="true"]'
+      );
+      if (existingScript) {
+        attachedScript = existingScript;
+        existingScript.addEventListener('load', renderWidget);
+      } else {
+        const script = document.createElement('script');
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+        script.async = true;
+        script.defer = true;
+        script.dataset.turnstileScript = 'true';
+        script.onload = renderWidget;
+        script.onerror = () => {
+          if (!cancelled) setTurnstileLoadError(true);
+        };
+        document.head.appendChild(script);
+      }
+    }
+
+    return () => {
+      cancelled = true;
+      if (attachedScript) {
+        attachedScript.removeEventListener('load', renderWidget);
+      }
+      if (turnstileWidgetIdRef.current && window.turnstile) {
+        try {
+          window.turnstile.remove(turnstileWidgetIdRef.current);
+        } catch {
+          // ignore cleanup errors
+        }
+        turnstileWidgetIdRef.current = null;
+      }
+    };
+  }, [canSendLive, turnstileSiteKey]);
+
+  const resetTurnstileWidget = () => {
+    setTurnstileToken('');
+    if (turnstileWidgetIdRef.current && window.turnstile) {
+      try {
+        window.turnstile.reset(turnstileWidgetIdRef.current);
+      } catch {
+        // ignore reset errors
+      }
+    }
+  };
+
+  const handleLetterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canSendLive || submitting) return;
+
+    const trimmedMsg = message.trim();
+    if (!trimmedMsg) {
+      setSubmitFeedback({kind: 'error', text: '쪽지 내용을 입력해 주세요.'});
+      return;
+    }
+    if (Array.from(trimmedMsg).length > 500) {
+      setSubmitFeedback({kind: 'error', text: '쪽지는 최대 500자까지 작성할 수 있습니다.'});
+      return;
+    }
+    if (!turnstileToken) {
+      setSubmitFeedback({kind: 'error', text: '보안 확인(Turnstile)을 먼저 완료해 주세요.'});
+      return;
+    }
+
+    setSubmitting(true);
+    setSubmitFeedback(null);
+    try {
+      const res = await fetch('/api/letters', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          nickname: senderNick.trim(),
+          topic,
+          message: trimmedMsg,
+          turnstileToken,
+          clientRequestId,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+      };
+
+      if (!res.ok || !data.ok) {
+        setSubmitFeedback({
+          kind: 'error',
+          text: data.error || '쪽지를 전송하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+        });
+        resetTurnstileWidget();
+        return;
+      }
+
+      setMessage('');
+      setClientRequestId(makeClientRequestId());
+      resetTurnstileWidget();
+      setSubmitFeedback({
+        kind: 'success',
+        text: data.message || '익명 쪽지가 바리스타의 우편함에 안전하게 전달되었습니다.',
+      });
+    } catch {
+      setSubmitFeedback({
+        kind: 'error',
+        text: '네트워크 오류로 전송에 실패했습니다. 잠시 후 다시 시도해 주세요.',
+      });
+      resetTurnstileWidget();
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const activeForbiddenNotice =
     forbiddenNoticeOverride ||
     '욕설·비방·개인정보(연락처/실명)·불법 홍보·스팸 도배는 사전 통보 없이 차단 및 삭제될 수 있습니다.';
+
+  const statusHeading = !lettersEnabled
+    ? '익명 쪽지 수신 일시 중단'
+    : serverStatus.loading
+      ? '우편함 서버 연결 확인 중'
+      : !serverStatus.configured || !turnstileSiteKey
+        ? '보안 환경 설정 대기 중'
+        : !serverStatus.acceptingLetters
+          ? '익명 쪽지 수신 일시 중단'
+          : '보안 우편함 정상 운영 중';
+
+  const statusDescription = !lettersEnabled
+    ? '현재 관리자가 익명 쪽지 수신을 잠시 중단해 두었습니다.'
+    : serverStatus.loading
+      ? '우편함 서버 및 보안 검증 연결 상태를 확인하고 있습니다.'
+      : !serverStatus.configured || !turnstileSiteKey
+        ? '서버 보안 키 또는 환경 설정이 완료되기 전까지 공개 쪽지 전송이 안전하게 비활성화되어 있습니다.'
+        : !serverStatus.acceptingLetters
+          ? '관리자 보안 검증 완료 후 공개 수신이 활성화될 때까지 전송이 일시 중단되어 있습니다.'
+          : `Cloudflare Turnstile 보안 검증이 적용되며, 연속 도배 방지를 위해 ${
+              serverStatus.limits?.intervalSeconds ?? 60
+            }초 간격 및 1일 ${serverStatus.limits?.dailyPerIpLimit ?? 5}건 제한이 적용됩니다.`;
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
@@ -203,14 +483,14 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
 
           <div className="mt-4 rounded-sm border border-[#AC7D55] bg-[#F3E6D0] p-4 text-xs leading-relaxed text-[#302019] dark:border-[#6A4835] dark:bg-[#1B110C] dark:text-[#DCC3A3]">
             <p className="flex items-center gap-1.5 font-semibold text-[#713D16] dark:text-[#AC7D55]">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{lettersEnabled ? '익명 쪽지 전송 준비 중' : '익명 쪽지 수신 일시 중단'}</span>
+              {canSendLive ? (
+                <ShieldCheck className="h-4 w-4 shrink-0 text-[#566B50] dark:text-[#96B78B]" />
+              ) : (
+                <AlertCircle className="h-4 w-4 shrink-0" />
+              )}
+              <span>{statusHeading}</span>
             </p>
-            <p className="mt-1">
-              {lettersEnabled
-                ? '현재 익명 우편함 서버 연동 및 보안 설정 작업 전이므로 UI만 미리보기로 제공되며 실제 전송은 비활성화되어 있습니다.'
-                : '현재 관리자가 익명 쪽지 수신을 잠시 중단해 두었습니다.'}
-            </p>
+            <p className="mt-1">{statusDescription}</p>
           </div>
         </div>
 
@@ -283,19 +563,58 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
               />
             </div>
 
+            {canSendLive && (
+              <div className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3 dark:border-[#4A3226] dark:bg-[#1B110C]">
+                <div ref={turnstileContainerRef} className="min-h-[65px]" />
+                {turnstileLoadError && (
+                  <p className="mt-1.5 text-[11px] text-[#8C2B22] dark:text-[#F4ACA4]">
+                    보안 위젯을 불러오지 못했습니다. 브라우저 차단 확장 프로그램 또는 도메인 설정을 확인해 주세요.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {submitFeedback && (
+              <div
+                role="status"
+                className={`flex items-start gap-2 rounded-sm border p-3 text-xs ${
+                  submitFeedback.kind === 'success'
+                    ? 'border-[#566B50] bg-[#566B50]/10 text-[#302019] dark:text-[#F8EEDD]'
+                    : 'border-[#B4463C] bg-[#B4463C]/10 text-[#8C2B22] dark:text-[#F4ACA4]'
+                }`}
+              >
+                {submitFeedback.kind === 'success' ? (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#566B50] dark:text-[#96B78B]" />
+                ) : (
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                )}
+                <span>{submitFeedback.text}</span>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
               <span className="text-xs text-[#713D16]/80 dark:text-[#DCC3A3]/75">
-                {lettersEnabled
-                  ? '추후 서버 API 및 보안 연동 후 전송 가능'
-                  : '관리자에 의해 수신 일시 중단됨'}
+                {canSendLive
+                  ? 'Turnstile 인증 완료 후 전송할 수 있습니다'
+                  : statusHeading}
               </span>
               <button
                 type="submit"
-                disabled
-                className="inline-flex cursor-not-allowed items-center gap-2 rounded-sm bg-[#713D16] px-5 py-2.5 text-xs font-semibold text-[#F8EEDD] opacity-50 dark:bg-[#AC7D55] dark:text-[#1A100C]"
+                disabled={!canSendLive || submitting || !message.trim() || !turnstileToken}
+                className={`inline-flex items-center gap-2 rounded-sm bg-[#713D16] px-5 py-2.5 text-xs font-semibold text-[#F8EEDD] transition-colors dark:bg-[#AC7D55] dark:text-[#1A100C] ${
+                  !canSendLive || submitting || !message.trim() || !turnstileToken
+                    ? 'cursor-not-allowed opacity-50'
+                    : 'hover:bg-[#5B3010] dark:hover:bg-[#BE8F67]'
+                }`}
               >
                 <Send className="h-3.5 w-3.5" />
-                <span>전송 비활성화 (서버 연동 보류)</span>
+                <span>
+                  {!canSendLive
+                    ? '전송 비활성화'
+                    : submitting
+                      ? '전송 중...'
+                      : '바리스타에게 쪽지 보내기'}
+                </span>
               </button>
             </div>
           </form>

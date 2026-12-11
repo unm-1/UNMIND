@@ -61,7 +61,7 @@ export const DEFAULT_ENVIRONMENT_CONFIG: CafeEnvironmentConfig = {
 };
 
 export const DEFAULT_LETTER_POLICY: LetterPolicyConfig = {
-  acceptingLetters: true,
+  acceptingLetters: false,
   intervalSeconds: 60,
   dailyPerIpLimit: 5,
   dailyGlobalLimit: 1000,
@@ -75,7 +75,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettingsConfig = {
   maintenanceMessage: '잠시 카페 원두와 메뉴를 정비하고 있습니다. 곧 다시 문을 열겠습니다.',
   boardEnabled: true,
   visitorPostingEnabled: false,
-  lettersEnabled: true,
+  lettersEnabled: false,
   radioEnabled: true,
   letterForbiddenNotice: DEFAULT_LETTER_POLICY.forbiddenNotice,
   navMenuItems: NAV_DIRECTORY.map((item, idx) => ({
