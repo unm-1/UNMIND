@@ -1225,6 +1225,9 @@ export const AdminBackupSection: React.FC<AdminBackupSectionProps> = ({
       if (siteSettings.menuSortMode) {
         bundle.menuSortMode = siteSettings.menuSortMode;
       }
+      if (siteSettings.pairingMenuCatalog) {
+        bundle.pairingMenuCatalog = siteSettings.pairingMenuCatalog;
+      }
     }
     if (kind === 'full-content') {
       bundle.roasting = roasting;
@@ -1277,6 +1280,7 @@ export const AdminBackupSection: React.FC<AdminBackupSectionProps> = ({
       const arrayFields = [
         'works',
         'seriesCatalog',
+        'pairingMenuCatalog',
         'roasting',
         'notes',
         'receipts',
@@ -1309,6 +1313,9 @@ export const AdminBackupSection: React.FC<AdminBackupSectionProps> = ({
     if (parsedPreview.siteSettings) parts.push('사이트 설정');
     if (parsedPreview.assetOverrides) parts.push('에셋 오버라이드');
     if (parsedPreview.seriesCatalog) parts.push(`시리즈 ${parsedPreview.seriesCatalog.length}개`);
+    if (parsedPreview.pairingMenuCatalog) {
+      parts.push(`페어링 메뉴 ${parsedPreview.pairingMenuCatalog.length}종`);
+    }
     if (parsedPreview.works) parts.push(`작품 ${parsedPreview.works.length}건`);
     if (parsedPreview.roasting) parts.push(`로스팅 ${parsedPreview.roasting.length}건`);
     if (parsedPreview.notes) parts.push(`노트 ${parsedPreview.notes.length}건`);

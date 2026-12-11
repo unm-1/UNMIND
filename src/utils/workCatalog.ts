@@ -1,5 +1,7 @@
 import type {
+  P2FlavorProfile,
   ReceiptEntry,
+  RoastLevelCode,
   WorkExtendedMeta,
   WorkExternalLink,
   WorkExternalLinkKind,
@@ -7,6 +9,15 @@ import type {
   WorkSeriesItem,
   WorkSortMode,
 } from '../types/cafe';
+import {
+  inferLegacyRoastLevelCode,
+  isValidRoastLevelCode,
+  normalizeFlavorProfile,
+  normalizePairingDessertMode,
+  normalizePairingDrinkMode,
+  normalizeRoastLevelCode,
+  ROAST_LEVEL_MAP,
+} from './roastingPairing';
 
 export const WORK_SORT_MODE_LABELS: Record<WorkSortMode, string> = {
   manual: '수동 정렬',
@@ -258,10 +269,101 @@ export function mergeWorkWithMeta(
       ? sanitizeWorkExternalLinks(meta.externalLinks)
       : sanitizeWorkExternalLinks(work.externalLinks);
 
+  const metaRoastCode = normalizeRoastLevelCode(meta?.roastLevelCode);
+  let resolvedRoastCode: RoastLevelCode | undefined;
+  let resolvedRoastLevel = work.roastLevel;
+
+  if (metaRoastCode === '') {
+    resolvedRoastCode = undefined;
+    resolvedRoastLevel = '';
+  } else if (metaRoastCode && isValidRoastLevelCode(metaRoastCode)) {
+    resolvedRoastCode = metaRoastCode;
+    resolvedRoastLevel = ROAST_LEVEL_MAP[metaRoastCode].label;
+  } else if (work.roastLevelCode && isValidRoastLevelCode(work.roastLevelCode)) {
+    resolvedRoastCode = work.roastLevelCode;
+    resolvedRoastLevel = ROAST_LEVEL_MAP[work.roastLevelCode].label;
+  } else {
+    resolvedRoastCode = inferLegacyRoastLevelCode(work.roastLevel);
+  }
+
+  let resolvedFlavorProfile: P2FlavorProfile;
+  if (meta?.flavorProfile !== undefined) {
+    resolvedFlavorProfile = normalizeFlavorProfile(meta.flavorProfile);
+  } else if (work.flavorProfile !== undefined) {
+    resolvedFlavorProfile = normalizeFlavorProfile(work.flavorProfile);
+  } else {
+    resolvedFlavorProfile = normalizeFlavorProfile({
+      sweetness: work.flavor?.sweetness,
+      tension: work.flavor?.tension,
+      body: work.flavor?.darkness,
+      depth: work.flavor?.immersion,
+    });
+  }
+
+  const pairingDrinkMode =
+    normalizePairingDrinkMode(meta?.pairingDrinkMode) ??
+    normalizePairingDrinkMode(work.pairingDrinkMode);
+  const pairingDrinkId = sanitizeCatalogText(
+    meta?.pairingDrinkId ?? work.pairingDrinkId ?? '',
+    80
+  ).replace(/[^a-zA-Z0-9_-]/g, '');
+  const pairingDrinkCustom = sanitizeCatalogText(
+    meta?.pairingDrinkCustom ?? work.pairingDrinkCustom ?? '',
+    160
+  );
+  const pairingDrinkName = sanitizeCatalogText(
+    meta?.pairingDrinkName ?? work.pairingDrinkName ?? '',
+    160
+  );
+
+  const pairingDessertMode =
+    normalizePairingDessertMode(meta?.pairingDessertMode) ??
+    normalizePairingDessertMode(work.pairingDessertMode);
+  const pairingDessertId = sanitizeCatalogText(
+    meta?.pairingDessertId ?? work.pairingDessertId ?? '',
+    80
+  ).replace(/[^a-zA-Z0-9_-]/g, '');
+  const pairingDessertCustom = sanitizeCatalogText(
+    meta?.pairingDessertCustom ?? work.pairingDessertCustom ?? '',
+    160
+  );
+  const pairingDessertName = sanitizeCatalogText(
+    meta?.pairingDessertName ?? work.pairingDessertName ?? '',
+    160
+  );
+
+  const pairingImageUrl = sanitizeCatalogUrl(
+    meta?.pairingImageUrl !== undefined ? meta.pairingImageUrl : work.pairingImageUrl
+  );
+  const baristaComment = sanitizeCatalogText(
+    meta?.baristaComment !== undefined ? meta.baristaComment : work.baristaComment ?? '',
+    600
+  );
+  const pairingPublished =
+    meta?.pairingPublished !== undefined
+      ? Boolean(meta.pairingPublished)
+      : work.pairingPublished !== undefined
+        ? Boolean(work.pairingPublished)
+        : true;
+
   return {
     ...work,
     seriesId: resolvedSeriesId,
     seriesName: resolvedSeriesName,
+    roastLevel: resolvedRoastLevel,
+    roastLevelCode: resolvedRoastCode,
+    flavorProfile: resolvedFlavorProfile,
+    pairingDrinkMode,
+    pairingDrinkId,
+    pairingDrinkCustom,
+    pairingDrinkName,
+    pairingDessertMode,
+    pairingDessertId,
+    pairingDessertCustom,
+    pairingDessertName,
+    pairingImageUrl,
+    baristaComment,
+    pairingPublished,
     workUpdatedAt:
       meta?.workUpdatedAt !== undefined
         ? sanitizeCatalogText(meta.workUpdatedAt, 32)
@@ -290,6 +392,16 @@ export function mergeWorkWithMeta(
 }
 
 export function buildWorkExtendedMeta(work: WorkItem): WorkExtendedMeta {
+  const roastCode: RoastLevelCode | '' =
+    work.roastLevelCode && isValidRoastLevelCode(work.roastLevelCode)
+      ? work.roastLevelCode
+      : '';
+  const normalizedFlavor = work.flavorProfile
+    ? normalizeFlavorProfile(work.flavorProfile)
+    : undefined;
+  const drinkMode = normalizePairingDrinkMode(work.pairingDrinkMode);
+  const dessertMode = normalizePairingDessertMode(work.pairingDessertMode);
+
   return sanitizeFirestoreValue({
     seriesId: sanitizeCatalogText(work.seriesId ?? '', 80).replace(/[^a-zA-Z0-9_-]/g, ''),
     workUpdatedAt: sanitizeCatalogText(work.workUpdatedAt ?? '', 32),
@@ -301,6 +413,25 @@ export function buildWorkExtendedMeta(work: WorkItem): WorkExtendedMeta {
     crackLabel: sanitizeCatalogText(work.crackLabel ?? work.platformLabel, 120) || 'CRACK에서 플레이',
     crackEnabled: work.crackEnabled !== false,
     externalLinks: sanitizeWorkExternalLinks(work.externalLinks),
+    roastLevelCode: roastCode,
+    ...(normalizedFlavor ? {flavorProfile: normalizedFlavor} : {}),
+    ...(drinkMode ? {pairingDrinkMode: drinkMode} : {}),
+    pairingDrinkId: sanitizeCatalogText(work.pairingDrinkId ?? '', 80).replace(
+      /[^a-zA-Z0-9_-]/g,
+      ''
+    ),
+    pairingDrinkCustom: sanitizeCatalogText(work.pairingDrinkCustom ?? '', 160),
+    pairingDrinkName: sanitizeCatalogText(work.pairingDrinkName ?? '', 160),
+    ...(dessertMode ? {pairingDessertMode: dessertMode} : {}),
+    pairingDessertId: sanitizeCatalogText(work.pairingDessertId ?? '', 80).replace(
+      /[^a-zA-Z0-9_-]/g,
+      ''
+    ),
+    pairingDessertCustom: sanitizeCatalogText(work.pairingDessertCustom ?? '', 160),
+    pairingDessertName: sanitizeCatalogText(work.pairingDessertName ?? '', 160),
+    pairingImageUrl: sanitizeCatalogUrl(work.pairingImageUrl),
+    baristaComment: sanitizeCatalogText(work.baristaComment ?? '', 600),
+    pairingPublished: work.pairingPublished !== false,
   });
 }
 

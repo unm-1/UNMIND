@@ -17,6 +17,8 @@ import {
   sortWorksByMode,
   WORK_SORT_MODE_LABELS,
 } from '../../utils/workCatalog';
+import {resolveWorkRoast} from '../../utils/roastingPairing';
+import {RoastBeanVisual} from '../common/RoastingPairingVisuals';
 import {SafeImage} from '../common/SafeImage';
 import {PixelCoffeeBeans, PixelMenuBoard, PixelSteamingCup} from '../pixel/PixelSprites';
 
@@ -116,6 +118,8 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
   const renderMenuRow = (work: WorkItem, showUpdatedBadge = false) => {
     const cover = assets[work.coverAssetKey];
     const thumbSrc = work.thumbnailUrl || cover?.src;
+    const roastMeta = resolveWorkRoast(work);
+    const legacyRoastText = !roastMeta ? work.roastLevel.trim() : '';
     return (
       <button
         key={work.id}
@@ -164,9 +168,21 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
           </p>
 
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-[#DCC3A3] pt-2 text-[11px] dark:border-[#4A3226]">
-            <span className="truncate text-[#302019]/75 dark:text-[#DCC3A3]/80">
-              {work.genre} · {work.roastLevel}
-            </span>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[#302019]/75 dark:text-[#DCC3A3]/80">
+              {work.genre && <span className="truncate">{work.genre}</span>}
+              {roastMeta && (
+                <>
+                  {work.genre && <span aria-hidden="true">·</span>}
+                  <RoastBeanVisual roast={roastMeta} compact />
+                </>
+              )}
+              {!roastMeta && legacyRoastText && (
+                <>
+                  {work.genre && <span aria-hidden="true">·</span>}
+                  <span className="truncate">{legacyRoastText}</span>
+                </>
+              )}
+            </div>
             <span className="shrink-0 font-semibold text-[#713D16] group-hover:underline dark:text-[#AC7D55]">
               주문/상세 →
             </span>

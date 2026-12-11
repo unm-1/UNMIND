@@ -417,6 +417,9 @@ export default function App() {
   const activeTrack = radioTracks.find((t) => t.id === activeTrackId) || radioTracks[0];
   const directory = publicData.siteSettings.navMenuItems ?? initialLocalSnapshot.directory;
   const modalMeta = modalPage ? directory.find((d) => d.id === modalPage) : undefined;
+  const activeSelectedWork = selectedWork
+    ? publicData.works.find((w) => w.id === selectedWork.id) ?? selectedWork
+    : null;
 
   return (
     <div className="flex min-h-[100dvh] flex-col bg-[#F8EEDD] text-[#302019] transition-colors duration-200 lg:h-[100dvh] lg:overflow-hidden dark:bg-[#1A100C] dark:text-[#F8EEDD]">
@@ -474,7 +477,15 @@ export default function App() {
         )}
 
         {modalPage === 'roasting' && (
-          <RoastingRoomPage roasting={publicData.roasting} assets={publicData.assets} />
+          <RoastingRoomPage
+            roasting={publicData.roasting}
+            assets={publicData.assets}
+            works={publicData.works}
+            seriesCatalog={publicData.siteSettings.seriesCatalog}
+            menuSortMode={publicData.siteSettings.menuSortMode}
+            pairingMenuCatalog={publicData.siteSettings.pairingMenuCatalog ?? []}
+            onSelectWork={setSelectedWork}
+          />
         )}
 
         {modalPage === 'note' && <BaristaNotePage notes={publicData.notes} />}
@@ -542,8 +553,9 @@ export default function App() {
 
       {/* Work Tasting Detail Modal */}
       <WorkDetailModal
-        work={selectedWork}
+        work={activeSelectedWork}
         assets={publicData.assets}
+        pairingMenuCatalog={publicData.siteSettings.pairingMenuCatalog ?? []}
         onClose={() => setSelectedWork(null)}
         onNavigateReceipt={() => setModalPage('receipt')}
       />

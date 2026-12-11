@@ -107,6 +107,31 @@ export interface WorkSeriesItem {
   isPublic?: boolean;
 }
 
+export type RoastLevelCode = 'lv1' | 'lv2' | 'lv3' | 'lv4' | 'lv5' | 'lv6';
+
+export type PairingMenuCategory = 'coffee' | 'tea' | 'non_coffee' | 'dessert';
+
+export interface PairingMenuItem {
+  id: string;
+  name: string;
+  englishName?: string;
+  category: PairingMenuCategory;
+  description?: string;
+  imageUrl?: string;
+  isPublic: boolean;
+  sortOrder: number;
+}
+
+export interface P2FlavorProfile {
+  sweetness: number | null; // 로맨스·달달함 (1-5 or null 미설정)
+  tension: number | null;   // 긴장감·갈등·서스펜스 (1-5 or null 미설정)
+  body: number | null;      // 느와르·어두움·피폐·서사의 무게감 (1-5 or null 미설정)
+  depth: number | null;     // 세계관·인물·서사의 깊이 (1-5 or null 미설정)
+}
+
+export type PairingSelectionMode = 'unset' | 'catalog' | 'custom';
+export type DessertSelectionMode = 'unset' | 'catalog' | 'custom' | 'none';
+
 export interface WorkExtendedMeta {
   seriesId?: string;
   workUpdatedAt?: string;
@@ -117,6 +142,20 @@ export interface WorkExtendedMeta {
   crackLabel?: string;
   crackEnabled?: boolean;
   externalLinks?: WorkExternalLink[];
+  // P2 Roasting & Pairing fields (stored safely in site_settings.payload.workMetaMap)
+  roastLevelCode?: RoastLevelCode | '';
+  flavorProfile?: P2FlavorProfile;
+  pairingDrinkMode?: PairingSelectionMode;
+  pairingDrinkId?: string;
+  pairingDrinkCustom?: string;
+  pairingDrinkName?: string;
+  pairingDessertMode?: DessertSelectionMode;
+  pairingDessertId?: string;
+  pairingDessertCustom?: string;
+  pairingDessertName?: string;
+  pairingImageUrl?: string;
+  baristaComment?: string;
+  pairingPublished?: boolean;
 }
 
 export interface FlavorProfile {
@@ -138,6 +177,7 @@ export interface WorkItem {
   genre: string;
   format: '시리즈 스토리챗' | '단독 캐릭터챗' | '스토리챗';
   roastLevel: string;
+  roastLevelCode?: RoastLevelCode;
   tastingNotes: string[];
   tags?: string[];
   releasedAt: string;
@@ -153,6 +193,17 @@ export interface WorkItem {
   thumbnailUrl?: string;
   summary: string;
   pairingDrink: string;
+  pairingDrinkMode?: PairingSelectionMode;
+  pairingDrinkId?: string;
+  pairingDrinkCustom?: string;
+  pairingDrinkName?: string;
+  pairingDessertMode?: DessertSelectionMode;
+  pairingDessertId?: string;
+  pairingDessertCustom?: string;
+  pairingDessertName?: string;
+  pairingImageUrl?: string;
+  baristaComment?: string;
+  pairingPublished?: boolean;
   platformLabel: string;
   externalUrl: string;
   crackUrl?: string;
@@ -160,6 +211,7 @@ export interface WorkItem {
   crackEnabled?: boolean;
   externalLinks?: WorkExternalLink[];
   flavor: FlavorProfile;
+  flavorProfile?: P2FlavorProfile;
 }
 
 export type RoastStage = '생두 선별' | '1차 크랙' | '로스팅 중' | '테이스팅 점검';
@@ -293,6 +345,7 @@ export interface SiteSettingsConfig {
   faqs: FaqItem[];
   seriesCatalog?: WorkSeriesItem[];
   menuSortMode?: WorkSortMode;
+  pairingMenuCatalog?: PairingMenuItem[];
   workMetaMap?: Record<string, WorkExtendedMeta>;
 }
 
@@ -348,6 +401,7 @@ export interface ContentBackupBundle {
   assetOverrides?: Record<string, string>;
   seriesCatalog?: WorkSeriesItem[];
   menuSortMode?: WorkSortMode;
+  pairingMenuCatalog?: PairingMenuItem[];
   works?: WorkItem[];
   roasting?: RoastingProject[];
   notes?: BaristaNote[];

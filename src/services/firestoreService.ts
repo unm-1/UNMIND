@@ -43,6 +43,7 @@ import type {
   LettersBackupBundle,
   LetterStatus,
   NoticeItem,
+  PairingMenuItem,
   RadioLyricLine,
   RadioTrack,
   ReceiptEntry,
@@ -54,6 +55,11 @@ import type {
   WorkSeriesItem,
   WorkSortMode,
 } from '../types/cafe';
+import {
+  isValidRoastLevelCode,
+  ROAST_LEVEL_MAP,
+  sanitizePairingMenuCatalog,
+} from '../utils/roastingPairing';
 import {
   buildWorkExtendedMeta,
   getKstTodayDotDate,
@@ -297,6 +303,32 @@ function buildWorkPayload(work: WorkItem, id: string) {
   }
   const resolvedCrackUrl = sanitizeSafeUrl(work.crackUrl ?? work.externalUrl);
   const resolvedCrackLabel = sanitizeText(work.crackLabel ?? work.platformLabel, 120);
+  const resolvedRoastLabel =
+    work.roastLevelCode && isValidRoastLevelCode(work.roastLevelCode)
+      ? ROAST_LEVEL_MAP[work.roastLevelCode].label
+      : sanitizeText(work.roastLevel, 80);
+
+  let resolvedLegacyDrink = '';
+  if (work.pairingDrinkMode === 'unset') {
+    resolvedLegacyDrink = '';
+  } else if (work.pairingDrinkMode === 'custom') {
+    resolvedLegacyDrink = sanitizeText(work.pairingDrinkCustom ?? '', 200);
+  } else if (work.pairingDrinkMode === 'catalog') {
+    resolvedLegacyDrink = sanitizeText(work.pairingDrinkName ?? work.pairingDrink ?? '', 200);
+  } else {
+    resolvedLegacyDrink = sanitizeText(work.pairingDrink, 200);
+  }
+
+  const ruleCompliantFlavorScore = (
+    p2Val: number | null | undefined,
+    legacyVal: number | undefined
+  ) => {
+    const candidate = p2Val !== undefined && p2Val !== null ? p2Val : legacyVal;
+    const num = Number(candidate);
+    if (!Number.isFinite(num) || num < 1) return 1;
+    return Math.max(1, Math.min(5, Math.round(num)));
+  };
+
   return {
     id,
     code: sanitizeText(work.code, 32) || 'WRK',
@@ -307,7 +339,7 @@ function buildWorkPayload(work: WorkItem, id: string) {
     category: work.category === 'seasonal' || work.category === 'single' ? work.category : 'signature',
     genre: sanitizeText(work.genre, 120),
     format: sanitizeText(work.format, 64) || '스토리챗',
-    roastLevel: sanitizeText(work.roastLevel, 80),
+    roastLevel: resolvedRoastLabel,
     tastingNotes: (work.tastingNotes ?? []).slice(0, 10).map((t) => sanitizeText(t, 64)).filter(Boolean),
     tags: (work.tags ?? []).slice(0, 12).map((t) => sanitizeText(t, 40)).filter(Boolean),
     releasedAt: sanitizeText(work.releasedAt, 32),
@@ -318,14 +350,14 @@ function buildWorkPayload(work: WorkItem, id: string) {
     coverAssetKey: sanitizeText(work.coverAssetKey || 'coverLaTrinita', 80),
     thumbnailUrl: sanitizeSafeUrl(work.thumbnailUrl),
     summary: sanitizeText(work.summary, 2000),
-    pairingDrink: sanitizeText(work.pairingDrink, 200),
+    pairingDrink: resolvedLegacyDrink,
     platformLabel: resolvedCrackLabel || 'CRACK에서 플레이',
     externalUrl: resolvedCrackUrl || 'https://crack.wrtn.ai',
     flavor: {
-      sweetness: Math.max(1, Math.min(5, Number(work.flavor?.sweetness) || 3)),
-      tension: Math.max(1, Math.min(5, Number(work.flavor?.tension) || 3)),
-      darkness: Math.max(1, Math.min(5, Number(work.flavor?.darkness) || 3)),
-      immersion: Math.max(1, Math.min(5, Number(work.flavor?.immersion) || 3)),
+      sweetness: ruleCompliantFlavorScore(work.flavorProfile?.sweetness, work.flavor?.sweetness),
+      tension: ruleCompliantFlavorScore(work.flavorProfile?.tension, work.flavor?.tension),
+      darkness: ruleCompliantFlavorScore(work.flavorProfile?.body, work.flavor?.darkness),
+      immersion: ruleCompliantFlavorScore(work.flavorProfile?.depth, work.flavor?.immersion),
     },
     updatedAt: serverTimestamp(),
   };
@@ -609,6 +641,12 @@ export const firestoreService = {
       const rawSeriesCatalog = Array.isArray(rawSettingsPayload?.seriesCatalog)
         ? sanitizeSeriesCatalog(rawSettingsPayload.seriesCatalog)
         : undefined;
+      const rawPairingMenuCatalog = Array.isArray(rawSettingsPayload?.pairingMenuCatalog)
+        ? sanitizePairingMenuCatalog(rawSettingsPayload.pairingMenuCatalog)
+        : [];
+      const privatePairingMenuIds = new Set(
+        rawPairingMenuCatalog.filter((m) => m.isPublic === false).map((m) => m.id)
+      );
       const rawWorkMetaMap = rawSettingsPayload?.workMetaMap;
 
       const assetOverrides = assetsSnap.exists()
@@ -618,6 +656,22 @@ export const firestoreService = {
       const works = worksSnap.docs
         .map((d) => mapWorkFromDoc(d.data(), rawWorkMetaMap, rawSeriesCatalog))
         .filter((w) => w.isPublic !== false)
+        .map((w) => {
+          const hideDrink =
+            w.pairingDrinkMode === 'catalog' &&
+            Boolean(w.pairingDrinkId) &&
+            privatePairingMenuIds.has(w.pairingDrinkId!);
+          const hideDessert =
+            w.pairingDessertMode === 'catalog' &&
+            Boolean(w.pairingDessertId) &&
+            privatePairingMenuIds.has(w.pairingDessertId!);
+          if (!hideDrink && !hideDessert) return w;
+          return {
+            ...w,
+            ...(hideDrink ? {pairingDrinkName: ''} : {}),
+            ...(hideDessert ? {pairingDessertName: ''} : {}),
+          };
+        })
         .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
 
       const publicWorkIds = new Set(works.map((w) => w.id));
@@ -635,6 +689,7 @@ export const firestoreService = {
         ...(rawSettingsPayload ?? {}),
         menuSortMode: normalizeWorkSortMode(rawSettingsPayload?.menuSortMode),
         seriesCatalog: rawSeriesCatalog?.filter((s) => s.isPublic !== false),
+        pairingMenuCatalog: rawPairingMenuCatalog.filter((m) => m.isPublic !== false),
         workMetaMap: publicWorkMetaMap,
       };
       const roasting = roastingSnap.docs
@@ -990,6 +1045,9 @@ export const firestoreService = {
       const resolvedSeriesCatalog = Array.isArray(rawSettingsPayload?.seriesCatalog)
         ? sanitizeSeriesCatalog(rawSettingsPayload.seriesCatalog)
         : undefined;
+      const resolvedPairingMenuCatalog = Array.isArray(rawSettingsPayload?.pairingMenuCatalog)
+        ? sanitizePairingMenuCatalog(rawSettingsPayload.pairingMenuCatalog)
+        : [];
       const resolvedWorkMetaMap = rawSettingsPayload?.workMetaMap ?? {};
 
       const siteSettings: SiteSettingsConfig = {
@@ -997,6 +1055,7 @@ export const firestoreService = {
         ...(rawSettingsPayload ?? {}),
         menuSortMode: normalizeWorkSortMode(rawSettingsPayload?.menuSortMode),
         seriesCatalog: resolvedSeriesCatalog,
+        pairingMenuCatalog: resolvedPairingMenuCatalog,
         workMetaMap: resolvedWorkMetaMap,
       };
 
@@ -1097,6 +1156,10 @@ export const firestoreService = {
             existingPayload.menuSortMode === undefined
               ? {}
               : {menuSortMode: existingPayload.menuSortMode}),
+            ...(Object.prototype.hasOwnProperty.call(payload, 'pairingMenuCatalog') ||
+            existingPayload.pairingMenuCatalog === undefined
+              ? {}
+              : {pairingMenuCatalog: existingPayload.pairingMenuCatalog}),
             ...(Object.prototype.hasOwnProperty.call(payload, 'workMetaMap') ||
             existingPayload.workMetaMap === undefined
               ? {}
@@ -1105,6 +1168,11 @@ export const firestoreService = {
           if (Array.isArray(rawNextPayload.seriesCatalog)) {
             rawNextPayload.seriesCatalog = sanitizeSeriesCatalog(
               rawNextPayload.seriesCatalog as WorkSeriesItem[]
+            );
+          }
+          if (Array.isArray(rawNextPayload.pairingMenuCatalog)) {
+            rawNextPayload.pairingMenuCatalog = sanitizePairingMenuCatalog(
+              rawNextPayload.pairingMenuCatalog as PairingMenuItem[]
             );
           }
           if (rawNextPayload.menuSortMode !== undefined) {
@@ -1165,11 +1233,22 @@ export const firestoreService = {
         const existingSeries = Array.isArray(rawSettings.seriesCatalog)
           ? sanitizeSeriesCatalog(rawSettings.seriesCatalog)
           : undefined;
+        const existingPairingCatalog = Array.isArray(rawSettings.pairingMenuCatalog)
+          ? sanitizePairingMenuCatalog(rawSettings.pairingMenuCatalog)
+          : [];
         const existingMetaMap = {...(rawSettings.workMetaMap ?? {})};
 
         const matchedSeries =
           work.seriesId && existingSeries
             ? existingSeries.find((s) => s.id === work.seriesId)
+            : undefined;
+        const matchedDrink =
+          work.pairingDrinkMode === 'catalog' && work.pairingDrinkId
+            ? existingPairingCatalog.find((m) => m.id === work.pairingDrinkId)
+            : undefined;
+        const matchedDessert =
+          work.pairingDessertMode === 'catalog' && work.pairingDessertId
+            ? existingPairingCatalog.find((m) => m.id === work.pairingDessertId)
             : undefined;
 
         const resolvedWork: WorkItem = {
@@ -1179,6 +1258,16 @@ export const firestoreService = {
             work.seriesId ??
             (work.seriesName?.trim() ? makeDeterministicSeriesId(work.seriesName) : ''),
           seriesName: matchedSeries ? matchedSeries.name : work.seriesName ?? '',
+          pairingDrinkName: matchedDrink
+            ? matchedDrink.name
+            : work.pairingDrinkMode === 'catalog'
+              ? work.pairingDrinkName ?? ''
+              : '',
+          pairingDessertName: matchedDessert
+            ? matchedDessert.name
+            : work.pairingDessertMode === 'catalog'
+              ? work.pairingDessertName ?? ''
+              : '',
           siteEditedAt: options?.stampSiteEdited ? getKstTodayDotDate() : work.siteEditedAt ?? '',
         };
 
@@ -1191,6 +1280,9 @@ export const firestoreService = {
           ...rawSettings,
           ...(Array.isArray(rawSettings.seriesCatalog)
             ? {seriesCatalog: sanitizeSeriesCatalog(rawSettings.seriesCatalog)}
+            : {}),
+          ...(Array.isArray(rawSettings.pairingMenuCatalog)
+            ? {pairingMenuCatalog: existingPairingCatalog}
             : {}),
           workMetaMap: existingMetaMap,
         });
@@ -1343,6 +1435,152 @@ export const firestoreService = {
 
       invalidatePublicCache();
       await this.appendAuditLog('UPDATE_MENU_CATALOG', 'site_settings', params.auditLabel);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'public_config/site_settings');
+    }
+  },
+
+  async savePairingMenuState(params: {
+    pairingMenuCatalog: PairingMenuItem[];
+    auditLabel: string;
+  }): Promise<void> {
+    const uid = auth.currentUser?.uid ?? '';
+    if (!uid) {
+      throw new Error('관리자 로그인 세션이 확인되지 않았습니다.');
+    }
+    const settingsRef = doc(db, 'public_config', 'site_settings');
+    const nextCatalog = sanitizePairingMenuCatalog(params.pairingMenuCatalog);
+    const catalogById = new Map(nextCatalog.map((item) => [item.id, item]));
+
+    try {
+      await runTransaction(db, async (tx) => {
+        const existingSettingsSnap = await tx.get(settingsRef);
+        const rawSettings = existingSettingsSnap.exists()
+          ? ((existingSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+          : {};
+        const prevCatalog = sanitizePairingMenuCatalog(rawSettings.pairingMenuCatalog);
+        const prevById = new Map(prevCatalog.map((item) => [item.id, item]));
+        const nextMetaMap: Record<string, WorkExtendedMeta> = {
+          ...(rawSettings.workMetaMap ?? {}),
+        };
+
+        const workDrinkChanges = new Map<string, string>();
+
+        for (const [workId, rawMeta] of Object.entries(nextMetaMap)) {
+          if (!rawMeta || typeof rawMeta !== 'object') continue;
+          const updatedMeta: WorkExtendedMeta = {...rawMeta};
+          let metaChanged = false;
+
+          if (updatedMeta.pairingDrinkMode === 'catalog' && updatedMeta.pairingDrinkId) {
+            const matched = catalogById.get(updatedMeta.pairingDrinkId);
+            if (matched) {
+              if (updatedMeta.pairingDrinkName !== matched.name) {
+                updatedMeta.pairingDrinkName = matched.name;
+                metaChanged = true;
+                workDrinkChanges.set(workId, matched.name);
+              }
+            } else {
+              const prevItem = prevById.get(updatedMeta.pairingDrinkId);
+              const fallbackName = sanitizeText(
+                updatedMeta.pairingDrinkName || prevItem?.name || '',
+                160
+              );
+              updatedMeta.pairingDrinkId = '';
+              if (fallbackName) {
+                updatedMeta.pairingDrinkMode = 'custom';
+                updatedMeta.pairingDrinkCustom = fallbackName;
+                updatedMeta.pairingDrinkName = fallbackName;
+                workDrinkChanges.set(workId, fallbackName);
+              } else {
+                updatedMeta.pairingDrinkMode = 'unset';
+                updatedMeta.pairingDrinkCustom = '';
+                updatedMeta.pairingDrinkName = '';
+                workDrinkChanges.set(workId, '');
+              }
+              if (!updatedMeta.pairingImageUrl && prevItem?.imageUrl) {
+                updatedMeta.pairingImageUrl = prevItem.imageUrl;
+              }
+              metaChanged = true;
+            }
+          }
+
+          if (updatedMeta.pairingDessertMode === 'catalog' && updatedMeta.pairingDessertId) {
+            const matched = catalogById.get(updatedMeta.pairingDessertId);
+            if (matched) {
+              if (updatedMeta.pairingDessertName !== matched.name) {
+                updatedMeta.pairingDessertName = matched.name;
+                metaChanged = true;
+              }
+            } else {
+              const prevItem = prevById.get(updatedMeta.pairingDessertId);
+              const fallbackName = sanitizeText(
+                updatedMeta.pairingDessertName || prevItem?.name || '',
+                160
+              );
+              updatedMeta.pairingDessertId = '';
+              if (fallbackName) {
+                updatedMeta.pairingDessertMode = 'custom';
+                updatedMeta.pairingDessertCustom = fallbackName;
+                updatedMeta.pairingDessertName = fallbackName;
+              } else {
+                updatedMeta.pairingDessertMode = 'unset';
+                updatedMeta.pairingDessertCustom = '';
+                updatedMeta.pairingDessertName = '';
+              }
+              metaChanged = true;
+            }
+          }
+
+          if (metaChanged) {
+            nextMetaMap[workId] = sanitizeFirestoreValue(updatedMeta);
+          }
+        }
+
+        // Read referencing works BEFORE performing writes (Firestore transaction rule)
+        const workIdsToSync = Array.from(workDrinkChanges.keys()).filter((wid) =>
+          Boolean(wid.replace(/[^a-zA-Z0-9_-]/g, ''))
+        );
+        const workSnaps = await Promise.all(
+          workIdsToSync.map((wid) => tx.get(doc(db, 'works', wid)))
+        );
+
+        workIdsToSync.forEach((wid, idx) => {
+          const snap = workSnaps[idx];
+          if (!snap.exists()) return;
+          tx.update(doc(db, 'works', wid), {
+            pairingDrink: sanitizeText(workDrinkChanges.get(wid) ?? '', 200),
+            updatedAt: serverTimestamp(),
+          });
+        });
+
+        const nextSettingsPayload = sanitizeFirestoreValue({
+          ...DEFAULT_SITE_SETTINGS,
+          ...rawSettings,
+          ...(Array.isArray(rawSettings.seriesCatalog)
+            ? {seriesCatalog: sanitizeSeriesCatalog(rawSettings.seriesCatalog)}
+            : {}),
+          pairingMenuCatalog: nextCatalog,
+          workMetaMap: nextMetaMap,
+        });
+
+        if (existingSettingsSnap.exists()) {
+          tx.update(settingsRef, {
+            payload: nextSettingsPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(settingsRef, {
+            configType: 'site_settings',
+            payload: nextSettingsPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+
+      invalidatePublicCache();
+      await this.appendAuditLog('UPDATE_PAIRING_MENU', 'site_settings', params.auditLabel);
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'public_config/site_settings');
     }
@@ -1818,6 +2056,19 @@ export const firestoreService = {
               : Array.isArray(existingSettingsPayload.seriesCatalog)
                 ? {seriesCatalog: sanitizeSeriesCatalog(existingSettingsPayload.seriesCatalog)}
                 : {}),
+            ...(Array.isArray(bundle.siteSettings.pairingMenuCatalog)
+              ? {
+                  pairingMenuCatalog: sanitizePairingMenuCatalog(
+                    bundle.siteSettings.pairingMenuCatalog
+                  ),
+                }
+              : Array.isArray(existingSettingsPayload.pairingMenuCatalog)
+                ? {
+                    pairingMenuCatalog: sanitizePairingMenuCatalog(
+                      existingSettingsPayload.pairingMenuCatalog
+                    ),
+                  }
+                : {}),
             ...(bundle.siteSettings.menuSortMode !== undefined
               ? {menuSortMode: normalizeWorkSortMode(bundle.siteSettings.menuSortMode)}
               : existingSettingsPayload.menuSortMode !== undefined
@@ -1837,6 +2088,16 @@ export const firestoreService = {
           nextSettingsPayload = {
             ...nextSettingsPayload,
             seriesCatalog: sanitizeSeriesCatalog(bundle.seriesCatalog),
+          };
+          shouldWriteSettings = true;
+        }
+      }
+
+      if (Array.isArray(bundle.pairingMenuCatalog)) {
+        if (overwriteExisting || existingSettingsPayload.pairingMenuCatalog === undefined) {
+          nextSettingsPayload = {
+            ...nextSettingsPayload,
+            pairingMenuCatalog: sanitizePairingMenuCatalog(bundle.pairingMenuCatalog),
           };
           shouldWriteSettings = true;
         }
@@ -1875,13 +2136,19 @@ export const firestoreService = {
       }
 
       if (Array.isArray(bundle.works)) {
+        const restoreSeries =
+          bundle.siteSettings?.seriesCatalog ?? bundle.seriesCatalog ?? existingSettingsPayload.seriesCatalog;
         for (const [idx, w] of bundle.works.slice(0, 100).entries()) {
           const id = String(w.id ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
           if (!id) continue;
           const ref = doc(db, 'works', id);
           const snap = await getDoc(ref);
           if (snap.exists() && !overwriteExisting) continue;
-          const normalizedWork: WorkItem = {...w, id, sortOrder: w.sortOrder ?? idx + 1};
+          const normalizedWork = mergeWorkWithMeta(
+            {...w, id, sortOrder: w.sortOrder ?? idx + 1},
+            bundle.siteSettings?.workMetaMap?.[id],
+            restoreSeries
+          );
           const payload = sanitizeFirestoreValue(buildWorkPayload(normalizedWork, id));
           ops.push((batch) =>
             snap.exists()

@@ -5,6 +5,7 @@ import {
   Calendar,
   ChevronDown,
   ChevronRight,
+  Coffee,
   Edit3,
   ExternalLink,
   Eye,
@@ -22,7 +23,11 @@ import {firestoreService, makeSafeDocId} from '../../services/firestoreService';
 import type {
   AssetSlot,
   BaristaNote,
+  DessertSelectionMode,
+  P2FlavorProfile,
+  PairingSelectionMode,
   ReceiptEntry,
+  RoastLevelCode,
   RoastingProject,
   SiteSettingsConfig,
   WorkExternalLink,
@@ -31,6 +36,19 @@ import type {
   WorkSeriesItem,
   WorkSortMode,
 } from '../../types/cafe';
+import {
+  createEmptyFlavorProfile,
+  FLAVOR_AXIS_META,
+  normalizeFlavorProfile,
+  PAIRING_CATEGORY_LABELS,
+  resolveWorkFlavorMetrics,
+  resolveWorkPairing,
+  resolveWorkRoast,
+  ROAST_DISCLAIMER_TEXT,
+  ROAST_LEVEL_MAP,
+  ROAST_LEVEL_OPTIONS,
+  sanitizePairingMenuCatalog,
+} from '../../utils/roastingPairing';
 import {
   EXTERNAL_LINK_KIND_LABELS,
   getKstTodayDotDate,
@@ -42,12 +60,18 @@ import {
   sortWorksByMode,
   WORK_SORT_MODE_LABELS,
 } from '../../utils/workCatalog';
+import {
+  CoffeeBeanSvg,
+  FlavorBeanDots,
+  RoastBeanVisual,
+} from '../common/RoastingPairingVisuals';
 import {SafeImage} from '../common/SafeImage';
 import {
   formatSafeErrorMessage,
   type ConfirmDialogState,
   type ToastKind,
 } from './AdminHelpers';
+import {AdminPairingMenuTab} from './AdminPairingMenuTab';
 
 interface AdminWorksSectionProps {
   works: WorkItem[];
@@ -62,7 +86,7 @@ interface AdminWorksSectionProps {
   onDirtyChange: (dirty: boolean) => void;
 }
 
-type WorksSubTab = 'works' | 'roasting' | 'notes' | 'receipts';
+type WorksSubTab = 'works' | 'pairing' | 'roasting' | 'notes' | 'receipts';
 
 const SORT_OPTIONS: WorkSortMode[] = [
   'manual',
@@ -144,6 +168,18 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
 
   const currentWorks = optimisticWorks ?? works;
   const currentConfiguredSeries = optimisticSeriesCatalog ?? siteSettings.seriesCatalog;
+  const pairingMenuCatalog = useMemo(
+    () => sanitizePairingMenuCatalog(siteSettings.pairingMenuCatalog),
+    [siteSettings.pairingMenuCatalog]
+  );
+  const beverageMenus = useMemo(
+    () => pairingMenuCatalog.filter((m) => m.category !== 'dessert'),
+    [pairingMenuCatalog]
+  );
+  const dessertMenus = useMemo(
+    () => pairingMenuCatalog.filter((m) => m.category === 'dessert'),
+    [pairingMenuCatalog]
+  );
 
   const effectiveSeries = useMemo(
     () => resolveEffectiveSeriesCatalog(currentWorks, currentConfiguredSeries),
@@ -605,9 +641,10 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
       category: 'signature',
       genre: '스토리챗 · 로맨스',
       format: '스토리챗',
-      roastLevel: 'Medium Roast',
-      tastingNotes: ['서사 몰입'],
-      tags: ['신규'],
+      roastLevel: '',
+      roastLevelCode: undefined,
+      tastingNotes: [],
+      tags: [],
       releasedAt: getKstTodayDotDate(),
       workUpdatedAt: '',
       siteEditedAt: '',
@@ -620,30 +657,64 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
       coverAssetKey: 'coverLaTrinita',
       thumbnailUrl: '',
       summary: '',
-      pairingDrink: '하우스 아메리카노',
+      pairingDrink: '',
+      pairingDrinkMode: 'unset',
+      pairingDrinkId: '',
+      pairingDrinkCustom: '',
+      pairingDrinkName: '',
+      pairingDessertMode: 'unset',
+      pairingDessertId: '',
+      pairingDessertCustom: '',
+      pairingDessertName: '',
+      pairingImageUrl: '',
+      baristaComment: '',
+      pairingPublished: true,
       platformLabel: 'CRACK에서 플레이',
       externalUrl: 'https://crack.wrtn.ai',
       crackUrl: 'https://crack.wrtn.ai',
       crackLabel: 'CRACK에서 플레이',
       crackEnabled: true,
       externalLinks: [],
-      flavor: {sweetness: 3, tension: 3, darkness: 2, immersion: 4},
+      flavor: {sweetness: 1, tension: 1, darkness: 1, immersion: 1},
+      flavorProfile: createEmptyFlavorProfile(),
     };
     setIsNewWork(true);
     setEditingWork(blank);
-    setTagsText((blank.tags ?? []).join(', '));
-    setTastingText(blank.tastingNotes.join(', '));
+    setTagsText('');
+    setTastingText('');
     setShowPreview(true);
     onDirtyChange(true);
   };
 
   const startEditWork = (w: WorkItem) => {
+    const resolvedDrinkMode: PairingSelectionMode =
+      w.pairingDrinkMode ?? (w.pairingDrink?.trim() ? 'custom' : 'unset');
+    const resolvedDrinkCustom =
+      w.pairingDrinkMode === 'custom'
+        ? w.pairingDrinkCustom ?? ''
+        : !w.pairingDrinkMode && w.pairingDrink?.trim()
+          ? w.pairingDrink.trim()
+          : w.pairingDrinkCustom ?? '';
+
     setIsNewWork(false);
     setEditingWork({
       ...w,
       seriesId: w.seriesId ?? '',
       workUpdatedAt: w.workUpdatedAt ?? '',
       siteEditedAt: w.siteEditedAt ?? '',
+      roastLevelCode: w.roastLevelCode,
+      flavorProfile: normalizeFlavorProfile(w.flavorProfile),
+      pairingDrinkMode: resolvedDrinkMode,
+      pairingDrinkId: w.pairingDrinkId ?? '',
+      pairingDrinkCustom: resolvedDrinkCustom,
+      pairingDrinkName: w.pairingDrinkName ?? '',
+      pairingDessertMode: w.pairingDessertMode ?? 'unset',
+      pairingDessertId: w.pairingDessertId ?? '',
+      pairingDessertCustom: w.pairingDessertCustom ?? '',
+      pairingDessertName: w.pairingDessertName ?? '',
+      pairingImageUrl: w.pairingImageUrl ?? '',
+      baristaComment: w.baristaComment ?? '',
+      pairingPublished: w.pairingPublished !== false,
       isSeasonal: w.isSeasonal ?? w.category === 'seasonal',
       showExternalLinks: w.showExternalLinks !== false,
       crackUrl: w.crackUrl ?? w.externalUrl,
@@ -712,6 +783,12 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
       return;
     }
 
+    const rawPairingImg = (editingWork.pairingImageUrl ?? '').trim();
+    if (rawPairingImg && !sanitizeCatalogUrl(rawPairingImg)) {
+      onToast('error', '페어링 이미지 URL은 https:// 또는 / 경로만 허용됩니다.');
+      return;
+    }
+
     const extraLinks = editingWork.externalLinks ?? [];
     for (const link of extraLinks) {
       const trimmedUrl = link.url.trim();
@@ -730,10 +807,57 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
         ? effectiveSeries.find((s) => s.id === editingWork.seriesId)
         : undefined;
 
+      const drinkMode: PairingSelectionMode = editingWork.pairingDrinkMode ?? 'unset';
+      const matchedDrink =
+        drinkMode === 'catalog' && editingWork.pairingDrinkId
+          ? pairingMenuCatalog.find((m) => m.id === editingWork.pairingDrinkId)
+          : undefined;
+      const cleanDrinkCustom =
+        drinkMode === 'custom' ? (editingWork.pairingDrinkCustom ?? '').trim() : '';
+      const resolvedDrinkSummary =
+        drinkMode === 'catalog'
+          ? matchedDrink?.name ?? editingWork.pairingDrinkName ?? ''
+          : drinkMode === 'custom'
+            ? cleanDrinkCustom
+            : '';
+
+      const dessertMode: DessertSelectionMode = editingWork.pairingDessertMode ?? 'unset';
+      const matchedDessert =
+        dessertMode === 'catalog' && editingWork.pairingDessertId
+          ? pairingMenuCatalog.find((m) => m.id === editingWork.pairingDessertId)
+          : undefined;
+      const cleanDessertCustom =
+        dessertMode === 'custom' ? (editingWork.pairingDessertCustom ?? '').trim() : '';
+
+      const cleanFlavorProfile = normalizeFlavorProfile(editingWork.flavorProfile);
+      const nextRoastCode = editingWork.roastLevelCode;
+      const nextRoastLabel = nextRoastCode ? ROAST_LEVEL_MAP[nextRoastCode].label : '';
+
       const normalized: WorkItem = {
         ...editingWork,
         seriesId: matchedSeries ? matchedSeries.id : '',
         seriesName: matchedSeries ? matchedSeries.name : '',
+        roastLevelCode: nextRoastCode,
+        roastLevel: nextRoastLabel,
+        flavorProfile: cleanFlavorProfile,
+        pairingDrink: resolvedDrinkSummary,
+        pairingDrinkMode: drinkMode,
+        pairingDrinkId: drinkMode === 'catalog' ? editingWork.pairingDrinkId ?? '' : '',
+        pairingDrinkCustom: cleanDrinkCustom,
+        pairingDrinkName:
+          drinkMode === 'catalog'
+            ? matchedDrink?.name ?? editingWork.pairingDrinkName ?? ''
+            : '',
+        pairingDessertMode: dessertMode,
+        pairingDessertId: dessertMode === 'catalog' ? editingWork.pairingDessertId ?? '' : '',
+        pairingDessertCustom: cleanDessertCustom,
+        pairingDessertName:
+          dessertMode === 'catalog'
+            ? matchedDessert?.name ?? editingWork.pairingDessertName ?? ''
+            : '',
+        pairingImageUrl: rawPairingImg ? sanitizeCatalogUrl(rawPairingImg) : '',
+        baristaComment: (editingWork.baristaComment ?? '').trim(),
+        pairingPublished: editingWork.pairingPublished !== false,
         thumbnailUrl: rawThumb ? sanitizeCatalogUrl(rawThumb) : '',
         crackUrl: rawCrack ? sanitizeCatalogUrl(rawCrack) : '',
         crackLabel: (editingWork.crackLabel ?? '').trim() || 'CRACK에서 플레이',
@@ -908,6 +1032,11 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
             </div>
             <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#302019]/75 dark:text-[#DCC3A3]/75">
               <span>{w.genre}</span>
+              {resolveWorkRoast(w) && (
+                <span className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-[#713D16] dark:text-[#AC7D55]">
+                  · <RoastBeanVisual roast={resolveWorkRoast(w)!} compact />
+                </span>
+              )}
               <span>· 출시 {w.releasedAt || '-'}</span>
               {w.workUpdatedAt && <span>· 작품수정 {w.workUpdatedAt}</span>}
               {w.siteEditedAt && <span>· 웹편집 {w.siteEditedAt}</span>}
@@ -1035,13 +1164,14 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
             CATALOG &amp; SERIES · WORKS MANAGER
           </p>
           <h2 className="mt-1 text-xl font-bold text-[#302019] dark:text-[#F8EEDD]">
-            작품 · 시리즈 · 로스팅 · 노트 · 영수증 관리
+            작품 · 시리즈 · 페어링 메뉴 · 로스팅 · 노트 · 영수증
           </h2>
         </div>
 
         <div className="flex flex-wrap items-center gap-1 rounded-sm border border-[#DCC3A3] bg-[#F3E6D0] p-1 dark:border-[#4A3226] dark:bg-[#1B110C]">
           {[
             {id: 'works' as const, label: `작품·시리즈 (${works.length})`},
+            {id: 'pairing' as const, label: `페어링 메뉴 (${pairingMenuCatalog.length})`},
             {id: 'roasting' as const, label: `로스팅 (${roasting.length})`},
             {id: 'notes' as const, label: `노트 (${notes.length})`},
             {id: 'receipts' as const, label: `영수증 (${receipts.length})`},
@@ -1580,34 +1710,20 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="block text-xs font-semibold">
-                        썸네일 URL (직접 입력 시 우선 적용)
-                      </label>
-                      <input
-                        type="url"
-                        value={editingWork.thumbnailUrl ?? ''}
-                        onChange={(e) => {
-                          setEditingWork({...editingWork, thumbnailUrl: e.target.value});
-                          onDirtyChange(true);
-                        }}
-                        placeholder="https://..."
-                        className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold">추천 카페 페어링</label>
-                      <input
-                        type="text"
-                        value={editingWork.pairingDrink}
-                        onChange={(e) => {
-                          setEditingWork({...editingWork, pairingDrink: e.target.value});
-                          onDirtyChange(true);
-                        }}
-                        className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
-                      />
-                    </div>
+                  <div>
+                    <label className="block text-xs font-semibold">
+                      작품 썸네일 URL (직접 입력 시 우선 적용)
+                    </label>
+                    <input
+                      type="url"
+                      value={editingWork.thumbnailUrl ?? ''}
+                      onChange={(e) => {
+                        setEditingWork({...editingWork, thumbnailUrl: e.target.value});
+                        onDirtyChange(true);
+                      }}
+                      placeholder="https://..."
+                      className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+                    />
                   </div>
 
                   {/* Separated Dates Block */}
@@ -1715,6 +1831,381 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                       }}
                       className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-2.5 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
                     />
+                  </div>
+
+                  {/* P2: ROAST LEVEL */}
+                  <div className="space-y-2.5 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-3.5 text-xs dark:border-[#4A3226] dark:bg-[#241711]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-[#713D16] dark:text-[#AC7D55]">
+                        ROAST LEVEL · 작품 분위기 로스팅 단계
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingWork({
+                            ...editingWork,
+                            roastLevelCode: undefined,
+                            roastLevel: '',
+                          });
+                          onDirtyChange(true);
+                        }}
+                        className={`rounded-xs border px-2.5 py-1 text-[11px] font-semibold ${
+                          !editingWork.roastLevelCode
+                            ? 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                            : 'border-[#DCC3A3] bg-[#F8EEDD] dark:border-[#4A3226] dark:bg-[#1B110C]'
+                        }`}
+                      >
+                        미설정
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                      {ROAST_LEVEL_OPTIONS.map((opt) => {
+                        const selected = editingWork.roastLevelCode === opt.code;
+                        return (
+                          <button
+                            key={opt.code}
+                            type="button"
+                            onClick={() => {
+                              setEditingWork({
+                                ...editingWork,
+                                roastLevelCode: opt.code as RoastLevelCode,
+                                roastLevel: opt.label,
+                              });
+                              onDirtyChange(true);
+                            }}
+                            className={`flex items-center gap-2 rounded-xs border px-2.5 py-2 text-left transition-colors ${
+                              selected
+                                ? 'border-[#713D16] bg-[#F3E6D0] font-bold dark:border-[#AC7D55] dark:bg-[#2F1E16]'
+                                : 'border-[#DCC3A3] bg-[#F8EEDD] hover:border-[#AC7D55] dark:border-[#4A3226] dark:bg-[#1B110C]'
+                            }`}
+                          >
+                            <CoffeeBeanSvg
+                              fillColor={opt.beanColor}
+                              creaseColor={opt.beanCreaseColor}
+                              borderColor={opt.beanBorderColor}
+                              className="h-4 w-4 shrink-0"
+                            />
+                            <span className="truncate font-mono-tabular text-[11px]">
+                              {opt.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <p className="text-[11px] text-[#302019]/75 dark:text-[#DCC3A3]/75">
+                      {ROAST_DISCLAIMER_TEXT}
+                    </p>
+                  </div>
+
+                  {/* P2: FLAVOR PROFILE (Manual 4-axis 1..5 or unset) */}
+                  <div className="space-y-2.5 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-3.5 text-xs dark:border-[#4A3226] dark:bg-[#241711]">
+                    <div>
+                      <p className="font-bold text-[#713D16] dark:text-[#AC7D55]">
+                        FLAVOR PROFILE · 작품 풍미 지표 (수동 설정 · 미설정 시 숨김)
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[#302019]/75 dark:text-[#DCC3A3]/75">
+                        각 지표는 1~5단계 또는 미설정으로 둘 수 있으며, 미설정 지표에는 임의 점수를 표시하지 않습니다.
+                      </p>
+                    </div>
+
+                    <div className="space-y-2">
+                      {FLAVOR_AXIS_META.map((axis) => {
+                        const profile = editingWork.flavorProfile ?? createEmptyFlavorProfile();
+                        const currentVal = profile[axis.key];
+                        const updateAxis = (nextVal: number | null) => {
+                          const nextProfile: P2FlavorProfile = {
+                            ...profile,
+                            [axis.key]: nextVal,
+                          };
+                          setEditingWork({
+                            ...editingWork,
+                            flavorProfile: nextProfile,
+                          });
+                          onDirtyChange(true);
+                        };
+                        return (
+                          <div
+                            key={axis.key}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xs border border-[#DCC3A3]/80 bg-[#F8EEDD] px-3 py-2 dark:border-[#4A3226] dark:bg-[#1B110C]"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-mono-tabular font-bold text-[#302019] dark:text-[#F8EEDD]">
+                                {axis.enLabel}
+                              </span>
+                              <span className="ml-1.5 text-[11px] text-[#713D16] dark:text-[#AC7D55]">
+                                ({axis.koLabel})
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => updateAxis(null)}
+                                className={`rounded-xs border px-2 py-1 text-[11px] font-semibold ${
+                                  currentVal === null
+                                    ? 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                                    : 'border-[#DCC3A3] bg-[#FBF5EA] dark:border-[#4A3226] dark:bg-[#241711]'
+                                }`}
+                              >
+                                미설정
+                              </button>
+                              {[1, 2, 3, 4, 5].map((step) => (
+                                <button
+                                  key={step}
+                                  type="button"
+                                  onClick={() => updateAxis(step)}
+                                  className={`h-7 w-7 rounded-xs border font-mono-tabular text-[11px] font-bold ${
+                                    currentVal === step
+                                      ? 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                                      : 'border-[#DCC3A3] bg-[#FBF5EA] hover:border-[#AC7D55] dark:border-[#4A3226] dark:bg-[#241711]'
+                                  }`}
+                                >
+                                  {step}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* P2: WORK PAIRING & BARISTA'S COMMENT */}
+                  <div className="space-y-3 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-3.5 text-xs dark:border-[#4A3226] dark:bg-[#241711]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 font-bold text-[#713D16] dark:text-[#AC7D55]">
+                        <Coffee className="h-3.5 w-3.5" />
+                        <span>작품별 페어링 &amp; BARISTA&apos;S COMMENT</span>
+                      </span>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setSubTab('pairing')}
+                          className="text-[11px] font-semibold text-[#713D16] underline dark:text-[#AC7D55]"
+                        >
+                          공통 페어링 메뉴 관리 →
+                        </button>
+                        <label className="flex items-center gap-1.5 font-semibold">
+                          <input
+                            type="checkbox"
+                            checked={editingWork.pairingPublished !== false}
+                            onChange={(e) => {
+                              setEditingWork({
+                                ...editingWork,
+                                pairingPublished: e.target.checked,
+                              });
+                              onDirtyChange(true);
+                            }}
+                            className="accent-[#713D16]"
+                          />
+                          <span>페어링 공개 (OFF 시 데이터 보존)</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Drink Selector */}
+                    <div className="space-y-2 rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] p-3 dark:border-[#4A3226] dark:bg-[#1B110C]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold">추천 커피 또는 음료 (선택)</span>
+                        <div className="flex flex-wrap gap-1">
+                          {(
+                            [
+                              {mode: 'unset', label: '미설정'},
+                              {mode: 'catalog', label: '공통 메뉴 선택'},
+                              {mode: 'custom', label: '직접 입력'},
+                            ] as Array<{mode: PairingSelectionMode; label: string}>
+                          ).map((opt) => (
+                            <button
+                              key={opt.mode}
+                              type="button"
+                              onClick={() => {
+                                setEditingWork({
+                                  ...editingWork,
+                                  pairingDrinkMode: opt.mode,
+                                  ...(opt.mode === 'unset'
+                                    ? {pairingDrinkId: '', pairingDrinkCustom: '', pairingDrinkName: ''}
+                                    : {}),
+                                });
+                                onDirtyChange(true);
+                              }}
+                              className={`rounded-xs border px-2 py-1 text-[11px] font-semibold ${
+                                (editingWork.pairingDrinkMode ?? 'unset') === opt.mode
+                                  ? 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                                  : 'border-[#DCC3A3] bg-[#FBF5EA] dark:border-[#4A3226] dark:bg-[#241711]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {editingWork.pairingDrinkMode === 'catalog' && (
+                        <select
+                          value={editingWork.pairingDrinkId ?? ''}
+                          onChange={(e) => {
+                            const chosen = beverageMenus.find((m) => m.id === e.target.value);
+                            setEditingWork({
+                              ...editingWork,
+                              pairingDrinkId: chosen ? chosen.id : '',
+                              pairingDrinkName: chosen ? chosen.name : '',
+                            });
+                            onDirtyChange(true);
+                          }}
+                          className="w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
+                        >
+                          <option value="">
+                            {beverageMenus.length === 0
+                              ? '등록된 커피/차/음료 메뉴가 없습니다 (페어링 메뉴 탭에서 추가)'
+                              : '공통 음료 메뉴를 선택하세요'}
+                          </option>
+                          {beverageMenus.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              [{PAIRING_CATEGORY_LABELS[m.category]}] {m.name}
+                              {m.isPublic === false ? ' (비공개)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                      {editingWork.pairingDrinkMode === 'custom' && (
+                        <input
+                          type="text"
+                          value={editingWork.pairingDrinkCustom ?? ''}
+                          onChange={(e) => {
+                            setEditingWork({
+                              ...editingWork,
+                              pairingDrinkCustom: e.target.value,
+                            });
+                            onDirtyChange(true);
+                          }}
+                          placeholder="예: 더블 리스트레토"
+                          className="w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
+                        />
+                      )}
+                    </div>
+
+                    {/* Dessert Selector */}
+                    <div className="space-y-2 rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] p-3 dark:border-[#4A3226] dark:bg-[#1B110C]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold">추천 디저트 (선택)</span>
+                        <div className="flex flex-wrap gap-1">
+                          {(
+                            [
+                              {mode: 'unset', label: '미설정'},
+                              {mode: 'catalog', label: '공통 디저트 선택'},
+                              {mode: 'custom', label: '직접 입력'},
+                              {mode: 'none', label: '디저트 없음'},
+                            ] as Array<{mode: DessertSelectionMode; label: string}>
+                          ).map((opt) => (
+                            <button
+                              key={opt.mode}
+                              type="button"
+                              onClick={() => {
+                                setEditingWork({
+                                  ...editingWork,
+                                  pairingDessertMode: opt.mode,
+                                  ...(opt.mode === 'unset' || opt.mode === 'none'
+                                    ? {
+                                        pairingDessertId: '',
+                                        pairingDessertCustom: '',
+                                        pairingDessertName: '',
+                                      }
+                                    : {}),
+                                });
+                                onDirtyChange(true);
+                              }}
+                              className={`rounded-xs border px-2 py-1 text-[11px] font-semibold ${
+                                (editingWork.pairingDessertMode ?? 'unset') === opt.mode
+                                  ? 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                                  : 'border-[#DCC3A3] bg-[#FBF5EA] dark:border-[#4A3226] dark:bg-[#241711]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {editingWork.pairingDessertMode === 'catalog' && (
+                        <select
+                          value={editingWork.pairingDessertId ?? ''}
+                          onChange={(e) => {
+                            const chosen = dessertMenus.find((m) => m.id === e.target.value);
+                            setEditingWork({
+                              ...editingWork,
+                              pairingDessertId: chosen ? chosen.id : '',
+                              pairingDessertName: chosen ? chosen.name : '',
+                            });
+                            onDirtyChange(true);
+                          }}
+                          className="w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
+                        >
+                          <option value="">
+                            {dessertMenus.length === 0
+                              ? '등록된 디저트 메뉴가 없습니다 (페어링 메뉴 탭에서 추가)'
+                              : '공통 디저트 메뉴를 선택하세요'}
+                          </option>
+                          {dessertMenus.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name}
+                              {m.isPublic === false ? ' (비공개)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                      {editingWork.pairingDessertMode === 'custom' && (
+                        <input
+                          type="text"
+                          value={editingWork.pairingDessertCustom ?? ''}
+                          onChange={(e) => {
+                            setEditingWork({
+                              ...editingWork,
+                              pairingDessertCustom: e.target.value,
+                            });
+                            onDirtyChange(true);
+                          }}
+                          placeholder="예: 다크 초콜릿 칸놀리"
+                          className="w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
+                        />
+                      )}
+                    </div>
+
+                    {/* Pairing Image & Barista Comment */}
+                    <div>
+                      <label className="block font-semibold">
+                        작품별 페어링 이미지 URL (선택 · 미입력 시 공통 메뉴 이미지 또는 이미지 없이 표시)
+                      </label>
+                      <input
+                        type="url"
+                        value={editingWork.pairingImageUrl ?? ''}
+                        onChange={(e) => {
+                          setEditingWork({...editingWork, pairingImageUrl: e.target.value});
+                          onDirtyChange(true);
+                        }}
+                        placeholder="https://..."
+                        className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold">
+                        BARISTA&apos;S COMMENT · 추천 이유 한 마디 (선택)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={editingWork.baristaComment ?? ''}
+                        onChange={(e) => {
+                          setEditingWork({...editingWork, baristaComment: e.target.value});
+                          onDirtyChange(true);
+                        }}
+                        placeholder="이 작품과 페어링이 어울리는 이유나 감상 포인트를 짧게 적어 주세요."
+                        className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-2.5 dark:border-[#4A3226] dark:bg-[#241711]"
+                      />
+                    </div>
                   </div>
 
                   {/* Separated Work Links Manager */}
@@ -1937,7 +2428,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                 {showPreview && (
                   <div className="space-y-3 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-4 lg:col-span-5 dark:border-[#4A3226] dark:bg-[#241711]">
                     <p className="font-pixel text-[11px] font-bold text-[#713D16] dark:text-[#AC7D55]">
-                      MENU &amp; DETAIL LIVE PREVIEW
+                      MENU &amp; TASTING LIVE PREVIEW
                     </p>
                     <div className="flex items-start gap-3 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3 dark:border-[#4A3226] dark:bg-[#1B110C]">
                       <div className="h-24 w-18 shrink-0 overflow-hidden rounded-sm border border-[#DCC3A3] dark:border-[#4A3226]">
@@ -1970,6 +2461,76 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                         </p>
                       </div>
                     </div>
+
+                    {/* P2 Live Roast & Flavor & Pairing Preview */}
+                    {(() => {
+                      const previewRoast = resolveWorkRoast(editingWork);
+                      const previewFlavors = resolveWorkFlavorMetrics(editingWork);
+                      const previewPairing = resolveWorkPairing(
+                        editingWork,
+                        pairingMenuCatalog,
+                        true
+                      );
+                      return (
+                        <div className="space-y-2.5 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3 text-xs dark:border-[#4A3226] dark:bg-[#1B110C]">
+                          <p className="font-semibold text-[#713D16] dark:text-[#AC7D55]">
+                            로스팅 &amp; 풍미 &amp; 페어링 미리보기
+                          </p>
+                          {previewRoast ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <RoastBeanVisual roast={previewRoast} showScale />
+                            </div>
+                          ) : (
+                            <p className="text-[11px] opacity-65">로스팅 단계: 미설정 (방문자 화면 숨김)</p>
+                          )}
+
+                          {previewFlavors.length > 0 ? (
+                            <div className="space-y-1.5 border-t border-dashed border-[#DCC3A3] pt-2 dark:border-[#4A3226]">
+                              {previewFlavors.map((m) => (
+                                <div key={m.key} className="flex items-center justify-between gap-2">
+                                  <span className="font-mono-tabular text-[11px]">
+                                    {m.enLabel} ({m.koLabel})
+                                  </span>
+                                  <FlavorBeanDots value={m.value} size="sm" />
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="border-t border-dashed border-[#DCC3A3] pt-2 text-[11px] opacity-65 dark:border-[#4A3226]">
+                              풍미 지표: 모두 미설정 (방문자 화면 숨김)
+                            </p>
+                          )}
+
+                          {!previewPairing.published ? (
+                            <p className="border-t border-dashed border-[#DCC3A3] pt-2 text-[11px] text-[#8C2B22] dark:border-[#4A3226] dark:text-[#F4ACA4]">
+                              페어링 공개 OFF (입력 데이터는 보존되며 방문자 화면에는 숨겨집니다.)
+                            </p>
+                          ) : previewPairing.hasAnyContent ? (
+                            <div className="space-y-1 border-t border-dashed border-[#DCC3A3] pt-2 text-[11px] dark:border-[#4A3226]">
+                              {previewPairing.drink && (
+                                <p>
+                                  <span className="font-semibold">음료:</span> {previewPairing.drink.name}
+                                </p>
+                              )}
+                              {previewPairing.dessert && (
+                                <p>
+                                  <span className="font-semibold">디저트:</span> {previewPairing.dessert.name}
+                                </p>
+                              )}
+                              {previewPairing.baristaComment && (
+                                <p className="italic opacity-85">
+                                  &ldquo;{previewPairing.baristaComment}&rdquo;
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <p className="border-t border-dashed border-[#DCC3A3] pt-2 text-[11px] opacity-65 dark:border-[#4A3226]">
+                              페어링: 미설정 (방문자 화면 숨김)
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     <div className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3 text-xs dark:border-[#4A3226] dark:bg-[#1B110C]">
                       <p className="mb-1.5 font-semibold text-[#713D16] dark:text-[#AC7D55]">
@@ -2125,6 +2686,18 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {/* PAIRING MENU DATABASE TAB */}
+      {subTab === 'pairing' && (
+        <AdminPairingMenuTab
+          menuCatalog={pairingMenuCatalog}
+          works={works}
+          onReload={onReload}
+          onToast={onToast}
+          onRequestConfirm={onRequestConfirm}
+          onDirtyChange={onDirtyChange}
+        />
       )}
 
       {/* ROASTING TAB */}

@@ -1,27 +1,29 @@
 import React, {useEffect} from 'react';
-import {ExternalLink, X} from 'lucide-react';
-import type {AssetSlot, WorkItem} from '../../types/cafe';
+import {ExternalLink, MessageSquareQuote, X} from 'lucide-react';
+import type {AssetSlot, PairingMenuItem, WorkItem} from '../../types/cafe';
+import {
+  ROAST_DISCLAIMER_TEXT,
+  resolveWorkFlavorMetrics,
+  resolveWorkPairing,
+  resolveWorkRoast,
+} from '../../utils/roastingPairing';
 import {getVisibleWorkLinks} from '../../utils/workCatalog';
 import {PixelDessertCase, PixelSteamingCup} from '../pixel/PixelSprites';
+import {FlavorBeanDots, RoastBeanVisual} from './RoastingPairingVisuals';
 import {SafeImage} from './SafeImage';
 
 interface WorkDetailModalProps {
   work: WorkItem | null;
   assets: Record<string, AssetSlot>;
+  pairingMenuCatalog?: PairingMenuItem[];
   onClose: () => void;
   onNavigateReceipt: () => void;
 }
 
-const FLAVOR_LABELS: Array<{key: keyof WorkItem['flavor']; label: string}> = [
-  {key: 'sweetness', label: '달콤함 · 로맨스 밀도'},
-  {key: 'tension', label: '긴장감 · 서스펜스'},
-  {key: 'darkness', label: '묵직함 · 느와르/다크'},
-  {key: 'immersion', label: '몰입도 · 세계관 깊이'},
-];
-
 export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
   work,
   assets,
+  pairingMenuCatalog = [],
   onClose,
   onNavigateReceipt,
 }) => {
@@ -39,6 +41,14 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
   const coverSlot = assets[work.coverAssetKey];
   const artworkSrc = work.thumbnailUrl || coverSlot?.src;
   const {crackLink, extraLinks} = getVisibleWorkLinks(work);
+  const roastMeta = resolveWorkRoast(work);
+  const flavorMetrics = resolveWorkFlavorMetrics(work);
+  const pairing = resolveWorkPairing(work, pairingMenuCatalog, false);
+  const tastingNotes = work.tastingNotes.filter((t) => Boolean(t?.trim()));
+  const tags = (work.tags ?? []).filter((t) => Boolean(t?.trim()));
+  const showRoastOrNotesBar = Boolean(
+    work.genre.trim() || roastMeta || work.roastLevel.trim() || tastingNotes.length > 0
+  );
 
   return (
     <div
@@ -58,8 +68,12 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
             <span className="font-mono-tabular font-semibold">{work.code}</span>
             <span aria-hidden="true">·</span>
             <span>{work.format}</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono-tabular">출시 {work.releasedAt}</span>
+            {work.releasedAt && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-tabular">출시 {work.releasedAt}</span>
+              </>
+            )}
             {work.workUpdatedAt && (
               <>
                 <span aria-hidden="true">·</span>
@@ -80,7 +94,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-10 w-10 items-center justify-center rounded-sm border border-[#DCC3A3] text-[#302019] transition-colors hover:bg-[#EFE3CE] focus-visible:outline-2 focus-visible:outline-[#713D16] dark:border-[#4A3226] dark:text-[#F8EEDD] dark:hover:bg-[#302019]"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-sm border border-[#DCC3A3] text-[#302019] transition-colors hover:bg-[#EFE3CE] focus-visible:outline-2 focus-visible:outline-[#713D16] dark:border-[#4A3226] dark:text-[#F8EEDD] dark:hover:bg-[#302019]"
             aria-label="작품 상세 닫기"
           >
             <X className="h-4 w-4" />
@@ -120,68 +134,175 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
                 {work.title}
               </h2>
               <p className="mt-1 text-base font-medium text-[#713D16] dark:text-[#AC7D55]">
-                {work.koreanTitle} · {work.subtitle}
+                {work.koreanTitle}
+                {work.subtitle ? ` · ${work.subtitle}` : ''}
               </p>
 
-              <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 border-y border-[#DCC3A3] py-3 text-xs text-[#302019]/80 dark:border-[#4A3226] dark:text-[#DCC3A3]">
-                <span>{work.genre}</span>
-                <span aria-hidden="true">/</span>
-                <span>{work.roastLevel}</span>
-                <span aria-hidden="true">/</span>
-                <span>{work.tastingNotes.join(' · ')}</span>
-              </div>
+              {showRoastOrNotesBar && (
+                <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-y border-[#DCC3A3] py-3 text-xs text-[#302019]/85 dark:border-[#4A3226] dark:text-[#DCC3A3]">
+                  {work.genre.trim() && <span>{work.genre}</span>}
+                  {roastMeta ? (
+                    <>
+                      {work.genre.trim() && <span aria-hidden="true">/</span>}
+                      <RoastBeanVisual roast={roastMeta} showScale compact />
+                    </>
+                  ) : work.roastLevel.trim() ? (
+                    <>
+                      {work.genre.trim() && <span aria-hidden="true">/</span>}
+                      <span>{work.roastLevel}</span>
+                    </>
+                  ) : null}
+                  {tastingNotes.length > 0 && (
+                    <>
+                      {(work.genre.trim() || roastMeta || work.roastLevel.trim()) && (
+                        <span aria-hidden="true">/</span>
+                      )}
+                      <span>{tastingNotes.join(' · ')}</span>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {tags.length > 0 && (
+                <p className="mt-2.5 text-xs text-[#713D16]/80 dark:text-[#DCC3A3]/75">
+                  {tags.map((tag) => (tag.startsWith('#') ? tag : `#${tag}`)).join('  ')}
+                </p>
+              )}
 
               <p className="mt-5 whitespace-pre-line text-[15px] leading-relaxed text-[#302019] dark:text-[#F8EEDD]/90">
                 {work.summary}
               </p>
 
-              {/* Pairing */}
-              <div className="mt-6 flex items-center gap-4 rounded-sm border border-[#DCC3A3] bg-[#F3E6D0] p-4 dark:border-[#4A3226] dark:bg-[#1D120E]">
-                <div className="flex shrink-0 items-center gap-1">
-                  <PixelSteamingCup className="h-9 w-9" />
-                  <PixelDessertCase className="h-9 w-9" />
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-[#713D16] dark:text-[#AC7D55]">
-                    추천 카페 페어링
+              {/* Roast atmosphere note & explicit non-quality disclaimer (only when configured) */}
+              {roastMeta && (
+                <div className="mt-5 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-4 py-3 dark:border-[#4A3226] dark:bg-[#1D120E]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <RoastBeanVisual roast={roastMeta} />
+                    <span className="text-xs font-medium text-[#713D16] dark:text-[#DCC3A3]">
+                      {roastMeta.moodNote}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-[#302019]/70 dark:text-[#DCC3A3]/70">
+                    {ROAST_DISCLAIMER_TEXT}
                   </p>
-                  <p className="mt-0.5 text-sm font-medium text-[#302019] dark:text-[#F8EEDD]">
-                    {work.pairingDrink}
-                  </p>
                 </div>
-              </div>
+              )}
 
-              {/* Flavor intensity table */}
-              <div className="mt-6 space-y-2.5">
-                <h3 className="text-xs font-semibold text-[#713D16] dark:text-[#DCC3A3]">
-                  테이스팅 노트 균형
-                </h3>
-                {FLAVOR_LABELS.map(({key, label}) => {
-                  const val = work.flavor[key];
-                  return (
-                    <div key={key} className="grid grid-cols-12 items-center gap-3 text-xs">
-                      <span className="col-span-5 text-[#302019]/85 dark:text-[#DCC3A3]">
-                        {label}
-                      </span>
-                      <div className="col-span-5 flex gap-1">
-                        {[1, 2, 3, 4, 5].map((step) => (
-                          <span
-                            key={step}
-                            className={`h-2 flex-1 rounded-xs ${
-                              step <= val
-                                ? 'bg-[#713D16] dark:bg-[#AC7D55]'
-                                : 'bg-[#DCC3A3]/60 dark:bg-[#3B261C]'
-                            }`}
-                          />
-                        ))}
+              {/* Flavor intensity table (ONLY render configured axes; never invent default scores) */}
+              {flavorMetrics.length > 0 && (
+                <div className="mt-6 space-y-2.5">
+                  <h3 className="text-xs font-semibold text-[#713D16] dark:text-[#DCC3A3]">
+                    FLAVOR PROFILE · 풍미 지표
+                  </h3>
+                  <div className="space-y-2 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-4 dark:border-[#4A3226] dark:bg-[#1D120E]">
+                    {flavorMetrics.map((axis) => (
+                      <div
+                        key={axis.key}
+                        className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-[#DCC3A3]/70 pb-2 last:border-b-0 last:pb-0 dark:border-[#4A3226]"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-mono-tabular text-xs font-bold text-[#713D16] dark:text-[#AC7D55]">
+                            {axis.enLabel}
+                          </span>
+                          <span className="ml-2 text-xs text-[#302019]/85 dark:text-[#DCC3A3]">
+                            {axis.koLabel}
+                          </span>
+                        </div>
+                        <FlavorBeanDots value={axis.value} size="sm" />
                       </div>
-                      <span className="col-span-2 text-right font-mono-tabular text-[#713D16] dark:text-[#DCC3A3]">
-                        {val}/5
-                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Cafe Pairing Card (ONLY when pairingPublished && hasAnyContent) */}
+              {pairing.published && pairing.hasAnyContent && (
+                <div className="mt-6 rounded-sm border border-[#DCC3A3] bg-[#F3E6D0] p-4 dark:border-[#4A3226] dark:bg-[#1D120E]">
+                  <div className="flex items-center justify-between gap-2 border-b border-dashed border-[#AC7D55]/60 pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <PixelSteamingCup className="h-6 w-6 shrink-0" />
+                      {pairing.dessert && <PixelDessertCase className="h-6 w-6 shrink-0" />}
+                      <p className="font-pixel text-xs font-bold text-[#713D16] dark:text-[#AC7D55]">
+                        CAFÉ PAIRING · 추천 페어링
+                      </p>
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+
+                  <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-start">
+                    {pairing.pairingImageUrl && (
+                      <div className="h-24 w-24 shrink-0 overflow-hidden rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] dark:border-[#4A3226]">
+                        <SafeImage
+                          src={pairing.pairingImageUrl}
+                          alt={`${work.title} 페어링 이미지`}
+                          fallbackTitle={pairing.drink?.name || work.title}
+                          loading="lazy"
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                    )}
+
+                    <div className="min-w-0 flex-1 space-y-2.5 text-sm">
+                      {pairing.drink && (
+                        <div>
+                          <div className="flex flex-wrap items-baseline gap-2">
+                            <span className="font-mono-tabular text-[11px] font-semibold text-[#713D16] dark:text-[#AC7D55]">
+                              {pairing.drink.categoryLabel ? `${pairing.drink.categoryLabel}` : '음료'}
+                            </span>
+                            <span className="font-semibold text-[#302019] dark:text-[#F8EEDD]">
+                              {pairing.drink.name}
+                            </span>
+                            {pairing.drink.englishName && (
+                              <span className="text-xs text-[#713D16]/80 dark:text-[#DCC3A3]/80">
+                                {pairing.drink.englishName}
+                              </span>
+                            )}
+                          </div>
+                          {pairing.drink.description && (
+                            <p className="mt-0.5 text-xs leading-relaxed text-[#302019]/80 dark:text-[#DCC3A3]/85">
+                              {pairing.drink.description}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {pairing.dessert && (
+                        <div className={pairing.drink ? 'border-t border-dashed border-[#DCC3A3] pt-2 dark:border-[#4A3226]' : ''}>
+                          <div className="flex flex-wrap items-baseline gap-2">
+                            <span className="font-mono-tabular text-[11px] font-semibold text-[#566B50] dark:text-[#96B78B]">
+                              디저트
+                            </span>
+                            <span className="font-semibold text-[#302019] dark:text-[#F8EEDD]">
+                              {pairing.dessert.name}
+                            </span>
+                            {pairing.dessert.englishName && (
+                              <span className="text-xs text-[#713D16]/80 dark:text-[#DCC3A3]/80">
+                                {pairing.dessert.englishName}
+                              </span>
+                            )}
+                          </div>
+                          {pairing.dessert.description && (
+                            <p className="mt-0.5 text-xs leading-relaxed text-[#302019]/80 dark:text-[#DCC3A3]/85">
+                              {pairing.dessert.description}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {pairing.baristaComment && (
+                    <div className="mt-3 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] p-3 text-xs dark:border-[#4A3226] dark:bg-[#241711]">
+                      <div className="flex items-center gap-1.5 font-mono-tabular text-[11px] font-bold text-[#713D16] dark:text-[#AC7D55]">
+                        <MessageSquareQuote className="h-3.5 w-3.5" />
+                        <span>BARISTA&apos;S COMMENT</span>
+                      </div>
+                      <p className="mt-1 whitespace-pre-line leading-relaxed text-[#302019]/90 dark:text-[#F8EEDD]/90">
+                        {pairing.baristaComment}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Footer actions */}

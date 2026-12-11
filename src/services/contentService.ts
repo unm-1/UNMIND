@@ -9,6 +9,7 @@ import {
   PREVIEW_WORKS,
 } from '../data/mockCatalog';
 import {CAFE_ASSETS} from '../data/assets';
+import {mergeWorkWithMeta} from '../utils/workCatalog';
 import type {
   AssetSlot,
   BaristaNote,
@@ -58,7 +59,7 @@ export const contentService = {
       phaseLabel: 'FIREBASE LIVE CMS',
       brand: BRAND_CONFIG,
       directory: NAV_DIRECTORY,
-      works: PREVIEW_WORKS,
+      works: PREVIEW_WORKS.map((w) => mergeWorkWithMeta(w)),
       roasting: PREVIEW_ROASTING,
       notes: PREVIEW_NOTES,
       receipts: PREVIEW_RECEIPTS,
