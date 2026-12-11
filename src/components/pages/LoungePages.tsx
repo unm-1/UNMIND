@@ -156,7 +156,7 @@ interface TurnstileApi {
       theme?: 'light' | 'dark' | 'auto';
       callback?: (token: string) => void;
       'expired-callback'?: () => void;
-      'error-callback'?: () => void;
+      'error-callback'?: (errorCode?: string) => void;
     }
   ) => string;
   reset: (widgetId?: string) => void;
@@ -203,6 +203,7 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
   const [message, setMessage] = useState('');
   const [turnstileToken, setTurnstileToken] = useState('');
   const [turnstileLoadError, setTurnstileLoadError] = useState(false);
+  const [turnstileErrorCode, setTurnstileErrorCode] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitFeedback, setSubmitFeedback] = useState<{
     kind: 'success' | 'error';
@@ -219,7 +220,10 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
   const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
   const turnstileWidgetIdRef = useRef<string | null>(null);
 
-  const turnstileSiteKey = (import.meta.env.VITE_TURNSTILE_SITE_KEY ?? '').trim();
+  const turnstileSiteKey = (import.meta.env.VITE_TURNSTILE_SITE_KEY ?? '')
+    .trim()
+    .replace(/^['"]|['"]$/g, '')
+    .trim();
 
   useEffect(() => {
     let cancelled = false;
@@ -270,10 +274,20 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
   useEffect(() => {
     if (!canSendLive || !turnstileContainerRef.current) {
       setTurnstileToken('');
+      setTurnstileLoadError(false);
+      setTurnstileErrorCode(null);
       return;
     }
 
     let cancelled = false;
+    const handleScriptError = () => {
+      if (!cancelled) {
+        setTurnstileToken('');
+        setTurnstileLoadError(true);
+        setTurnstileErrorCode('SCRIPT_LOAD_FAILED');
+      }
+    };
+
     const renderWidget = () => {
       if (cancelled || !turnstileContainerRef.current || !window.turnstile) return;
       if (turnstileWidgetIdRef.current) {
@@ -284,27 +298,40 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
         }
         turnstileWidgetIdRef.current = null;
       }
+      setTurnstileLoadError(false);
+      setTurnstileErrorCode(null);
       turnstileContainerRef.current.innerHTML = '';
-      turnstileWidgetIdRef.current = window.turnstile.render(turnstileContainerRef.current, {
-        sitekey: turnstileSiteKey,
-        action: 'submit_letter',
-        theme: 'auto',
-        callback: (token: string) => {
-          if (!cancelled) {
-            setTurnstileToken(token);
-            setTurnstileLoadError(false);
-          }
-        },
-        'expired-callback': () => {
-          if (!cancelled) setTurnstileToken('');
-        },
-        'error-callback': () => {
-          if (!cancelled) {
-            setTurnstileToken('');
-            setTurnstileLoadError(true);
-          }
-        },
-      });
+      try {
+        turnstileWidgetIdRef.current = window.turnstile.render(turnstileContainerRef.current, {
+          sitekey: turnstileSiteKey,
+          action: 'submit_letter',
+          theme: 'auto',
+          callback: (token: string) => {
+            if (!cancelled) {
+              setTurnstileToken(token);
+              setTurnstileLoadError(false);
+              setTurnstileErrorCode(null);
+            }
+          },
+          'expired-callback': () => {
+            if (!cancelled) setTurnstileToken('');
+          },
+          'error-callback': (errorCode?: string) => {
+            if (!cancelled) {
+              const normalizedCode = errorCode ? String(errorCode).trim() : 'UNKNOWN';
+              setTurnstileToken('');
+              setTurnstileLoadError(true);
+              setTurnstileErrorCode(normalizedCode || 'UNKNOWN');
+            }
+          },
+        });
+      } catch (err) {
+        if (!cancelled) {
+          setTurnstileToken('');
+          setTurnstileLoadError(true);
+          setTurnstileErrorCode(err instanceof Error && err.message ? err.message : 'RENDER_FAILED');
+        }
+      }
     };
 
     let attachedScript: HTMLScriptElement | null = null;
@@ -317,6 +344,7 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
       if (existingScript) {
         attachedScript = existingScript;
         existingScript.addEventListener('load', renderWidget);
+        existingScript.addEventListener('error', handleScriptError);
       } else {
         const script = document.createElement('script');
         script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
@@ -324,9 +352,7 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
         script.defer = true;
         script.dataset.turnstileScript = 'true';
         script.onload = renderWidget;
-        script.onerror = () => {
-          if (!cancelled) setTurnstileLoadError(true);
-        };
+        script.onerror = handleScriptError;
         document.head.appendChild(script);
       }
     }
@@ -335,6 +361,7 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
       cancelled = true;
       if (attachedScript) {
         attachedScript.removeEventListener('load', renderWidget);
+        attachedScript.removeEventListener('error', handleScriptError);
       }
       if (turnstileWidgetIdRef.current && window.turnstile) {
         try {
@@ -568,7 +595,9 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
                 <div ref={turnstileContainerRef} className="min-h-[65px]" />
                 {turnstileLoadError && (
                   <p className="mt-1.5 text-[11px] text-[#8C2B22] dark:text-[#F4ACA4]">
-                    보안 위젯을 불러오지 못했습니다. 브라우저 차단 확장 프로그램 또는 도메인 설정을 확인해 주세요.
+                    보안 위젯을 불러오지 못했습니다.
+                    {turnstileErrorCode ? ` (오류 코드: ${turnstileErrorCode})` : ''}{' '}
+                    브라우저 차단 확장 프로그램, 사이트 키 또는 도메인 설정을 확인해 주세요.
                   </p>
                 )}
               </div>
