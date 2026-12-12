@@ -316,13 +316,22 @@ export const CafeGuestsLayer: React.FC<CafeGuestsLayerProps> = ({
       }
     };
 
+    const handleMultiTouchStart = (e: TouchEvent) => {
+      if (e.touches.length >= 2 && dragMetaRef.current?.active) {
+        dragMetaRef.current = null;
+        setDraggingGuestId(null);
+      }
+    };
+
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', finishPointer);
     window.addEventListener('pointercancel', finishPointer);
+    window.addEventListener('touchstart', handleMultiTouchStart, {passive: true});
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', finishPointer);
       window.removeEventListener('pointercancel', finishPointer);
+      window.removeEventListener('touchstart', handleMultiTouchStart);
     };
   });
 

@@ -52,7 +52,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A100C]/75 p-4 md:p-6"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#1A100C]/75 p-4 md:p-6"
       onClick={onClose}
       role="dialog"
       aria-modal="true"

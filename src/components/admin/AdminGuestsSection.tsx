@@ -52,10 +52,12 @@ import {
   sanitizeGuestDialogues,
   sanitizeGuestImageUrl,
 } from '../../utils/cafeGuests';
+import {usePanZoomViewport} from '../../hooks/usePanZoomViewport';
 import {isWorkInSeries, resolveEffectiveSeriesCatalog} from '../../utils/workCatalog';
 import {BackgroundLayer} from '../game/layers/BackgroundLayer';
 import {ObjectsLayer} from '../game/layers/ObjectsLayer';
 import {PixelCollectionPickerModal} from './AdminPixelCollectionSection';
+import {AdminStageZoomToolbar} from './AdminStageZoomToolbar';
 import {
   formatSafeErrorMessage,
   type ConfirmDialogState,
@@ -185,6 +187,17 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
     () => guestsDraft.find((g) => g.id === selectedGuestId) ?? null,
     [guestsDraft, selectedGuestId]
   );
+
+  // Viewport zoom & pan for precision placement (local view state only; never alters saved coordinates)
+  const guestStageViewport = usePanZoomViewport({
+    minScale: 1,
+    maxScale: 3.5,
+    zoomStep: 0.25,
+    wheelZoomEnabled: true,
+    dragPanEnabled: true,
+    pinchZoomEnabled: true,
+    externalWorldRef: stageRef,
+  });
 
   // Global drag listeners for the Placement Editor stage
   useEffect(() => {
@@ -779,11 +792,35 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
           </div>
         </div>
 
+        {/* Admin Viewport Zoom Bar (Viewing Zoom Only — Separate from Character Scale) */}
+        <AdminStageZoomToolbar
+          displayZoomPct={guestStageViewport.displayZoomPct}
+          currentScale={guestStageViewport.transform.scale}
+          minScale={guestStageViewport.minScale}
+          maxScale={guestStageViewport.maxScale}
+          selectedLabel={selectedGuest?.name}
+          onZoomIn={guestStageViewport.zoomIn}
+          onZoomOut={guestStageViewport.zoomOut}
+          onResetView={() => guestStageViewport.resetView(1)}
+        />
+
         {/* Live Café Stage Canvas */}
         <div
-          ref={stageRef}
-          className="relative aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] select-none dark:border-[#AC7D55]"
+          ref={guestStageViewport.viewportRef}
+          {...guestStageViewport.viewportEventHandlers}
+          className={`relative aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] select-none dark:border-[#AC7D55] ${
+            guestStageViewport.isZoomed
+              ? guestStageViewport.isPanning
+                ? 'cursor-grabbing touch-none'
+                : 'cursor-grab touch-none'
+              : ''
+          }`}
         >
+          <div
+            ref={stageRef}
+            style={guestStageViewport.worldStyle}
+            className="relative overflow-hidden select-none"
+          >
           <BackgroundLayer
             scene="interior"
             timeOfDay={previewTimeOfDay}
@@ -921,6 +958,7 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
               </p>
             </div>
           )}
+          </div>
         </div>
 
         {/* Selected Guest Fine-Tuning Inspector */}

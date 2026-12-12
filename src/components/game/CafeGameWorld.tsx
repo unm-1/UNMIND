@@ -1,15 +1,27 @@
-import React, {useCallback, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
+  Compass,
   DoorOpen,
   ExternalLink,
+  Maximize2,
   MessageCircle,
+  Minus,
   Moon,
   Pause,
   Play,
+  Plus,
+  RotateCcw,
   Sun,
 } from 'lucide-react';
 import {resolveMouseExpressionSlot} from '../../data/assets';
+import {usePanZoomViewport} from '../../hooks/usePanZoomViewport';
 import {playCuteMouseSqueak, playCuteStepPop} from '../../services/soundEffects';
+import {
+  exitDocumentFullscreen,
+  isDocumentFullscreen,
+  requestElementFullscreen,
+  supportsNativeFullscreen,
+} from '../../utils/cafeViewport';
 import type {
   AdminDefaultTimePreset,
   AssetSlot,
@@ -39,6 +51,7 @@ import {
   PixelSteamingCup,
   PixelTurntable,
 } from '../pixel/PixelSprites';
+import {CafeExploreHud} from './CafeExploreHud';
 import type {MenuBoardTab} from './CafeMenuBoardModal';
 import {BackgroundLayer} from './layers/BackgroundLayer';
 import {CafeDecorLayer} from './layers/CafeDecorLayer';
@@ -126,6 +139,7 @@ interface CafeGameWorldProps {
   isRadioPlaying: boolean;
   weatherEffectsEnabled?: boolean;
   animationsEnabled?: boolean;
+  hasOpenModal?: boolean;
   onEnterCafe: () => void;
   onExitCafe: () => void;
   onOpenModal: (page: PageId, menuTab?: MenuBoardTab) => void;
@@ -152,6 +166,7 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   isRadioPlaying,
   weatherEffectsEnabled = true,
   animationsEnabled = true,
+  hasOpenModal = false,
   onEnterCafe,
   onExitCafe,
   onOpenModal,
@@ -166,11 +181,185 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   const [speechPopupOpen, setSpeechPopupOpen] = useState(false);
   const [dialogueIndex, setDialogueIndex] = useState(0);
 
+  // P5 Exploration & Zoom state (client-local only, zero Firestore writes)
+  const [isExploreMode, setIsExploreMode] = useState(false);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [isTabVisible, setIsTabVisible] = useState<boolean>(() =>
+    typeof document === 'undefined' ? true : document.visibilityState === 'visible'
+  );
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false
+  );
+
   // Mouse Barista position & touch-relocation state
   const [mousePos, setMousePos] = useState<MouseStagePosition>({x: 38, y: 84.5});
   const [mouseFacing, setMouseFacing] = useState<'left' | 'right'>('right');
   const [hasManualMousePos, setHasManualMousePos] = useState(false);
   const [isRelocatingMouse, setIsRelocatingMouse] = useState(false);
+
+  const nativeFullscreenSupported = useMemo(() => supportsNativeFullscreen(), []);
+  const effectiveAnimations = animationsEnabled && isTabVisible && !prefersReducedMotion;
+  const effectiveWeather = weatherEffectsEnabled && isTabVisible && !prefersReducedMotion;
+
+  // Track browser tab visibility & reduced-motion preference
+  useEffect(() => {
+    const handleVisibility = () => {
+      setIsTabVisible(document.visibilityState === 'visible');
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const handleMotionChange = (e: MediaQueryListEvent) => setPrefersReducedMotion(e.matches);
+    mq.addEventListener?.('change', handleMotionChange);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      mq.removeEventListener?.('change', handleMotionChange);
+    };
+  }, []);
+
+  // Track inline zoom state so wheel scroll in normal PC 100% mode stays untouched
+  const [inlineZoomActive, setInlineZoomActive] = useState(false);
+
+  const viewport = usePanZoomViewport({
+    minScale: 1,
+    maxScale: 4.5,
+    zoomStep: 0.25,
+    wheelZoomEnabled: isExploreMode || inlineZoomActive,
+    dragPanEnabled: isExploreMode || inlineZoomActive,
+    pinchZoomEnabled: isExploreMode || inlineZoomActive,
+    gesturesDisabled: isRelocatingMouse,
+    externalWorldRef: stageRef,
+  });
+
+  // Sync inlineZoomActive automatically when user zooms back to 100% in normal mode
+  useEffect(() => {
+    if (!isExploreMode && !viewport.isZoomed && inlineZoomActive) {
+      setInlineZoomActive(false);
+    } else if (!isExploreMode && viewport.isZoomed && !inlineZoomActive) {
+      setInlineZoomActive(true);
+    }
+  }, [isExploreMode, viewport.isZoomed, inlineZoomActive]);
+
+  // Sync native fullscreen events
+  useEffect(() => {
+    const syncFullscreen = () => {
+      setIsNativeFullscreen(isDocumentFullscreen());
+    };
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen as EventListener);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen as EventListener);
+    };
+  }, []);
+
+  // Lock background page scroll cleanly while full-viewport exploration mode is active
+  useEffect(() => {
+    if (!isExploreMode) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isExploreMode]);
+
+  const {
+    fitToViewportHeight,
+    resetView,
+    viewportElementRef: exploreViewportRef,
+    transform: viewportTransform,
+  } = viewport;
+
+  const enterExploreMode = useCallback(
+    (preferFitHeight: boolean = false) => {
+      setIsExploreMode(true);
+      setHoveredTip(null);
+
+      const shouldFitHeight =
+        preferFitHeight ||
+        (typeof window !== 'undefined' &&
+          (window.innerWidth < 768 || window.innerHeight > window.innerWidth * 0.72));
+
+      window.requestAnimationFrame(() => {
+        if (shouldFitHeight) {
+          fitToViewportHeight();
+          window.setTimeout(() => fitToViewportHeight(), 140);
+        } else {
+          resetView(viewportTransform.scale > 1.01 ? viewportTransform.scale : 1);
+        }
+      });
+    },
+    [fitToViewportHeight, resetView, viewportTransform.scale]
+  );
+
+  const exitExploreMode = useCallback(() => {
+    void exitDocumentFullscreen();
+    setIsExploreMode(false);
+    setInlineZoomActive(false);
+    window.requestAnimationFrame(() => {
+      resetView(1);
+    });
+  }, [resetView]);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    if (isDocumentFullscreen()) {
+      await exitDocumentFullscreen();
+      return;
+    }
+    await requestElementFullscreen(exploreViewportRef.current);
+  }, [exploreViewportRef]);
+
+  // Re-fit cleanly when mobile rotates between portrait and landscape during exploration mode
+  useEffect(() => {
+    if (!isExploreMode) return;
+    const handleOrientation = () => {
+      window.setTimeout(() => {
+        if (window.innerWidth < 1024 && window.innerHeight > window.innerWidth * 0.72) {
+          fitToViewportHeight();
+        }
+      }, 220);
+    };
+    window.addEventListener('orientationchange', handleOrientation);
+    return () => window.removeEventListener('orientationchange', handleOrientation);
+  }, [isExploreMode, fitToViewportHeight]);
+
+  // ESC key exits exploration mode only when no modal/speech/relocate overlay is open
+  useEffect(() => {
+    if (!isExploreMode) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (hasOpenModal) return;
+      if (isRelocatingMouse) {
+        setIsRelocatingMouse(false);
+        return;
+      }
+      if (speechPopupOpen) {
+        setSpeechPopupOpen(false);
+        return;
+      }
+      exitExploreMode();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isExploreMode, hasOpenModal, isRelocatingMouse, speechPopupOpen, exitExploreMode]);
+
+  const handleResetExploreOrInline = useCallback(() => {
+    if (
+      isExploreMode &&
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 768 || window.innerHeight > window.innerWidth * 0.72)
+    ) {
+      fitToViewportHeight();
+      return;
+    }
+    resetView(1);
+  }, [isExploreMode, fitToViewportHeight, resetView]);
+
+  const minimapBgSrc =
+    scene === 'exterior' ? assets.cafeExterior?.src : assets.cafeInterior?.src;
 
   const currentDialogue = BARISTA_DIALOGUES[dialogueIndex] ?? BARISTA_DIALOGUES[0];
   const activeMascotSlot = resolveMouseExpressionSlot(assets, currentDialogue.expression);
@@ -389,11 +578,34 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
       {/* Main Layered Game Stage */}
       <div className="mx-auto flex w-full max-w-[1220px] flex-1 flex-col justify-center">
         <div
-          className={`relative mx-auto w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] shadow-xl transition-all duration-300 dark:border-[#AC7D55] ${
-            isEntering ? 'scale-[1.02] opacity-0' : 'scale-100 opacity-100'
-          }`}
+          ref={viewport.viewportRef}
+          {...viewport.viewportEventHandlers}
+          className={
+            isExploreMode
+              ? `fixed inset-0 z-[45] h-[100dvh] w-screen overflow-hidden bg-[#140B08] select-none touch-none ${
+                  viewport.isPanning
+                    ? 'cursor-grabbing'
+                    : viewport.canPan && !isRelocatingMouse
+                      ? 'cursor-grab'
+                      : 'cursor-default'
+                }`
+              : `relative mx-auto aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] shadow-xl transition-opacity duration-300 dark:border-[#AC7D55] ${
+                  isEntering ? 'scale-[1.02] opacity-0' : 'opacity-100'
+                } ${
+                  viewport.isZoomed
+                    ? viewport.isPanning
+                      ? 'cursor-grabbing touch-none'
+                      : 'cursor-grab touch-none'
+                    : ''
+                }`
+          }
         >
-          <div ref={stageRef} className="relative aspect-video w-full select-none">
+          {/* Single Transformed 16:9 World Container: All Layers Share Exact World Coordinates */}
+          <div
+            ref={stageRef}
+            style={viewport.worldStyle}
+            className="relative overflow-hidden select-none"
+          >
             {/* Layer 1: Background & Scenery Layer */}
             <BackgroundLayer
               scene={scene}
@@ -401,8 +613,8 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               season={season}
               brand={brand}
               assets={assets}
-              weatherEffectsEnabled={weatherEffectsEnabled}
-              animationsEnabled={animationsEnabled}
+              weatherEffectsEnabled={effectiveWeather}
+              animationsEnabled={effectiveAnimations}
             />
 
             {/* Layer 2: Furniture & Props Layer */}
@@ -415,7 +627,8 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               navMenuItems={navMenuItems}
               spatialLayout={spatialLayout}
               isRadioPlaying={isRadioPlaying}
-              animationsEnabled={animationsEnabled}
+              animationsEnabled={effectiveAnimations}
+              showLabelsOnMobile={isExploreMode}
               onEnterCafe={handleDoorEnter}
               onOpenModal={onOpenModal}
               onHoverTip={setHoveredTip}
@@ -439,7 +652,7 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               guestDragEnabled={guestDragEnabled}
               timeOfDay={timeOfDay}
               timePreset={timePreset}
-              animationsEnabled={animationsEnabled}
+              animationsEnabled={effectiveAnimations}
               onHoverTip={setHoveredTip}
             />
 
@@ -454,6 +667,7 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               facing={mouseFacing}
               hasManualPos={hasManualMousePos}
               isRelocating={isRelocatingMouse}
+              animationsEnabled={effectiveAnimations}
               onMovePosition={handleMovePosition}
               onBaristaTap={handleBaristaTap}
               onHoverTip={setHoveredTip}
@@ -474,45 +688,161 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
                 <div className="pointer-events-none absolute inset-x-4 bottom-[6%] top-[50%] rounded-sm border-2 border-dashed border-[#F5DFA4]/80 bg-[#F5DFA4]/8" />
               </div>
             )}
+          </div>
 
-            {/* Layer 4: UI Decoration, Live Clock HUD & Speech Popup Layer */}
-            <UiDecorationLayer
+          {/* Layer 4: Crisp 1x UI Decoration, Live Clock HUD & Speech Popup Overlay (outside zoom transform) */}
+          <UiDecorationLayer
+            scene={scene}
+            timeOfDay={timeOfDay}
+            timePreset={timePreset}
+            season={season}
+            brand={brand}
+            assets={assets}
+            expression={currentDialogue.expression}
+            speechPopupOpen={speechPopupOpen}
+            speechText={currentDialogue.line}
+            isRelocatingMouse={isRelocatingMouse}
+            hideTopHud={isExploreMode}
+            onCloseSpeech={() => setSpeechPopupOpen(false)}
+            onNextSpeech={() => {
+              playCuteMouseSqueak();
+              advanceDialogue();
+            }}
+            onStartRelocateMouse={() => {
+              playCuteStepPop();
+              setSpeechPopupOpen(false);
+              setIsRelocatingMouse(true);
+            }}
+            onCancelRelocateMouse={() => setIsRelocatingMouse(false)}
+            onOpenMenu={
+              anyMenuVisible
+                ? () => {
+                    setSpeechPopupOpen(false);
+                    onOpenModal('menu');
+                  }
+                : undefined
+            }
+          />
+
+          {/* Normal Mode PC Stage Floating Zoom & Immersive Explore Trigger */}
+          {!isExploreMode && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="pointer-events-auto absolute bottom-2.5 right-2.5 z-35 hidden items-center gap-1 rounded-xs border border-[#AC7D55] bg-[#241711]/92 p-1 text-[#F8EEDD] shadow-lg md:flex"
+            >
+              {viewport.isZoomed && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => viewport.zoomOut()}
+                    disabled={viewport.transform.scale <= viewport.minScale + 0.01}
+                    className="flex h-7 w-7 items-center justify-center rounded-xs transition-colors hover:bg-[#3A251B] disabled:opacity-35"
+                    aria-label="화면 축소"
+                    title="화면 축소 (-)"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="min-w-[40px] px-1 text-center font-mono-tabular text-[11px] font-bold text-[#F5DFA4]">
+                    {viewport.displayZoomPct}%
+                  </span>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setInlineZoomActive(true);
+                  viewport.zoomIn();
+                }}
+                disabled={viewport.transform.scale >= viewport.maxScale - 0.01}
+                className="flex h-7 items-center gap-1 rounded-xs px-2 text-[11px] font-semibold transition-colors hover:bg-[#3A251B] disabled:opacity-35"
+                aria-label="화면 확대"
+                title="화면 확대 (+)"
+              >
+                <Plus className="h-3.5 w-3.5 text-[#F5DFA4]" />
+                {!viewport.isZoomed && <span>확대</span>}
+              </button>
+              {viewport.isZoomed && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    viewport.resetView(1);
+                    setInlineZoomActive(false);
+                  }}
+                  className="flex h-7 items-center gap-1 border-l border-[#5E4132] px-2 text-[11px] font-semibold text-[#DCC3A3] transition-colors hover:bg-[#3A251B] hover:text-[#F8EEDD]"
+                  aria-label="화면 초기화"
+                  title="100% 초기화"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>초기화</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => enterExploreMode(false)}
+                className="inline-flex h-7 items-center gap-1.5 border-l border-[#5E4132] pl-2.5 pr-2 text-[11px] font-bold text-[#F5DFA4] transition-colors hover:bg-[#3A251B]"
+                aria-label="몰입형 카페 탐색 모드 열기"
+                title="몰입형 탐색 모드 (휠 확대 · 드래그 · 미니맵 · 전체화면)"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                <span>카페 탐색</span>
+              </button>
+            </div>
+          )}
+
+          {/* Full-Viewport Immersive Exploration HUD */}
+          {isExploreMode && (
+            <CafeExploreHud
               scene={scene}
               timeOfDay={timeOfDay}
               timePreset={timePreset}
               season={season}
-              brand={brand}
-              assets={assets}
-              expression={currentDialogue.expression}
-              speechPopupOpen={speechPopupOpen}
-              speechText={currentDialogue.line}
-              isRelocatingMouse={isRelocatingMouse}
-              onCloseSpeech={() => setSpeechPopupOpen(false)}
-              onNextSpeech={() => {
-                playCuteMouseSqueak();
-                advanceDialogue();
-              }}
-              onStartRelocateMouse={() => {
-                playCuteStepPop();
-                setSpeechPopupOpen(false);
-                setIsRelocatingMouse(true);
-              }}
-              onCancelRelocateMouse={() => setIsRelocatingMouse(false)}
-              onOpenMenu={
-                anyMenuVisible
-                  ? () => {
-                      setSpeechPopupOpen(false);
-                      onOpenModal('menu');
-                    }
-                  : undefined
-              }
+              displayZoomPct={viewport.displayZoomPct}
+              minScale={viewport.minScale}
+              maxScale={viewport.maxScale}
+              currentScale={viewport.transform.scale}
+              minimapRect={viewport.minimapRect}
+              minimapBgSrc={minimapBgSrc}
+              nativeFullscreenSupported={nativeFullscreenSupported}
+              isNativeFullscreen={isNativeFullscreen}
+              isRadioPlaying={isRadioPlaying}
+              activeTrack={activeTrack}
+              quickMenuItems={mobileRooms}
+              navMenuItems={navMenuItems}
+              onZoomIn={viewport.zoomIn}
+              onZoomOut={viewport.zoomOut}
+              onResetView={handleResetExploreOrInline}
+              onToggleFullscreen={() => void handleToggleFullscreen()}
+              onExitExplore={exitExploreMode}
+              onJumpToWorldPct={viewport.jumpToWorldPct}
+              onEnterCafe={handleDoorEnter}
+              onExitCafe={onExitCafe}
+              onChangeTimeOfDay={onChangeTimeOfDay}
+              onChangeTimePreset={onChangeTimePreset}
+              onChangeSeason={onChangeSeason}
+              onToggleRadio={onToggleRadio}
+              onOpenModal={onOpenModal}
             />
-          </div>
+          )}
+        </div>
+
+        {/* Mobile Dedicated '카페 탐색하기' Entry Button (Preserves Normal Mobile Screen) */}
+        <div className="mt-2.5 flex items-center gap-2 md:hidden">
+          <button
+            type="button"
+            onClick={() => enterExploreMode(true)}
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-sm border-2 border-[#713D16] bg-[#302019] px-4 py-2 text-xs font-bold text-[#F8EEDD] shadow-sm transition-colors active:bg-[#4A3022] dark:border-[#AC7D55] dark:bg-[#241711]"
+          >
+            <Compass className="h-4 w-4 text-[#F5DFA4]" />
+            <span>카페 탐색하기</span>
+            <span className="font-mono-tabular text-[10px] font-normal text-[#DCC3A3]">
+              (확대·스와이프)
+            </span>
+          </button>
         </div>
 
         {/* Mobile / Small-Tablet Touch Room Dock */}
         {scene === 'interior' ? (
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 md:hidden">
+          <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-3 md:hidden">
             {mobileRooms.map((spot) => (
               <button
                 key={spot.id}

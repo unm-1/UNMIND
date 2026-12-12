@@ -18,6 +18,7 @@ interface MascotLayerProps {
   facing: 'left' | 'right';
   hasManualPos: boolean;
   isRelocating: boolean;
+  animationsEnabled?: boolean;
   onMovePosition: (pos: MouseStagePosition, facing: 'left' | 'right', isManual: boolean) => void;
   onBaristaTap: () => void;
   onHoverTip: (tip: string | null) => void;
@@ -60,6 +61,7 @@ export const MascotLayer: React.FC<MascotLayerProps> = ({
   facing,
   hasManualPos,
   isRelocating,
+  animationsEnabled = true,
   onMovePosition,
   onBaristaTap,
   onHoverTip,
@@ -81,10 +83,11 @@ export const MascotLayer: React.FC<MascotLayerProps> = ({
 
   const activeSlot = resolveMouseExpressionSlot(assets, expression);
 
-  // Automatic gentle counter patrol (pauses once user places/moves the mouse or opens chat)
+  // Automatic gentle counter patrol (pauses once user places/moves the mouse, opens chat, or tab is hidden)
   useEffect(() => {
     if (
       scene !== 'interior' ||
+      !animationsEnabled ||
       speechPopupOpen ||
       isHovered ||
       isDragging ||
@@ -100,6 +103,7 @@ export const MascotLayer: React.FC<MascotLayerProps> = ({
     if (prefersReduced) return;
 
     const moveTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       setStationIndex((prev) => {
         const nextIdx = (prev + 1) % BARISTA_STATIONS.length;
         const nextStation = BARISTA_STATIONS[nextIdx];
@@ -111,7 +115,16 @@ export const MascotLayer: React.FC<MascotLayerProps> = ({
     return () => {
       window.clearInterval(moveTimer);
     };
-  }, [scene, speechPopupOpen, isHovered, isDragging, isRelocating, hasManualPos, onMovePosition]);
+  }, [
+    scene,
+    animationsEnabled,
+    speechPopupOpen,
+    isHovered,
+    isDragging,
+    isRelocating,
+    hasManualPos,
+    onMovePosition,
+  ]);
 
   // Global pointer drag listeners for smooth mouse / touch dragging across the stage
   useEffect(() => {
@@ -163,14 +176,23 @@ export const MascotLayer: React.FC<MascotLayerProps> = ({
       }
     };
 
+    const handleMultiTouchStart = (e: TouchEvent) => {
+      if (e.touches.length >= 2 && dragMetaRef.current?.active) {
+        dragMetaRef.current = null;
+        setIsDragging(false);
+      }
+    };
+
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', finishDrag);
     window.addEventListener('pointercancel', finishDrag);
+    window.addEventListener('touchstart', handleMultiTouchStart, {passive: true});
 
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', finishDrag);
       window.removeEventListener('pointercancel', finishDrag);
+      window.removeEventListener('touchstart', handleMultiTouchStart);
     };
   }, [stageRef, facing, onMovePosition, onBaristaTap, onHoverTip]);
 

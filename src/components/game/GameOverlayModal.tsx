@@ -29,7 +29,7 @@ export const GameOverlayModal: React.FC<GameOverlayModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-end justify-center bg-[#140B08]/75 p-0 sm:items-center sm:p-4 md:p-6"
+      className="fixed inset-0 z-[55] flex items-end justify-center bg-[#140B08]/75 p-0 sm:items-center sm:p-4 md:p-6"
       onClick={onClose}
       role="dialog"
       aria-modal="true"

@@ -525,6 +525,7 @@ export default function App() {
         isRadioPlaying={isRadioPlaying}
         weatherEffectsEnabled={publicData.environment.weatherEffectsEnabled}
         animationsEnabled={publicData.environment.animationsEnabled}
+        hasOpenModal={modalPage !== null || activeSelectedWork !== null}
         onEnterCafe={() => setScene('interior')}
         onExitCafe={() => {
           setModalPage(null);

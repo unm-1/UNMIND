@@ -22,6 +22,7 @@ interface UiDecorationLayerProps {
   speechPopupOpen: boolean;
   speechText: string;
   isRelocatingMouse: boolean;
+  hideTopHud?: boolean;
   onCloseSpeech: () => void;
   onNextSpeech: () => void;
   onStartRelocateMouse: () => void;
@@ -96,6 +97,7 @@ export const UiDecorationLayer: React.FC<UiDecorationLayerProps> = ({
   speechPopupOpen,
   speechText,
   isRelocatingMouse,
+  hideTopHud = false,
   onCloseSpeech,
   onNextSpeech,
   onStartRelocateMouse,
@@ -105,10 +107,19 @@ export const UiDecorationLayer: React.FC<UiDecorationLayerProps> = ({
   const [now, setNow] = useState<Date>(() => new Date());
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       setNow(new Date());
-    }, 1000);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(tick, 1000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') setNow(new Date());
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, []);
 
   const cornerSrc = assets.uiCornerOrnament?.src;
@@ -134,27 +145,31 @@ export const UiDecorationLayer: React.FC<UiDecorationLayerProps> = ({
         </>
       )}
 
-      {/* Left HUD Readout */}
-      <div
-        className={`absolute top-2.5 rounded-xs border border-[#AC7D55] bg-[#2B1B14]/92 px-2.5 py-1 font-pixel text-[10px] text-[#F8EEDD] shadow ${
-          cornerSrc ? 'left-8' : 'left-2.5'
-        }`}
-      >
-        {scene === 'exterior' ? 'EXTERIOR · 입구' : 'INTERIOR · 홀'} · {SEASON_KO[season]} ·{' '}
-        {timePreset ? PRESET_KO[timePreset] : TIME_KO[timeOfDay]}
-      </div>
+      {!hideTopHud && (
+        <>
+          {/* Left HUD Readout */}
+          <div
+            className={`absolute top-2.5 rounded-xs border border-[#AC7D55] bg-[#2B1B14]/92 px-2.5 py-1 font-pixel text-[10px] text-[#F8EEDD] shadow ${
+              cornerSrc ? 'left-8' : 'left-2.5'
+            }`}
+          >
+            {scene === 'exterior' ? 'EXTERIOR · 입구' : 'INTERIOR · 홀'} · {SEASON_KO[season]} ·{' '}
+            {timePreset ? PRESET_KO[timePreset] : TIME_KO[timeOfDay]}
+          </div>
 
-      {/* Right Live Date & Time HUD Readout */}
-      <div
-        aria-live="off"
-        className={`absolute top-2.5 inline-flex items-center gap-1.5 rounded-xs border border-[#AC7D55] bg-[#2B1B14]/92 px-2.5 py-1 font-mono-tabular text-[10px] font-medium text-[#F5DFA4] shadow sm:text-[11px] ${
-          cornerSrc ? 'right-8' : 'right-2.5'
-        }`}
-      >
-        <Clock className="h-3 w-3 shrink-0 text-[#AC7D55]" />
-        <span className="hidden whitespace-nowrap sm:inline">{formattedClock.desktop}</span>
-        <span className="whitespace-nowrap sm:hidden">{formattedClock.compact}</span>
-      </div>
+          {/* Right Live Date & Time HUD Readout */}
+          <div
+            aria-live="off"
+            className={`absolute top-2.5 inline-flex items-center gap-1.5 rounded-xs border border-[#AC7D55] bg-[#2B1B14]/92 px-2.5 py-1 font-mono-tabular text-[10px] font-medium text-[#F5DFA4] shadow sm:text-[11px] ${
+              cornerSrc ? 'right-8' : 'right-2.5'
+            }`}
+          >
+            <Clock className="h-3 w-3 shrink-0 text-[#AC7D55]" />
+            <span className="hidden whitespace-nowrap sm:inline">{formattedClock.desktop}</span>
+            <span className="whitespace-nowrap sm:hidden">{formattedClock.compact}</span>
+          </div>
+        </>
+      )}
 
       {/* Tap-to-Relocate Prompt Bar */}
       {scene === 'interior' && isRelocatingMouse && (

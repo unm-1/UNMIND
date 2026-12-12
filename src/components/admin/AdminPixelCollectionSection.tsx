@@ -46,7 +46,9 @@ import type {
   TimeOfDay,
   WorkItem,
 } from '../../types/cafe';
+import {usePanZoomViewport} from '../../hooks/usePanZoomViewport';
 import {GUEST_TIME_SLOT_OPTIONS} from '../../utils/cafeGuests';
+import {AdminStageZoomToolbar} from './AdminStageZoomToolbar';
 import {
   DEFAULT_EXTERIOR_ZONES,
   DEFAULT_FURNITURE_DEFINITIONS,
@@ -466,6 +468,27 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
   const spatialStageRef = useRef<HTMLDivElement | null>(null);
   const [draggingDecorId, setDraggingDecorId] = useState<string | null>(null);
   const [draggingSpatialId, setDraggingSpatialId] = useState<string | null>(null);
+
+  // Viewport zoom & pan for precision admin placement (local view state only; zero coordinate mutation)
+  const decorStageViewport = usePanZoomViewport({
+    minScale: 1,
+    maxScale: 3.5,
+    zoomStep: 0.25,
+    wheelZoomEnabled: true,
+    dragPanEnabled: true,
+    pinchZoomEnabled: true,
+    externalWorldRef: stageRef,
+  });
+
+  const spatialStageViewport = usePanZoomViewport({
+    minScale: 1,
+    maxScale: 3.5,
+    zoomStep: 0.25,
+    wheelZoomEnabled: true,
+    dragPanEnabled: true,
+    pinchZoomEnabled: true,
+    externalWorldRef: spatialStageRef,
+  });
   const dragMetaRef = useRef<{
     decorId: string;
     pointerId: number;
@@ -1985,11 +2008,35 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
               </div>
             </div>
 
+            {/* Admin Viewport Zoom Bar for Decor Studio */}
+            <AdminStageZoomToolbar
+              displayZoomPct={decorStageViewport.displayZoomPct}
+              currentScale={decorStageViewport.transform.scale}
+              minScale={decorStageViewport.minScale}
+              maxScale={decorStageViewport.maxScale}
+              selectedLabel={selectedDecor?.name}
+              onZoomIn={decorStageViewport.zoomIn}
+              onZoomOut={decorStageViewport.zoomOut}
+              onResetView={() => decorStageViewport.resetView(1)}
+            />
+
             {/* Live Café Stage */}
             <div
-              ref={stageRef}
-              className="relative aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] select-none dark:border-[#AC7D55]"
+              ref={decorStageViewport.viewportRef}
+              {...decorStageViewport.viewportEventHandlers}
+              className={`relative aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] select-none dark:border-[#AC7D55] ${
+                decorStageViewport.isZoomed
+                  ? decorStageViewport.isPanning
+                    ? 'cursor-grabbing touch-none'
+                    : 'cursor-grab touch-none'
+                  : ''
+              }`}
             >
+              <div
+                ref={stageRef}
+                style={decorStageViewport.worldStyle}
+                className="relative overflow-hidden select-none"
+              >
               <BackgroundLayer
                 scene={studioScene}
                 timeOfDay={previewTimeOfDay}
@@ -2081,6 +2128,7 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
                   </p>
                 </div>
               )}
+              </div>
             </div>
 
             {/* Selected Decor Inspector */}
@@ -2738,11 +2786,39 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
               </div>
             </div>
 
+            {/* Admin Viewport Zoom Bar for Spatial Layout Studio */}
+            <AdminStageZoomToolbar
+              displayZoomPct={spatialStageViewport.displayZoomPct}
+              currentScale={spatialStageViewport.transform.scale}
+              minScale={spatialStageViewport.minScale}
+              maxScale={spatialStageViewport.maxScale}
+              selectedLabel={
+                spatialEditTarget === 'furniture'
+                  ? selectedFurniture?.label
+                  : selectedZone?.label
+              }
+              onZoomIn={spatialStageViewport.zoomIn}
+              onZoomOut={spatialStageViewport.zoomOut}
+              onResetView={() => spatialStageViewport.resetView(1)}
+            />
+
             {/* Interactive Spatial Stage */}
             <div
-              ref={spatialStageRef}
-              className="relative aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] select-none dark:border-[#AC7D55]"
+              ref={spatialStageViewport.viewportRef}
+              {...spatialStageViewport.viewportEventHandlers}
+              className={`relative aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] select-none dark:border-[#AC7D55] ${
+                spatialStageViewport.isZoomed
+                  ? spatialStageViewport.isPanning
+                    ? 'cursor-grabbing touch-none'
+                    : 'cursor-grab touch-none'
+                  : ''
+              }`}
             >
+              <div
+                ref={spatialStageRef}
+                style={spatialStageViewport.worldStyle}
+                className="relative overflow-hidden select-none"
+              >
               <BackgroundLayer
                 scene={spatialEditTarget === 'furniture' ? 'interior' : spatialScene}
                 timeOfDay={previewTimeOfDay}
@@ -2926,6 +3002,7 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
                     </button>
                   );
                 })}
+              </div>
             </div>
 
             {/* Inspector + Quick Item List */}

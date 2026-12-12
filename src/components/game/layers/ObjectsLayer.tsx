@@ -37,6 +37,7 @@ interface ObjectsLayerProps {
   isRadioPlaying: boolean;
   animationsEnabled?: boolean;
   hideZones?: boolean;
+  showLabelsOnMobile?: boolean;
   onEnterCafe: () => void;
   onOpenModal: (page: PageId, menuTab?: MenuBoardTab) => void;
   onHoverTip: (tip: string | null) => void;
@@ -58,6 +59,7 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
   isRadioPlaying,
   animationsEnabled = true,
   hideZones = false,
+  showLabelsOnMobile = false,
   onEnterCafe,
   onOpenModal,
   onHoverTip,
@@ -383,7 +385,9 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
                     top: placeBelow ? 'calc(100% + 5px)' : '-10px',
                     transform: placeBelow ? 'translateX(-50%)' : 'translate(-50%, -100%)',
                   }}
-                  className={`pointer-events-none absolute hidden w-max max-w-none shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xs shadow-md transition-transform duration-150 group-hover:-translate-y-0.5 md:inline-flex ${
+                  className={`pointer-events-none absolute w-max max-w-none shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xs shadow-md transition-transform duration-150 group-hover:-translate-y-0.5 ${
+                    showLabelsOnMobile ? 'inline-flex' : 'hidden md:inline-flex'
+                  } ${
                     isMenuBoard
                       ? 'border-2 border-[#D4AA56] bg-[#24160F]/96 px-3.5 py-1.5 text-[#F5DFA4] group-hover:bg-[#713D16] group-hover:text-[#F8EEDD]'
                       : 'border border-[#AC7D55] bg-[#2B1B14]/94 px-2.5 py-1 text-[#F8EEDD] group-hover:border-[#F5DFA4] group-hover:bg-[#713D16]'
@@ -401,9 +405,11 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
                   </span>
                 </span>
 
-                <span className="flex h-5 w-5 items-center justify-center rounded-xs border border-[#F8EEDD] bg-[#713D16]/90 text-[10px] font-bold text-[#F8EEDD] shadow md:hidden">
-                  •
-                </span>
+                {!showLabelsOnMobile && (
+                  <span className="flex h-5 w-5 items-center justify-center rounded-xs border border-[#F8EEDD] bg-[#713D16]/90 text-[10px] font-bold text-[#F8EEDD] shadow md:hidden">
+                    •
+                  </span>
+                )}
               </button>
             </React.Fragment>
           );
