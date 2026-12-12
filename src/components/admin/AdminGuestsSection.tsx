@@ -1,11 +1,15 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Edit3,
   Eye,
   EyeOff,
+  FileText,
   FlipHorizontal2,
   FolderOpen,
   Layers,
@@ -14,9 +18,11 @@ import {
   Plus,
   RotateCcw,
   Save,
+  Search,
   Sparkles,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import {firestoreService, makeSafeDocId} from '../../services/firestoreService';
 import type {
@@ -34,14 +40,19 @@ import type {
 import {
   clampGuestCoordinates,
   clampGuestScale,
+  cloneGuestAsHiddenDuplicate,
   doesGuestMatchTimeSlot,
   GUEST_COORD_BOUNDS,
+  GUEST_DIALOGUE_MAX_LENGTH,
+  GUEST_DIALOGUES_MAX_COUNT,
   GUEST_SCALE_BOUNDS,
   GUEST_TIME_SLOT_OPTIONS,
   isDataOrBase64ImageUrl,
+  parseGuestDialoguesBulk,
   sanitizeGuestDialogues,
   sanitizeGuestImageUrl,
 } from '../../utils/cafeGuests';
+import {isWorkInSeries, resolveEffectiveSeriesCatalog} from '../../utils/workCatalog';
 import {BackgroundLayer} from '../game/layers/BackgroundLayer';
 import {ObjectsLayer} from '../game/layers/ObjectsLayer';
 import {PixelCollectionPickerModal} from './AdminPixelCollectionSection';
@@ -130,8 +141,20 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
   const [editingGuest, setEditingGuest] = useState<CafeGuestCharacter | null>(null);
   const [isNewGuest, setIsNewGuest] = useState(false);
   const [newDialogueText, setNewDialogueText] = useState('');
+  const [bulkDialogueOpen, setBulkDialogueOpen] = useState(false);
+  const [bulkDialogueRaw, setBulkDialogueRaw] = useState('');
+  const [bulkDialogueMode, setBulkDialogueMode] = useState<'append' | 'replace'>('append');
+  const [bulkDialogueSkipDup, setBulkDialogueSkipDup] = useState(true);
   const [pixelPickerOpen, setPixelPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  // Guest list search, visibility filter & grouping
+  const [guestSearchQuery, setGuestSearchQuery] = useState('');
+  const [guestVisibilityFilter, setGuestVisibilityFilter] = useState<'all' | 'visible' | 'hidden'>(
+    'all'
+  );
+  const [guestGroupMode, setGuestGroupMode] = useState<'all' | 'work' | 'series'>('all');
+  const [collapsedGuestGroups, setCollapsedGuestGroups] = useState<Record<string, boolean>>({});
 
   // Stage pointer drag state
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -207,7 +230,8 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
     nextDragEnabled: boolean,
     auditLabel: string,
     rollbackList: CafeGuestCharacter[] = guestsDraft,
-    rollbackDrag: boolean = guestDragEnabled
+    rollbackDrag: boolean = guestDragEnabled,
+    successToastText = 'CAFÉ GUESTS 설정이 저장되었습니다.'
   ) => {
     setSaving(true);
     try {
@@ -218,7 +242,7 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
       });
       setHasStageDraftChanges(false);
       await onReload();
-      onToast('success', 'CAFÉ GUESTS 설정이 저장되었습니다.');
+      onToast('success', successToastText);
       return true;
     } catch (err) {
       // Restore previous valid state cleanly on save failure
@@ -299,7 +323,13 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
     );
   };
 
-  const handleMoveSortOrder = async (index: number, delta: -1 | 1) => {
+  const canReorderGuests =
+    guestGroupMode === 'all' && !guestSearchQuery.trim() && guestVisibilityFilter === 'all';
+
+  const handleMoveSortOrderById = async (guestId: string, delta: -1 | 1) => {
+    if (!canReorderGuests) return;
+    const index = guestsDraft.findIndex((g) => g.id === guestId);
+    if (index < 0) return;
     const targetIdx = index + delta;
     if (targetIdx < 0 || targetIdx >= guestsDraft.length) return;
     const prevList = guestsDraft;
@@ -317,33 +347,64 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
     );
   };
 
+  const resetBulkDialogueForm = () => {
+    setBulkDialogueOpen(false);
+    setBulkDialogueRaw('');
+    setBulkDialogueMode('append');
+    setBulkDialogueSkipDup(true);
+  };
+
   const startNewGuest = () => {
     setIsNewGuest(true);
     setEditingGuest(createBlankGuest(guestsDraft.length + 1));
     setNewDialogueText('');
+    resetBulkDialogueForm();
   };
 
   const startEditGuest = (guest: CafeGuestCharacter) => {
     setIsNewGuest(false);
     setEditingGuest({...guest, dialogues: [...guest.dialogues]});
     setNewDialogueText('');
+    resetBulkDialogueForm();
   };
 
-  const handleDuplicateGuest = (guest: CafeGuestCharacter) => {
-    const nextIndex = guestsDraft.length + 1;
-    const offsetCoords = clampGuestCoordinates(guest.defaultX + 4, guest.defaultY);
-    setIsNewGuest(true);
-    setEditingGuest({
-      ...guest,
-      id: makeSafeDocId('guest'),
-      name: `${guest.name} (복사)`,
-      defaultX: offsetCoords.x,
-      defaultY: offsetCoords.y,
-      layerOrder: Math.min(99, guest.layerOrder + 1),
-      sortOrder: nextIndex,
-      dialogues: [...guest.dialogues],
-    });
-    setNewDialogueText('');
+  const handleDuplicateGuest = async (guest: CafeGuestCharacter) => {
+    if (saving) return;
+    const prevList = guestsDraft;
+    const nextId = makeSafeDocId('guest');
+    const cloned = cloneGuestAsHiddenDuplicate(guest, nextId, prevList.length + 1);
+    const nextList = [...prevList, cloned];
+    setGuestsDraft(nextList);
+
+    const ok = await persistGuestsList(
+      nextList,
+      guestDragEnabled,
+      `손님 캐릭터 복제(기본 비공개): ${guest.name} -> ${cloned.name}`,
+      prevList,
+      guestDragEnabled,
+      `"${guest.name}" 설정을 유지한 채 기본 비공개 상태로 복제 저장했습니다.`
+    );
+    if (ok) {
+      setSelectedGuestId(cloned.id);
+      if (guestVisibilityFilter === 'visible') {
+        setGuestVisibilityFilter('all');
+      }
+      if (guestGroupMode === 'work') {
+        const gKey = cloned.workId ? `work:${cloned.workId}` : 'work:__none__';
+        setCollapsedGuestGroups((prev) => ({...prev, [gKey]: false}));
+      } else if (guestGroupMode === 'series') {
+        const linkedWork = cloned.workId ? workById.get(cloned.workId) : undefined;
+        const matchedSeries = linkedWork
+          ? effectiveSeries.find((s) => isWorkInSeries(linkedWork, s))
+          : undefined;
+        const sKey = matchedSeries
+          ? `series:${matchedSeries.id}`
+          : linkedWork?.seriesName?.trim()
+            ? `series:name:${linkedWork.seriesName.trim().toLowerCase()}`
+            : 'series:__none__';
+        setCollapsedGuestGroups((prev) => ({...prev, [sKey]: false}));
+      }
+    }
   };
 
   const handleDeleteGuest = (guest: CafeGuestCharacter) => {
@@ -442,15 +503,54 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
     if (!editingGuest) return;
     const line = newDialogueText.trim();
     if (!line) return;
-    if (editingGuest.dialogues.length >= 20) {
+    if (line.length > GUEST_DIALOGUE_MAX_LENGTH) {
+      onToast(
+        'error',
+        `대사는 한 줄당 최대 ${GUEST_DIALOGUE_MAX_LENGTH}자까지 입력할 수 있습니다.`
+      );
+      return;
+    }
+    if (editingGuest.dialogues.length >= GUEST_DIALOGUES_MAX_COUNT) {
       onToast('error', '캐릭터별 대사는 최대 20개까지 등록할 수 있습니다.');
       return;
     }
     setEditingGuest({
       ...editingGuest,
-      dialogues: [...editingGuest.dialogues, line.slice(0, 180)],
+      dialogues: [...editingGuest.dialogues, line],
     });
     setNewDialogueText('');
+  };
+
+  const bulkDialoguePreview = useMemo(() => {
+    if (!editingGuest) return null;
+    return parseGuestDialoguesBulk({
+      rawText: bulkDialogueRaw,
+      existingDialogues: editingGuest.dialogues,
+      mode: bulkDialogueMode,
+      skipDuplicates: bulkDialogueSkipDup,
+    });
+  }, [editingGuest, bulkDialogueRaw, bulkDialogueMode, bulkDialogueSkipDup]);
+
+  const handleApplyBulkDialogues = () => {
+    if (!editingGuest || !bulkDialoguePreview) return;
+    if (bulkDialoguePreview.hasErrors) {
+      onToast('error', bulkDialoguePreview.errors[0] ?? '대사 제한을 확인해 주세요.');
+      return;
+    }
+    if (bulkDialoguePreview.keptCount === 0) {
+      onToast('info', '추가할 유효 대사가 없습니다.');
+      return;
+    }
+    setEditingGuest({
+      ...editingGuest,
+      dialogues: bulkDialoguePreview.resultingDialogues,
+    });
+    setBulkDialogueRaw('');
+    setBulkDialogueOpen(false);
+    onToast(
+      'info',
+      `대사 ${bulkDialoguePreview.keptCount}개를 반영했습니다 (총 ${bulkDialoguePreview.resultingCount}/20개). "캐릭터 저장"을 누르면 DB에 저장됩니다.`
+    );
   };
 
   const previewTimeOfDay = presetToTimeOfDay(previewPreset);
@@ -463,11 +563,109 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
       .sort((a, b) => a.layerOrder - b.layerOrder || a.sortOrder - b.sortOrder);
   }, [guestsDraft, showHiddenInEditor, previewPreset, previewTimeOfDay]);
 
+  const workById = useMemo(() => {
+    const map = new Map<string, WorkItem>();
+    works.forEach((w) => map.set(w.id, w));
+    return map;
+  }, [works]);
+
   const workTitleById = useMemo(() => {
     const map = new Map<string, string>();
     works.forEach((w) => map.set(w.id, w.title));
     return map;
   }, [works]);
+
+  const effectiveSeries = useMemo(
+    () => resolveEffectiveSeriesCatalog(works, siteSettings.seriesCatalog),
+    [works, siteSettings.seriesCatalog]
+  );
+
+  const filteredGuests = useMemo(() => {
+    const q = guestSearchQuery.trim().toLowerCase();
+    return guestsDraft.filter((g) => {
+      if (guestVisibilityFilter === 'visible' && !g.isVisible) return false;
+      if (guestVisibilityFilter === 'hidden' && g.isVisible) return false;
+      if (q && !g.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [guestsDraft, guestVisibilityFilter, guestSearchQuery]);
+
+  const groupedGuestSections = useMemo(() => {
+    if (guestGroupMode === 'all') {
+      return [
+        {
+          key: '__all__',
+          label: '전체 캐릭터 목록',
+          sortWeight: 0,
+          guests: filteredGuests,
+        },
+      ];
+    }
+
+    const groups = new Map<
+      string,
+      {key: string; label: string; sortWeight: number; guests: CafeGuestCharacter[]}
+    >();
+
+    filteredGuests.forEach((g) => {
+      let key = '';
+      let label = '';
+      let sortWeight = 0;
+
+      if (guestGroupMode === 'work') {
+        const linkedWork = g.workId ? workById.get(g.workId) : undefined;
+        key = linkedWork ? `work:${linkedWork.id}` : g.workId ? `work:${g.workId}` : 'work:__none__';
+        label = linkedWork
+          ? linkedWork.title
+          : g.workId
+            ? `작품 (${g.workId})`
+            : '연결 작품 미지정';
+        sortWeight = linkedWork ? (linkedWork.sortOrder ?? 0) : g.workId ? 9998 : 9999;
+      } else {
+        const linkedWork = g.workId ? workById.get(g.workId) : undefined;
+        const matchedSeries = linkedWork
+          ? effectiveSeries.find((s) => isWorkInSeries(linkedWork, s))
+          : undefined;
+        if (matchedSeries) {
+          key = `series:${matchedSeries.id}`;
+          label = matchedSeries.name;
+          sortWeight = matchedSeries.sortOrder ?? 0;
+        } else if (linkedWork?.seriesName?.trim()) {
+          const sName = linkedWork.seriesName.trim();
+          key = `series:name:${sName.toLowerCase()}`;
+          label = sName;
+          sortWeight = 9000;
+        } else {
+          key = 'series:__none__';
+          label = '시리즈 미연결 / 단독·미지정';
+          sortWeight = 9999;
+        }
+      }
+
+      if (!groups.has(key)) {
+        groups.set(key, {key, label, sortWeight, guests: []});
+      }
+      groups.get(key)!.guests.push(g);
+    });
+
+    return Array.from(groups.values()).sort((a, b) => {
+      if (a.key.endsWith('__none__')) return 1;
+      if (b.key.endsWith('__none__')) return -1;
+      return a.sortWeight - b.sortWeight || a.label.localeCompare(b.label, 'ko');
+    });
+  }, [filteredGuests, guestGroupMode, workById, effectiveSeries]);
+
+  const handleCollapseAllGuestGroups = () => {
+    const next: Record<string, boolean> = {};
+    groupedGuestSections.forEach((sec) => {
+      if (sec.key !== '__all__') next[sec.key] = true;
+    });
+    setCollapsedGuestGroups(next);
+  };
+
+  const handleExpandAllGuestGroups = () => {
+    setCollapsedGuestGroups({});
+  };
 
   return (
     <div className="space-y-6">
@@ -1190,21 +1388,197 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
                 <MessageSquare className="h-3.5 w-3.5" />
                 <span>클릭 랜덤 대사 ({editingGuest.dialogues.length}/20)</span>
               </span>
-              <label className="flex items-center gap-1.5 font-semibold">
-                <input
-                  type="checkbox"
-                  checked={editingGuest.dialogueEnabled}
-                  onChange={(e) =>
-                    setEditingGuest({
-                      ...editingGuest,
-                      dialogueEnabled: e.target.checked,
-                    })
-                  }
-                  className="accent-[#713D16]"
-                />
-                <span>클릭 대사 말풍선 사용</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setBulkDialogueOpen((prev) => !prev)}
+                  className={`inline-flex items-center gap-1 rounded-xs border px-2.5 py-1 text-[11px] font-semibold ${
+                    bulkDialogueOpen
+                      ? 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                      : 'border-[#713D16] bg-[#F8EEDD] text-[#713D16] dark:border-[#AC7D55] dark:bg-[#1B110C] dark:text-[#F5DFA4]'
+                  }`}
+                >
+                  <FileText className="h-3 w-3" />
+                  <span>{bulkDialogueOpen ? '일괄 등록 닫기' : '여러 줄 일괄 등록'}</span>
+                </button>
+                <label className="flex items-center gap-1.5 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={editingGuest.dialogueEnabled}
+                    onChange={(e) =>
+                      setEditingGuest({
+                        ...editingGuest,
+                        dialogueEnabled: e.target.checked,
+                      })
+                    }
+                    className="accent-[#713D16]"
+                  />
+                  <span>클릭 대사 말풍선 사용</span>
+                </label>
+              </div>
             </div>
+
+            {bulkDialogueOpen && bulkDialoguePreview && (
+              <div className="space-y-3 rounded-xs border border-[#AC7D55] bg-[#F3E6D0] p-3 text-xs dark:border-[#6A4835] dark:bg-[#1B110C]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-bold text-[#713D16] dark:text-[#F5DFA4]">
+                      여러 줄 대사 일괄 등록 (줄바꿈 기준 자동 분리)
+                    </p>
+                    <p className="mt-0.5 text-[11px] opacity-80">
+                      예: <code>❝Benvenuta, bimba.❞(어서 와, 아가.)</code> 처럼 외국어 원문과 번역을 한 줄에 함께 붙여넣으세요. 최대 20개 · 줄당 180자 제한을 초과하면 임의로 잘라내지 않고 오류를 안내합니다.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="inline-flex rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] p-0.5 dark:border-[#4A3226] dark:bg-[#241711]">
+                    <button
+                      type="button"
+                      onClick={() => setBulkDialogueMode('append')}
+                      className={`rounded-xs px-2.5 py-1 text-[11px] font-semibold ${
+                        bulkDialogueMode === 'append'
+                          ? 'bg-[#713D16] text-[#F8EEDD] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                          : 'opacity-80'
+                      }`}
+                    >
+                      기존 대사에 추가
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBulkDialogueMode('replace')}
+                      className={`rounded-xs px-2.5 py-1 text-[11px] font-semibold ${
+                        bulkDialogueMode === 'replace'
+                          ? 'bg-[#713D16] text-[#F8EEDD] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                          : 'opacity-80'
+                      }`}
+                    >
+                      기존 대사 전체 교체
+                    </button>
+                  </div>
+
+                  <label className="flex items-center gap-1.5 text-[11px] font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={bulkDialogueSkipDup}
+                      onChange={(e) => setBulkDialogueSkipDup(e.target.checked)}
+                      className="accent-[#713D16]"
+                    />
+                    <span>중복 대사 자동 제외</span>
+                  </label>
+                </div>
+
+                <textarea
+                  rows={5}
+                  value={bulkDialogueRaw}
+                  onChange={(e) => setBulkDialogueRaw(e.target.value)}
+                  placeholder={`❝Benvenuta, bimba.❞(어서 와, 아가.)\n❝Che piacere vederti.❞(널 보니 반갑군.)\n❝왔어, 애기야?❞`}
+                  className="w-full rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] p-2.5 text-xs leading-relaxed dark:border-[#4A3226] dark:bg-[#241711]"
+                />
+
+                {/* Preview & Validation Summary */}
+                <div className="space-y-2 rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] p-2.5 dark:border-[#4A3226] dark:bg-[#241711]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="font-mono-tabular font-semibold">
+                      입력 {bulkDialoguePreview.items.length}줄
+                      {bulkDialoguePreview.emptyLineCount > 0 &&
+                        ` · 빈 줄 ${bulkDialoguePreview.emptyLineCount}개 제거`}
+                      {bulkDialoguePreview.duplicateCount > 0 &&
+                        ` · 중복 ${bulkDialoguePreview.duplicateCount}개 감지`}
+                    </span>
+                    <span
+                      className={`font-mono-tabular font-bold ${
+                        bulkDialoguePreview.exceedsMaxCount
+                          ? 'text-[#8C2B22] dark:text-[#F4ACA4]'
+                          : 'text-[#566B50] dark:text-[#96B78B]'
+                      }`}
+                    >
+                      현재 {editingGuest.dialogues.length}개 → 적용 후{' '}
+                      {bulkDialoguePreview.resultingCount}/{GUEST_DIALOGUES_MAX_COUNT}개
+                    </span>
+                  </div>
+
+                  {bulkDialoguePreview.errors.length > 0 && (
+                    <div className="space-y-1 rounded-xs border border-[#8C2B22] bg-[#8C2B22]/10 p-2 text-[11px] font-semibold text-[#8C2B22] dark:text-[#F4ACA4]">
+                      {bulkDialoguePreview.errors.map((errText, errIdx) => (
+                        <p key={errIdx} className="flex items-start gap-1.5">
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                          <span>{errText}</span>
+                        </p>
+                      ))}
+                    </div>
+                  )}
+
+                  {bulkDialoguePreview.items.length > 0 && (
+                    <div className="max-h-44 space-y-1 overflow-y-auto pr-1">
+                      {bulkDialoguePreview.items.map((item) => (
+                        <div
+                          key={`${item.lineNumber}-${item.text.slice(0, 12)}`}
+                          className={`flex items-center justify-between gap-2 rounded-xs border px-2 py-1 text-[11px] ${
+                            item.exceedsMaxLength && !item.willSkip
+                              ? 'border-[#8C2B22] bg-[#8C2B22]/10'
+                              : item.willSkip
+                                ? 'border-[#DCC3A3]/70 bg-[#F3E6D0]/50 opacity-60 dark:border-[#4A3226] dark:bg-[#1B110C]/50'
+                                : 'border-[#DCC3A3] bg-[#FBF5EA] dark:border-[#4A3226] dark:bg-[#1B110C]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                            <span className="shrink-0 font-mono-tabular opacity-60">
+                              L{item.lineNumber}
+                            </span>
+                            <span className="truncate">{item.text}</span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {item.duplicateSource === 'existing' && (
+                              <span className="rounded-xs bg-[#AC7D55]/25 px-1.5 py-0.5 text-[10px] font-semibold text-[#713D16] dark:text-[#F5DFA4]">
+                                기존 중복{item.willSkip ? '(제외)' : ''}
+                              </span>
+                            )}
+                            {item.duplicateSource === 'batch' && (
+                              <span className="rounded-xs bg-[#AC7D55]/25 px-1.5 py-0.5 text-[10px] font-semibold text-[#713D16] dark:text-[#F5DFA4]">
+                                입력 내 중복{item.willSkip ? '(제외)' : ''}
+                              </span>
+                            )}
+                            <span
+                              className={`font-mono-tabular text-[10px] ${
+                                item.exceedsMaxLength
+                                  ? 'font-bold text-[#8C2B22] dark:text-[#F4ACA4]'
+                                  : 'opacity-70'
+                              }`}
+                            >
+                              {item.length}/{GUEST_DIALOGUE_MAX_LENGTH}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBulkDialogueRaw('');
+                        setBulkDialogueOpen(false);
+                      }}
+                      className="rounded-xs border border-[#DCC3A3] px-2.5 py-1 text-[11px] dark:border-[#4A3226]"
+                    >
+                      취소
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        bulkDialoguePreview.hasErrors || bulkDialoguePreview.keptCount === 0
+                      }
+                      onClick={handleApplyBulkDialogues}
+                      className="rounded-xs bg-[#713D16] px-3 py-1 text-[11px] font-semibold text-[#F8EEDD] disabled:opacity-45 dark:bg-[#AC7D55] dark:text-[#1A100C]"
+                    >
+                      미리보기 대사 {bulkDialoguePreview.keptCount}개 적용
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="flex gap-2">
               <input
@@ -1253,6 +1627,9 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
                       }}
                       className="flex-1 rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2.5 py-1 dark:border-[#4A3226] dark:bg-[#1B110C]"
                     />
+                    <span className="hidden w-12 shrink-0 text-right font-mono-tabular text-[10px] opacity-60 sm:inline">
+                      {line.length}/180
+                    </span>
                     <button
                       type="button"
                       onClick={() =>
@@ -1274,141 +1651,298 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
         </form>
       )}
 
+      {/* Search, Visibility Filter, Grouping Toolbar */}
+      {guestsDraft.length > 0 && (
+        <div className="space-y-2.5 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3.5 text-xs dark:border-[#4A3226] dark:bg-[#1B110C]">
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
+            <div className="relative md:col-span-5">
+              <Search className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 opacity-60" />
+              <input
+                type="text"
+                value={guestSearchQuery}
+                onChange={(e) => setGuestSearchQuery(e.target.value)}
+                placeholder="캐릭터 이름 검색..."
+                className="w-full rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] py-1.5 pr-8 pl-8 dark:border-[#4A3226] dark:bg-[#241711]"
+              />
+              {guestSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setGuestSearchQuery('')}
+                  aria-label="검색어 지우기"
+                  className="absolute top-2 right-2 opacity-60 hover:opacity-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="md:col-span-3">
+              <select
+                value={guestVisibilityFilter}
+                onChange={(e) =>
+                  setGuestVisibilityFilter(e.target.value as 'all' | 'visible' | 'hidden')
+                }
+                aria-label="캐릭터 공개 상태 필터"
+                className="w-full rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1.5 font-semibold dark:border-[#4A3226] dark:bg-[#241711]"
+              >
+                <option value="all">공개 상태 전체 ({guestsDraft.length}명)</option>
+                <option value="visible">
+                  공개 중만 ({guestsDraft.filter((g) => g.isVisible).length}명)
+                </option>
+                <option value="hidden">
+                  비공개만 ({guestsDraft.filter((g) => !g.isVisible).length}명)
+                </option>
+              </select>
+            </div>
+
+            <div className="md:col-span-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={guestGroupMode}
+                  onChange={(e) =>
+                    setGuestGroupMode(e.target.value as 'all' | 'work' | 'series')
+                  }
+                  aria-label="캐릭터 목록 그룹화 기준"
+                  className="min-w-0 flex-1 rounded-xs border border-[#713D16] bg-[#F3E6D0] px-2.5 py-1.5 font-bold text-[#713D16] dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F5DFA4]"
+                >
+                  <option value="all">전체 목록 (순서 편집)</option>
+                  <option value="work">작품별 그룹 보기</option>
+                  <option value="series">시리즈별 그룹 보기</option>
+                </select>
+                {guestGroupMode !== 'all' && groupedGuestSections.length > 0 && (
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={handleExpandAllGuestGroups}
+                      className="rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2 py-1.5 text-[11px] font-semibold dark:border-[#4A3226] dark:bg-[#241711]"
+                    >
+                      전체 펼치기
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCollapseAllGuestGroups}
+                      className="rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2 py-1.5 text-[11px] font-semibold dark:border-[#4A3226] dark:bg-[#241711]"
+                    >
+                      전체 접기
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {!canReorderGuests && (
+            <p className="text-[11px] opacity-70">
+              필터링 또는 그룹 보기 상태입니다. 목록 순서(↑/↓) 변경은 &quot;전체 목록&quot; 및 필터 해제 상태에서 사용할 수 있습니다. (현재 표시 {filteredGuests.length}/{guestsDraft.length}명)
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Registered Guest List */}
-      <div className="space-y-2">
+      <div className="space-y-3">
         {guestsDraft.length === 0 ? (
           <div className="rounded-sm border border-dashed border-[#DCC3A3] bg-[#F8EEDD] p-8 text-center text-xs text-[#302019]/75 dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3]/75">
             <Users className="mx-auto mb-2 h-6 w-6 text-[#713D16] dark:text-[#AC7D55]" />
             <p className="font-semibold">등록된 카페 손님 캐릭터가 없습니다.</p>
             <p className="mt-1">상단의 &quot;새 손님 등록&quot; 버튼을 눌러 첫 캐릭터를 배치해 보세요.</p>
           </div>
+        ) : filteredGuests.length === 0 ? (
+          <div className="rounded-sm border border-dashed border-[#DCC3A3] bg-[#F8EEDD] p-8 text-center text-xs text-[#302019]/75 dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3]/75">
+            <Search className="mx-auto mb-2 h-6 w-6 text-[#713D16] dark:text-[#AC7D55]" />
+            <p className="font-semibold">검색·필터 조건에 일치하는 캐릭터가 없습니다.</p>
+            <button
+              type="button"
+              onClick={() => {
+                setGuestSearchQuery('');
+                setGuestVisibilityFilter('all');
+              }}
+              className="mt-2 rounded-xs border border-[#713D16] px-3 py-1 text-[11px] font-semibold text-[#713D16] dark:border-[#AC7D55] dark:text-[#F5DFA4]"
+            >
+              필터 초기화
+            </button>
+          </div>
         ) : (
-          guestsDraft.map((g, idx) => {
-            const linkedWorkTitle = g.workId ? workTitleById.get(g.workId) : undefined;
-            const slotMeta =
-              GUEST_TIME_SLOT_OPTIONS.find((opt) => opt.value === g.timeSlot) ??
-              GUEST_TIME_SLOT_OPTIONS[0];
+          groupedGuestSections.map((group) => {
+            const isCollapsed = guestGroupMode !== 'all' && Boolean(collapsedGuestGroups[group.key]);
+            const publicCount = group.guests.filter((item) => item.isVisible).length;
+            const privateCount = group.guests.length - publicCount;
             return (
-              <div
-                key={g.id}
-                className={`flex flex-wrap items-center justify-between gap-3 rounded-sm border p-3 text-xs ${
-                  selectedGuestId === g.id
-                    ? 'border-[#713D16] bg-[#F3E6D0] dark:border-[#AC7D55] dark:bg-[#241711]'
-                    : 'border-[#DCC3A3] bg-[#F8EEDD] dark:border-[#4A3226] dark:bg-[#1B110C]'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => setSelectedGuestId(g.id)}
-                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                >
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] dark:border-[#4A3226] dark:bg-[#1B110C]">
-                    {g.imageUrl ? (
-                      <img
-                        src={g.imageUrl}
-                        alt={g.name}
-                        referrerPolicy="no-referrer"
-                        style={{transform: g.flipX ? 'scaleX(-1)' : undefined}}
-                        className="pixel-art h-full w-full object-contain"
-                      />
-                    ) : (
-                      <span className="text-[10px] opacity-50">NO IMG</span>
-                    )}
-                  </div>
+              <section key={group.key} className="space-y-2">
+                {guestGroupMode !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedGuestGroups((prev) => ({
+                        ...prev,
+                        [group.key]: !prev[group.key],
+                      }))
+                    }
+                    className="flex w-full items-center justify-between gap-2 rounded-sm border border-[#DCC3A3] bg-[#F3E6D0] px-3.5 py-2 text-left text-xs font-bold dark:border-[#4A3226] dark:bg-[#241711]"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      {isCollapsed ? (
+                        <ChevronRight className="h-4 w-4 text-[#713D16] dark:text-[#AC7D55]" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 text-[#713D16] dark:text-[#AC7D55]" />
+                      )}
+                      <span>{group.label}</span>
+                    </span>
+                    <span className="font-mono-tabular text-[11px] opacity-75">
+                      {group.guests.length}명 (공개 {publicCount} · 비공개 {privateCount})
+                    </span>
+                  </button>
+                )}
 
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono-tabular font-bold text-[#713D16] dark:text-[#AC7D55]">
-                        #{idx + 1} · L{g.layerOrder}
-                      </span>
-                      <span className="font-bold text-[#302019] dark:text-[#F8EEDD]">
-                        {g.name}
-                      </span>
-                      {!g.isVisible && (
-                        <span className="rounded-xs bg-[#8C2B22] px-1.5 py-0.5 text-[10px] font-semibold text-[#F8EEDD]">
-                          비공개
-                        </span>
-                      )}
-                      <span className="rounded-xs border border-[#DCC3A3] px-1.5 py-0.5 text-[10px] dark:border-[#4A3226]">
-                        {slotMeta.shortLabel}
-                      </span>
-                      {g.isRandomSpawn && (
-                        <span className="rounded-xs border border-[#AC7D55] px-1.5 py-0.5 text-[10px] text-[#713D16] dark:text-[#F5DFA4]">
-                          랜덤 {g.spawnProbability}%
-                        </span>
-                      )}
-                      {g.movementEnabled && (
-                        <span className="rounded-xs border border-[#566B50] px-1.5 py-0.5 text-[10px] text-[#566B50] dark:text-[#96B78B]">
-                          이동 ±{g.moveRange}%
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 truncate text-[11px] opacity-75">
-                      위치 ({g.defaultX}%, {g.defaultY}%) · 배율 {g.scale.toFixed(2)}x · 대사{' '}
-                      {g.dialogueEnabled ? `${g.dialogues.length}개` : 'OFF'}
-                      {linkedWorkTitle ? ` · 작품: ${linkedWorkTitle}` : ''}
-                    </p>
-                  </div>
-                </button>
+                {!isCollapsed && (
+                  <div className="space-y-2">
+                    {group.guests.map((g, idx) => {
+                      const linkedWorkTitle = g.workId ? workTitleById.get(g.workId) : undefined;
+                      const slotMeta =
+                        GUEST_TIME_SLOT_OPTIONS.find((opt) => opt.value === g.timeSlot) ??
+                        GUEST_TIME_SLOT_OPTIONS[0];
+                      return (
+                        <div
+                          key={g.id}
+                          className={`flex flex-wrap items-center justify-between gap-3 rounded-sm border p-3 text-xs ${
+                            selectedGuestId === g.id
+                              ? 'border-[#713D16] bg-[#F3E6D0] dark:border-[#AC7D55] dark:bg-[#241711]'
+                              : 'border-[#DCC3A3] bg-[#F8EEDD] dark:border-[#4A3226] dark:bg-[#1B110C]'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setSelectedGuestId(g.id)}
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                          >
+                            <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] dark:border-[#4A3226] dark:bg-[#1B110C]">
+                              {g.imageUrl ? (
+                                <img
+                                  src={g.imageUrl}
+                                  alt={g.name}
+                                  referrerPolicy="no-referrer"
+                                  style={{transform: g.flipX ? 'scaleX(-1)' : undefined}}
+                                  className="pixel-art h-full w-full object-contain"
+                                />
+                              ) : (
+                                <span className="text-[10px] opacity-50">NO IMG</span>
+                              )}
+                            </div>
 
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={saving || idx === 0}
-                    onClick={() => void handleMoveSortOrder(idx, -1)}
-                    className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
-                    title="위로"
-                  >
-                    <ArrowUp className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={saving || idx === guestsDraft.length - 1}
-                    onClick={() => void handleMoveSortOrder(idx, 1)}
-                    className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
-                    title="아래로"
-                  >
-                    <ArrowDown className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => void handleToggleGuestVisibility(g)}
-                    className="rounded-xs border border-[#DCC3A3] p-1.5 dark:border-[#4A3226]"
-                    title={g.isVisible ? '등장 OFF' : '등장 ON'}
-                  >
-                    {g.isVisible ? (
-                      <Eye className="h-3.5 w-3.5 text-[#566B50]" />
-                    ) : (
-                      <EyeOff className="h-3.5 w-3.5 text-[#8C2B22]" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDuplicateGuest(g)}
-                    className="rounded-xs border border-[#DCC3A3] p-1.5 dark:border-[#4A3226]"
-                    title="캐릭터 복제"
-                  >
-                    <Copy className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => startEditGuest(g)}
-                    className="inline-flex items-center gap-1 rounded-xs border border-[#713D16] px-2.5 py-1 font-semibold text-[#713D16] dark:border-[#AC7D55] dark:text-[#F5DFA4]"
-                  >
-                    <Edit3 className="h-3 w-3" />
-                    <span>수정</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteGuest(g)}
-                    className="rounded-xs border border-[#8C2B22]/50 p-1.5 text-[#8C2B22] dark:text-[#F4ACA4]"
-                    title="삭제"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono-tabular font-bold text-[#713D16] dark:text-[#AC7D55]">
+                                  #{g.sortOrder || idx + 1} · L{g.layerOrder}
+                                </span>
+                                <span className="font-bold text-[#302019] dark:text-[#F8EEDD]">
+                                  {g.name}
+                                </span>
+                                {!g.isVisible && (
+                                  <span className="rounded-xs bg-[#8C2B22] px-1.5 py-0.5 text-[10px] font-semibold text-[#F8EEDD]">
+                                    비공개
+                                  </span>
+                                )}
+                                <span className="rounded-xs border border-[#DCC3A3] px-1.5 py-0.5 text-[10px] dark:border-[#4A3226]">
+                                  {slotMeta.shortLabel}
+                                </span>
+                                {g.isRandomSpawn && (
+                                  <span className="rounded-xs border border-[#AC7D55] px-1.5 py-0.5 text-[10px] text-[#713D16] dark:text-[#F5DFA4]">
+                                    랜덤 {g.spawnProbability}%
+                                  </span>
+                                )}
+                                {g.movementEnabled && (
+                                  <span className="rounded-xs border border-[#566B50] px-1.5 py-0.5 text-[10px] text-[#566B50] dark:text-[#96B78B]">
+                                    이동 ±{g.moveRange}%
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-0.5 truncate text-[11px] opacity-75">
+                                위치 ({g.defaultX}%, {g.defaultY}%) · 배율 {g.scale.toFixed(2)}x · 대사{' '}
+                                {g.dialogueEnabled ? `${g.dialogues.length}개` : 'OFF'}
+                                {linkedWorkTitle ? ` · 작품: ${linkedWorkTitle}` : ''}
+                              </p>
+                            </div>
+                          </button>
+
+                          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                            {canReorderGuests && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={saving || idx === 0}
+                                  onClick={() => void handleMoveSortOrderById(g.id, -1)}
+                                  className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
+                                  title="위로"
+                                >
+                                  <ArrowUp className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={saving || idx === guestsDraft.length - 1}
+                                  onClick={() => void handleMoveSortOrderById(g.id, 1)}
+                                  className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
+                                  title="아래로"
+                                >
+                                  <ArrowDown className="h-3.5 w-3.5" />
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => void handleToggleGuestVisibility(g)}
+                              className={`inline-flex items-center gap-1 rounded-xs border px-2 py-1 text-[11px] font-semibold ${
+                                g.isVisible
+                                  ? 'border-[#566B50]/60 text-[#566B50] dark:text-[#96B78B]'
+                                  : 'border-[#8C2B22]/60 text-[#8C2B22] dark:text-[#F4ACA4]'
+                              }`}
+                              title={g.isVisible ? '클릭하여 비공개로 전환' : '클릭하여 공개로 전환'}
+                            >
+                              {g.isVisible ? (
+                                <>
+                                  <Eye className="h-3.5 w-3.5" />
+                                  <span>공개</span>
+                                </>
+                              ) : (
+                                <>
+                                  <EyeOff className="h-3.5 w-3.5" />
+                                  <span>비공개</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => void handleDuplicateGuest(g)}
+                              className="inline-flex items-center gap-1 rounded-xs border border-[#DCC3A3] px-2 py-1 text-[11px] font-semibold disabled:opacity-45 dark:border-[#4A3226]"
+                              title="설정 그대로 비공개 상태로 복제 저장"
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                              <span>복제</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => startEditGuest(g)}
+                              className="inline-flex items-center gap-1 rounded-xs border border-[#713D16] px-2.5 py-1 font-semibold text-[#713D16] dark:border-[#AC7D55] dark:text-[#F5DFA4]"
+                            >
+                              <Edit3 className="h-3 w-3" />
+                              <span>수정</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteGuest(g)}
+                              className="rounded-xs border border-[#8C2B22]/50 p-1.5 text-[#8C2B22] dark:text-[#F4ACA4]"
+                              title="삭제"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
             );
           })
         )}

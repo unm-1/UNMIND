@@ -218,3 +218,148 @@ export function evaluateGuestRandomSpawn(
   const roll = sessionRolls[guest.id] ?? 0;
   return roll * 100 < prob;
 }
+
+export const GUEST_DIALOGUES_MAX_COUNT = 20;
+export const GUEST_DIALOGUE_MAX_LENGTH = 180;
+
+export interface ParsedBulkDialogueItem {
+  lineNumber: number;
+  text: string;
+  length: number;
+  exceedsMaxLength: boolean;
+  duplicateSource: 'existing' | 'batch' | null;
+  willSkip: boolean;
+}
+
+export interface BulkDialogueParseResult {
+  items: ParsedBulkDialogueItem[];
+  emptyLineCount: number;
+  keptCount: number;
+  duplicateCount: number;
+  skippedDuplicateCount: number;
+  tooLongItems: ParsedBulkDialogueItem[];
+  resultingDialogues: string[];
+  resultingCount: number;
+  exceedsMaxCount: boolean;
+  errors: string[];
+  hasErrors: boolean;
+}
+
+/**
+ * Strips unsafe control chars and angle brackets without truncating length,
+ * preserving quotes and translations such as `❝Benvenuta, bimba.❞(어서 와, 아가.)`.
+ */
+export function cleanDialogueLineWithoutTruncation(raw: string): string {
+  return String(raw ?? '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/[<>]/g, '')
+    .trim();
+}
+
+export function parseGuestDialoguesBulk(params: {
+  rawText: string;
+  existingDialogues: string[];
+  mode: 'append' | 'replace';
+  skipDuplicates: boolean;
+}): BulkDialogueParseResult {
+  const {rawText, existingDialogues, mode, skipDuplicates} = params;
+  const rawLines = rawText.replace(/\r\n?/g, '\n').split('\n');
+
+  const existingSet = new Set(
+    mode === 'append'
+      ? existingDialogues.map((line) => line.trim()).filter(Boolean)
+      : []
+  );
+  const seenInBatch = new Set<string>();
+
+  let emptyLineCount = 0;
+  const items: ParsedBulkDialogueItem[] = [];
+
+  rawLines.forEach((rawLine, idx) => {
+    const cleaned = cleanDialogueLineWithoutTruncation(rawLine);
+    if (!cleaned) {
+      emptyLineCount += 1;
+      return;
+    }
+
+    const duplicateSource: 'existing' | 'batch' | null = existingSet.has(cleaned)
+      ? 'existing'
+      : seenInBatch.has(cleaned)
+        ? 'batch'
+        : null;
+    seenInBatch.add(cleaned);
+
+    const willSkip = Boolean(skipDuplicates && duplicateSource !== null);
+    const length = cleaned.length;
+    const exceedsMaxLength = length > GUEST_DIALOGUE_MAX_LENGTH;
+
+    items.push({
+      lineNumber: idx + 1,
+      text: cleaned,
+      length,
+      exceedsMaxLength,
+      duplicateSource,
+      willSkip,
+    });
+  });
+
+  const keptItems = items.filter((it) => !it.willSkip);
+  const duplicateCount = items.filter((it) => it.duplicateSource !== null).length;
+  const skippedDuplicateCount = items.filter((it) => it.willSkip).length;
+  const tooLongItems = keptItems.filter((it) => it.exceedsMaxLength);
+
+  const baseList = mode === 'append' ? existingDialogues : [];
+  const resultingDialogues = [...baseList, ...keptItems.map((it) => it.text)];
+  const resultingCount = resultingDialogues.length;
+  const exceedsMaxCount = resultingCount > GUEST_DIALOGUES_MAX_COUNT;
+
+  const errors: string[] = [];
+  if (tooLongItems.length > 0) {
+    const preview = tooLongItems
+      .slice(0, 3)
+      .map((it) => `${it.lineNumber}줄(${it.length}자)`)
+      .join(', ');
+    errors.push(
+      `대사별 ${GUEST_DIALOGUE_MAX_LENGTH}자 제한을 초과한 줄이 ${tooLongItems.length}개 있습니다 [${preview}]. 임의로 잘라내지 않으므로 글자 수를 조정한 뒤 다시 적용해 주세요.`
+    );
+  }
+  if (exceedsMaxCount) {
+    errors.push(
+      `적용 후 대사가 ${resultingCount}개가 되어 최대 ${GUEST_DIALOGUES_MAX_COUNT}개 제한을 초과합니다. 임의로 삭제하지 않으므로 줄 수를 줄이거나 '기존 대사 전체 교체'를 선택해 주세요.`
+    );
+  }
+
+  return {
+    items,
+    emptyLineCount,
+    keptCount: keptItems.length,
+    duplicateCount,
+    skippedDuplicateCount,
+    tooLongItems,
+    resultingDialogues,
+    resultingCount,
+    exceedsMaxCount,
+    errors,
+    hasErrors: errors.length > 0,
+  };
+}
+
+export function cloneGuestAsHiddenDuplicate(
+  source: CafeGuestCharacter,
+  nextId: string,
+  nextSortOrder: number
+): CafeGuestCharacter {
+  const [cleanSource] = sanitizeCafeGuests([source]);
+  const base = cleanSource ?? source;
+  const duplicateName = sanitizeCatalogText(`${base.name} (복제)`, 80) || `${base.name} (복제)`;
+  return sanitizeFirestoreValue({
+    ...base,
+    id: nextId,
+    name: duplicateName,
+    isVisible: false,
+    sortOrder: nextSortOrder,
+    dialogues: [...base.dialogues],
+  });
+}
+

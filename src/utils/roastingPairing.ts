@@ -431,3 +431,425 @@ export function resolveWorkPairing(
     hasAnyContent,
   };
 }
+
+export const PAIRING_MENU_MAX_ITEMS = 120;
+
+export function parsePairingCategoryInput(raw: unknown): PairingMenuCategory | null {
+  const val = String(raw ?? '')
+    .trim()
+    .toLowerCase();
+  if (!val) return null;
+  if (val === 'coffee' || val === '커피') return 'coffee';
+  if (
+    val === 'tea' ||
+    val === '차' ||
+    val === '차 (tea)' ||
+    val === '차(tea)' ||
+    val === '홍차' ||
+    val === '녹차'
+  ) {
+    return 'tea';
+  }
+  if (
+    val === 'non_coffee' ||
+    val === 'non-coffee' ||
+    val === 'non coffee' ||
+    val === 'noncoffee' ||
+    val === '논커피' ||
+    val === '논커피 음료' ||
+    val === '음료'
+  ) {
+    return 'non_coffee';
+  }
+  if (val === 'dessert' || val === '디저트') return 'dessert';
+  return null;
+}
+
+export function parsePairingPublicFlag(raw: unknown): boolean | null {
+  if (raw === undefined || raw === null) return true;
+  if (typeof raw === 'boolean') return raw;
+  const val = String(raw).trim().toLowerCase();
+  if (!val) return true;
+  if (
+    val === 'true' ||
+    val === 'y' ||
+    val === 'yes' ||
+    val === '1' ||
+    val === 'on' ||
+    val === '공개' ||
+    val === 'public' ||
+    val === 'o'
+  ) {
+    return true;
+  }
+  if (
+    val === 'false' ||
+    val === 'n' ||
+    val === 'no' ||
+    val === '0' ||
+    val === 'off' ||
+    val === '비공개' ||
+    val === '숨김' ||
+    val === 'private' ||
+    val === 'x'
+  ) {
+    return false;
+  }
+  return null;
+}
+
+export function makePairingLookupKey(name: string, category: PairingMenuCategory): string {
+  return `${category}::${name.trim().toLowerCase()}`;
+}
+
+export type PairingBulkRowStatus = 'new' | 'duplicate_existing' | 'duplicate_batch' | 'error';
+
+export interface ParsedPairingBulkRow {
+  rowKey: string;
+  rowNumber: number;
+  name: string;
+  englishName: string;
+  category: PairingMenuCategory | null;
+  rawCategory: string;
+  description: string;
+  imageUrl: string;
+  isPublic: boolean;
+  status: PairingBulkRowStatus;
+  matchedExistingId?: string;
+  errors: string[];
+}
+
+export interface PairingBulkParseResult {
+  format: 'json' | 'tsv' | null;
+  rows: ParsedPairingBulkRow[];
+  parseError?: string;
+}
+
+function isBulkHeaderRow(cols: string[]): boolean {
+  const c0 = (cols[0] ?? '').trim().toLowerCase();
+  const c2 = (cols[2] ?? '').trim().toLowerCase();
+  return (
+    (c0 === '메뉴명' || c0 === 'name' || c0 === '메뉴이름') &&
+    (c2 === '분류' || c2 === 'category' || c2 === '카테고리')
+  );
+}
+
+function evaluateParsedBulkRow(params: {
+  rowNumber: number;
+  rawName: unknown;
+  rawEnglishName: unknown;
+  rawCategory: unknown;
+  rawDescription: unknown;
+  rawImageUrl: unknown;
+  rawIsPublic: unknown;
+  existingByKey: Map<string, PairingMenuItem>;
+  seenInBatch: Set<string>;
+}): ParsedPairingBulkRow {
+  const errors: string[] = [];
+  const rawNameStr = String(params.rawName ?? '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/[<>]/g, '')
+    .trim();
+  const rawEngStr = String(params.rawEnglishName ?? '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/[<>]/g, '')
+    .trim();
+  const rawDescStr = String(params.rawDescription ?? '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/[<>]/g, '')
+    .trim();
+  const rawCatStr = String(params.rawCategory ?? '').trim();
+  const rawImgStr = String(params.rawImageUrl ?? '').trim();
+
+  if (!rawNameStr) {
+    errors.push('메뉴명이 비어 있습니다.');
+  } else if (rawNameStr.length > 80) {
+    errors.push(`메뉴명이 80자를 초과했습니다 (${rawNameStr.length}자).`);
+  }
+  if (rawEngStr.length > 80) {
+    errors.push(`영문명이 80자를 초과했습니다 (${rawEngStr.length}자).`);
+  }
+  if (rawDescStr.length > 300) {
+    errors.push(`설명이 300자를 초과했습니다 (${rawDescStr.length}자).`);
+  }
+
+  const parsedCategory = parsePairingCategoryInput(rawCatStr);
+  if (!parsedCategory) {
+    errors.push(
+      `분류("${rawCatStr || '빈 값'}")가 올바르지 않습니다 (커피/차/논커피/디저트 또는 coffee/tea/non_coffee/dessert).`
+    );
+  }
+
+  let safeImageUrl = '';
+  if (rawImgStr) {
+    if (/^(data|blob):/i.test(rawImgStr) || /;base64,/i.test(rawImgStr)) {
+      errors.push('Base64(data:) 이미지는 저장할 수 없습니다.');
+    } else {
+      safeImageUrl = sanitizeCatalogUrl(rawImgStr);
+      if (!safeImageUrl) {
+        errors.push('이미지 URL은 https://, http:// 또는 / 경로만 허용됩니다.');
+      }
+    }
+  }
+
+  const parsedPublic = parsePairingPublicFlag(params.rawIsPublic);
+  if (parsedPublic === null) {
+    errors.push(`공개 여부("${String(params.rawIsPublic)}")를 해석할 수 없습니다 (true/false/공개/비공개).`);
+  }
+
+  let status: PairingBulkRowStatus = errors.length > 0 ? 'error' : 'new';
+  let matchedExistingId: string | undefined;
+
+  if (errors.length === 0 && parsedCategory) {
+    const key = makePairingLookupKey(rawNameStr, parsedCategory);
+    const existingMatch = params.existingByKey.get(key);
+    if (params.seenInBatch.has(key)) {
+      status = 'duplicate_batch';
+    } else {
+      params.seenInBatch.add(key);
+      if (existingMatch) {
+        status = 'duplicate_existing';
+        matchedExistingId = existingMatch.id;
+      }
+    }
+  }
+
+  return {
+    rowKey: `bulk-row-${params.rowNumber}`,
+    rowNumber: params.rowNumber,
+    name: sanitizeCatalogText(rawNameStr, 80),
+    englishName: sanitizeCatalogText(rawEngStr, 80),
+    category: parsedCategory,
+    rawCategory: rawCatStr,
+    description: sanitizeCatalogText(rawDescStr, 300),
+    imageUrl: safeImageUrl,
+    isPublic: parsedPublic ?? true,
+    status,
+    ...(matchedExistingId ? {matchedExistingId} : {}),
+    errors,
+  };
+}
+
+export function parsePairingMenuBulkInput(
+  rawText: string,
+  existingCatalog: PairingMenuItem[]
+): PairingBulkParseResult {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return {format: null, rows: []};
+  }
+
+  const existingByKey = new Map<string, PairingMenuItem>();
+  existingCatalog.forEach((item) => {
+    existingByKey.set(makePairingLookupKey(item.name, item.category), item);
+  });
+  const seenInBatch = new Set<string>();
+
+  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      let list: unknown[] | null = null;
+      if (Array.isArray(parsed)) {
+        list = parsed;
+      } else if (parsed && typeof parsed === 'object') {
+        const obj = parsed as Record<string, unknown>;
+        if (Array.isArray(obj.items)) list = obj.items;
+        else if (Array.isArray(obj.pairingMenuCatalog)) list = obj.pairingMenuCatalog;
+      }
+      if (!list) {
+        return {
+          format: 'json',
+          rows: [],
+          parseError: 'JSON은 메뉴 객체 배열([...]) 또는 { items: [...] } 형식이어야 합니다.',
+        };
+      }
+      const rows = list.map((rawItem, idx) => {
+        if (!rawItem || typeof rawItem !== 'object') {
+          return {
+            rowKey: `bulk-row-${idx + 1}`,
+            rowNumber: idx + 1,
+            name: '',
+            englishName: '',
+            category: null,
+            rawCategory: '',
+            description: '',
+            imageUrl: '',
+            isPublic: true,
+            status: 'error' as const,
+            errors: ['객체 형식이 아닙니다.'],
+          };
+        }
+        const rec = rawItem as Record<string, unknown>;
+        return evaluateParsedBulkRow({
+          rowNumber: idx + 1,
+          rawName: rec.name ?? rec['메뉴명'],
+          rawEnglishName: rec.englishName ?? rec['영문명'],
+          rawCategory: rec.category ?? rec['분류'],
+          rawDescription: rec.description ?? rec['설명'],
+          rawImageUrl: rec.imageUrl ?? rec['이미지 URL'] ?? rec['이미지URL'],
+          rawIsPublic: rec.isPublic ?? rec['공개 여부'] ?? rec['공개여부'],
+          existingByKey,
+          seenInBatch,
+        });
+      });
+      return {format: 'json', rows};
+    } catch (err) {
+      return {
+        format: 'json',
+        rows: [],
+        parseError: `JSON 파싱 오류: ${err instanceof Error ? err.message : '형식을 확인해 주세요.'}`,
+      };
+    }
+  }
+
+  // Parse as TSV
+  const lines = trimmed.replace(/\r\n?/g, '\n').split('\n');
+  const rows: ParsedPairingBulkRow[] = [];
+  lines.forEach((rawLine, idx) => {
+    if (!rawLine.trim()) return;
+    const cols = rawLine.split('\t');
+    if (rows.length === 0 && isBulkHeaderRow(cols)) {
+      return;
+    }
+    rows.push(
+      evaluateParsedBulkRow({
+        rowNumber: idx + 1,
+        rawName: cols[0] ?? '',
+        rawEnglishName: cols[1] ?? '',
+        rawCategory: cols[2] ?? '',
+        rawDescription: cols[3] ?? '',
+        rawImageUrl: cols[4] ?? '',
+        rawIsPublic: cols[5] ?? '',
+        existingByKey,
+        seenInBatch,
+      })
+    );
+  });
+
+  return {format: 'tsv', rows};
+}
+
+export function applyPairingBulkRows(params: {
+  existingCatalog: PairingMenuItem[];
+  rows: ParsedPairingBulkRow[];
+  selectedRowKeys: Set<string>;
+  duplicateStrategy: 'skip' | 'update';
+  generateId?: () => string;
+}): {
+  nextCatalog: PairingMenuItem[];
+  addedCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  error?: string;
+} {
+  const baseCatalog = sanitizePairingMenuCatalog(params.existingCatalog);
+  const nextCatalog = baseCatalog.map((item) => ({...item}));
+  const byId = new Map<string, number>();
+  const usedIds = new Set<string>();
+  nextCatalog.forEach((item, idx) => {
+    byId.set(item.id, idx);
+    usedIds.add(item.id);
+  });
+
+  let addedCount = 0;
+  let updatedCount = 0;
+  let skippedCount = 0;
+  let nextSortOrder = nextCatalog.reduce((max, it) => Math.max(max, it.sortOrder), 0);
+
+  for (const row of params.rows) {
+    if (!params.selectedRowKeys.has(row.rowKey)) {
+      skippedCount += 1;
+      continue;
+    }
+    if (row.status === 'error' || !row.category || !row.name) {
+      skippedCount += 1;
+      continue;
+    }
+    if (row.status === 'duplicate_batch') {
+      skippedCount += 1;
+      continue;
+    }
+    if (row.status === 'duplicate_existing') {
+      if (params.duplicateStrategy === 'skip' || !row.matchedExistingId) {
+        skippedCount += 1;
+        continue;
+      }
+      const existingIdx = byId.get(row.matchedExistingId);
+      if (existingIdx === undefined) {
+        skippedCount += 1;
+        continue;
+      }
+      const prev = nextCatalog[existingIdx];
+      nextCatalog[existingIdx] = sanitizeFirestoreValue({
+        id: prev.id,
+        name: prev.name,
+        category: prev.category,
+        ...(row.englishName ? {englishName: row.englishName} : {}),
+        ...(row.description ? {description: row.description} : {}),
+        ...(row.imageUrl ? {imageUrl: row.imageUrl} : {}),
+        isPublic: row.isPublic,
+        sortOrder: prev.sortOrder,
+      });
+      updatedCount += 1;
+      continue;
+    }
+
+    // New item
+    let newId = params.generateId ? params.generateId() : makeDeterministicMenuId(row.name, row.category);
+    let suffix = 1;
+    while (usedIds.has(newId)) {
+      suffix += 1;
+      newId = params.generateId
+        ? params.generateId()
+        : makeDeterministicMenuId(`${row.name}-${suffix}`, row.category);
+    }
+    usedIds.add(newId);
+    nextSortOrder += 1;
+    nextCatalog.push(
+      sanitizeFirestoreValue({
+        id: newId,
+        name: row.name,
+        category: row.category,
+        ...(row.englishName ? {englishName: row.englishName} : {}),
+        ...(row.description ? {description: row.description} : {}),
+        ...(row.imageUrl ? {imageUrl: row.imageUrl} : {}),
+        isPublic: row.isPublic,
+        sortOrder: nextSortOrder,
+      })
+    );
+    addedCount += 1;
+  }
+
+  if (nextCatalog.length > PAIRING_MENU_MAX_ITEMS) {
+    return {
+      nextCatalog: baseCatalog,
+      addedCount: 0,
+      updatedCount: 0,
+      skippedCount: 0,
+      error: `공통 페어링 메뉴는 최대 ${PAIRING_MENU_MAX_ITEMS}종까지 등록할 수 있습니다 (적용 후 ${nextCatalog.length}종). 임의로 누락하지 않으므로 선택 항목을 줄여 주세요.`,
+    };
+  }
+
+  return {
+    nextCatalog: sanitizePairingMenuCatalog(nextCatalog),
+    addedCount,
+    updatedCount,
+    skippedCount,
+  };
+}
+
+export function exportPairingMenuJsonPayload(catalog: PairingMenuItem[]): {
+  exportedAt: string;
+  version: number;
+  count: number;
+  items: PairingMenuItem[];
+} {
+  const clean = sanitizePairingMenuCatalog(catalog);
+  return {
+    exportedAt: new Date().toISOString(),
+    version: 1,
+    count: clean.length,
+    items: clean,
+  };
+}
+

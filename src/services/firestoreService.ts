@@ -704,6 +704,35 @@ function mapCafeGuestFromDoc(data: DocumentData): CafeGuestCharacter | null {
   return clean ?? null;
 }
 
+function areCafeGuestsEqual(a: CafeGuestCharacter, b: CafeGuestCharacter): boolean {
+  if (
+    a.id !== b.id ||
+    a.name !== b.name ||
+    (a.workId ?? '') !== (b.workId ?? '') ||
+    a.imageUrl !== b.imageUrl ||
+    a.scale !== b.scale ||
+    a.flipX !== b.flipX ||
+    a.layerOrder !== b.layerOrder ||
+    a.defaultX !== b.defaultX ||
+    a.defaultY !== b.defaultY ||
+    a.isVisible !== b.isVisible ||
+    a.timeSlot !== b.timeSlot ||
+    a.isRandomSpawn !== b.isRandomSpawn ||
+    a.spawnProbability !== b.spawnProbability ||
+    a.movementEnabled !== b.movementEnabled ||
+    a.moveRange !== b.moveRange ||
+    a.dialogueEnabled !== b.dialogueEnabled ||
+    a.sortOrder !== b.sortOrder ||
+    a.dialogues.length !== b.dialogues.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.dialogues.length; i++) {
+    if (a.dialogues[i] !== b.dialogues[i]) return false;
+  }
+  return true;
+}
+
 function buildCafeGuestDocPayload(guest: CafeGuestCharacter, id: string) {
   const rawUrl = (guest.imageUrl ?? '').trim();
   if (rawUrl && isDataOrBase64ImageUrl(rawUrl)) {
@@ -2335,10 +2364,21 @@ export const firestoreService = {
 
         cleanGuests.forEach((guest) => {
           const guestRef = doc(db, 'cafe_guests', guest.id);
-          const payload = buildCafeGuestDocPayload(guest, guest.id);
-          if (existingMap.has(guest.id)) {
+          const existingSnap = existingMap.get(guest.id);
+          if (existingSnap) {
+            const existingRaw = existingSnap.data();
+            const existingMapped = mapCafeGuestFromDoc(existingRaw);
+            if (
+              existingMapped &&
+              existingRaw.id === guest.id &&
+              areCafeGuestsEqual(existingMapped, guest)
+            ) {
+              return;
+            }
+            const payload = buildCafeGuestDocPayload(guest, guest.id);
             ops.push((batch) => batch.update(guestRef, payload));
           } else {
+            const payload = buildCafeGuestDocPayload(guest, guest.id);
             ops.push((batch) => batch.set(guestRef, {...payload, createdAt: serverTimestamp()}));
           }
         });

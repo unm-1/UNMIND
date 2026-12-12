@@ -374,7 +374,7 @@ interface AdminPixelCollectionSectionProps {
 }
 
 type PixelSubTab = 'vault' | 'decor' | 'spatial';
-type VaultGroupMode = 'all' | 'work' | 'character';
+type VaultGroupMode = 'all' | 'category' | 'work' | 'character';
 
 function createBlankCollectionItem(nextOrder: number): PixelCollectionItem {
   return {
@@ -617,6 +617,12 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
     return map;
   }, [works]);
 
+  const workCodeById = useMemo(() => {
+    const map = new Map<string, string>();
+    works.forEach((w) => map.set(w.id, w.code));
+    return map;
+  }, [works]);
+
   const knownCharacterNames = useMemo(() => {
     const set = new Set<string>();
     guests.forEach((g) => {
@@ -645,21 +651,52 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
       if (activeFilter === 'inactive' && item.isActive) return false;
       if (!q) return true;
       const workTitle = item.workId ? workTitleById.get(item.workId) ?? '' : '';
+      const workCode = item.workId ? workCodeById.get(item.workId) ?? '' : '';
+      const categoryLabel = PIXEL_CATEGORY_LABEL_MAP[item.category] ?? '';
       return (
         item.name.toLowerCase().includes(q) ||
         (item.characterName ?? '').toLowerCase().includes(q) ||
         item.description.toLowerCase().includes(q) ||
         item.adminMemo.toLowerCase().includes(q) ||
         item.imageUrl.toLowerCase().includes(q) ||
-        workTitle.toLowerCase().includes(q)
+        workTitle.toLowerCase().includes(q) ||
+        workCode.toLowerCase().includes(q) ||
+        categoryLabel.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q)
       );
     });
-  }, [items, categoryFilter, activeFilter, searchQuery, workTitleById]);
+  }, [items, categoryFilter, activeFilter, searchQuery, workTitleById, workCodeById]);
 
   const groupedVaultSections = useMemo(() => {
     if (groupMode === 'all') {
       return [{key: '__all__', label: `전체 도트 보관함`, items: filteredVaultItems}];
     }
+    if (groupMode === 'category') {
+      const catGroups = new Map<
+        string,
+        {key: string; label: string; sortWeight: number; items: PixelCollectionItem[]}
+      >();
+      filteredVaultItems.forEach((item) => {
+        const catIndex = PIXEL_COLLECTION_CATEGORIES.findIndex(
+          (c) => c.value === item.category
+        );
+        const key = `cat:${item.category}`;
+        const label = PIXEL_CATEGORY_LABEL_MAP[item.category] ?? item.category;
+        if (!catGroups.has(key)) {
+          catGroups.set(key, {
+            key,
+            label,
+            sortWeight: catIndex >= 0 ? catIndex : 999,
+            items: [],
+          });
+        }
+        catGroups.get(key)!.items.push(item);
+      });
+      return Array.from(catGroups.values())
+        .sort((a, b) => a.sortWeight - b.sortWeight || a.label.localeCompare(b.label, 'ko'))
+        .map(({key, label, items: list}) => ({key, label, items: list}));
+    }
+
     const groups = new Map<string, {key: string; label: string; items: PixelCollectionItem[]}>();
     filteredVaultItems.forEach((item) => {
       let key = '';
@@ -685,6 +722,18 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
       return a.label.localeCompare(b.label, 'ko');
     });
   }, [filteredVaultItems, groupMode, workTitleById]);
+
+  const handleExpandAllVaultGroups = () => {
+    setCollapsedGroups({});
+  };
+
+  const handleCollapseAllVaultGroups = () => {
+    const next: Record<string, boolean> = {};
+    groupedVaultSections.forEach((group) => {
+      if (group.key !== '__all__') next[group.key] = true;
+    });
+    setCollapsedGroups(next);
+  };
 
   // Duplicate URL matches in the active editing form
   const duplicateUrlMatches = useMemo(() => {
@@ -1493,9 +1542,19 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="이름, 캐릭터, 작품명, 메모, URL 검색..."
-                  className="w-full rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] py-1.5 pr-3 pl-8 dark:border-[#4A3226] dark:bg-[#241711]"
+                  placeholder="도트 이름, 분류, 연결 작품명, 캐릭터, URL 검색..."
+                  className="w-full rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] py-1.5 pr-8 pl-8 dark:border-[#4A3226] dark:bg-[#241711]"
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="검색어 지우기"
+                    className="absolute top-2 right-2 opacity-60 hover:opacity-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
 
               <div className="md:col-span-3">
@@ -1539,11 +1598,36 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
                   className="w-full rounded-xs border border-[#713D16] bg-[#F3E6D0] px-2.5 py-1.5 font-bold text-[#713D16] dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F5DFA4]"
                 >
                   <option value="all">전체 그리드</option>
+                  <option value="category">분류별 그룹</option>
                   <option value="work">작품별 그룹</option>
                   <option value="character">캐릭터별 그룹</option>
                 </select>
               </div>
             </div>
+
+            {groupMode !== 'all' && groupedVaultSections.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#DCC3A3]/70 pt-2.5 text-[11px] dark:border-[#4A3226]">
+                <span className="opacity-75">
+                  총 {groupedVaultSections.length}개 그룹 · {filteredVaultItems.length}개 도트 표시
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleExpandAllVaultGroups}
+                    className="rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1 font-semibold dark:border-[#4A3226] dark:bg-[#241711]"
+                  >
+                    전체 펼치기
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCollapseAllVaultGroups}
+                    className="rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1 font-semibold dark:border-[#4A3226] dark:bg-[#241711]"
+                  >
+                    전체 접기
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Grouped Thumbnail Grids */}

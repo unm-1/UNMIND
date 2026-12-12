@@ -25,6 +25,8 @@ import type {
   BaristaNote,
   DessertSelectionMode,
   P2FlavorProfile,
+  PairingMenuCategory,
+  PairingMenuItem,
   PairingSelectionMode,
   ReceiptEntry,
   RoastLevelCode,
@@ -39,8 +41,10 @@ import type {
 import {
   createEmptyFlavorProfile,
   FLAVOR_AXIS_META,
+  makePairingLookupKey,
   normalizeFlavorProfile,
   PAIRING_CATEGORY_LABELS,
+  PAIRING_MENU_MAX_ITEMS,
   resolveWorkFlavorMetrics,
   resolveWorkPairing,
   resolveWorkRoast,
@@ -156,6 +160,10 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
   const [tastingText, setTastingText] = useState('');
   const [showPreview, setShowPreview] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [convertDrinkCategory, setConvertDrinkCategory] = useState<'coffee' | 'tea' | 'non_coffee'>(
+    'coffee'
+  );
+  const [pairingConvertBusy, setPairingConvertBusy] = useState(false);
 
   // Secondary sub-editors
   const [editingRoast, setEditingRoast] = useState<RoastingProject | null>(null);
@@ -762,6 +770,124 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
       externalLinks: (editingWork.externalLinks ?? []).filter((item) => item.id !== id),
     });
     onDirtyChange(true);
+  };
+
+  const handleConvertCustomPairingToCatalog = async (
+    target: 'drink' | 'dessert',
+    category: PairingMenuCategory
+  ) => {
+    if (!editingWork || pairingConvertBusy) return;
+    const rawName = (
+      target === 'drink' ? editingWork.pairingDrinkCustom : editingWork.pairingDessertCustom
+    )?.trim();
+    if (!rawName) {
+      onToast('error', '공통 메뉴로 전환할 메뉴명을 입력해 주세요.');
+      return;
+    }
+
+    const existingSameName = pairingMenuCatalog.find(
+      (m) =>
+        (target === 'drink' ? m.category !== 'dessert' : m.category === 'dessert') &&
+        m.name.trim().toLowerCase() === rawName.toLowerCase()
+    );
+
+    if (existingSameName) {
+      setEditingWork({
+        ...editingWork,
+        ...(target === 'drink'
+          ? {
+              pairingDrinkMode: 'catalog',
+              pairingDrinkId: existingSameName.id,
+              pairingDrinkName: existingSameName.name,
+            }
+          : {
+              pairingDessertMode: 'catalog',
+              pairingDessertId: existingSameName.id,
+              pairingDessertName: existingSameName.name,
+            }),
+      });
+      onDirtyChange(true);
+      onToast('info', `기존 공통 메뉴 "${existingSameName.name}"에 연결했습니다.`);
+      return;
+    }
+
+    if (pairingMenuCatalog.length >= PAIRING_MENU_MAX_ITEMS) {
+      onToast(
+        'error',
+        `공통 페어링 메뉴는 최대 ${PAIRING_MENU_MAX_ITEMS}종까지 등록할 수 있습니다.`
+      );
+      return;
+    }
+
+    setPairingConvertBusy(true);
+    try {
+      const nextSortOrder =
+        pairingMenuCatalog.reduce((max, item) => Math.max(max, item.sortOrder), 0) + 1;
+      const newMenu: PairingMenuItem = {
+        id: makeSafeDocId('pmenu'),
+        name: rawName,
+        category,
+        isPublic: true,
+        sortOrder: nextSortOrder,
+      };
+      const duplicateKey = makePairingLookupKey(rawName, category);
+      const exactMatch = pairingMenuCatalog.find(
+        (m) => makePairingLookupKey(m.name, m.category) === duplicateKey
+      );
+      if (exactMatch) {
+        setEditingWork({
+          ...editingWork,
+          ...(target === 'drink'
+            ? {
+                pairingDrinkMode: 'catalog',
+                pairingDrinkId: exactMatch.id,
+                pairingDrinkName: exactMatch.name,
+              }
+            : {
+                pairingDessertMode: 'catalog',
+                pairingDessertId: exactMatch.id,
+                pairingDessertName: exactMatch.name,
+              }),
+        });
+        onDirtyChange(true);
+        onToast('info', `기존 공통 메뉴 "${exactMatch.name}"에 연결했습니다.`);
+        return;
+      }
+
+      const nextCatalog = [...pairingMenuCatalog, newMenu];
+      await firestoreService.savePairingMenuState({
+        pairingMenuCatalog: nextCatalog,
+        auditLabel: `작품 페어링 → 공통 메뉴 전환 등록: ${rawName}`,
+      });
+      await onReload();
+      setEditingWork((prev) =>
+        prev
+          ? {
+              ...prev,
+              ...(target === 'drink'
+                ? {
+                    pairingDrinkMode: 'catalog',
+                    pairingDrinkId: newMenu.id,
+                    pairingDrinkName: newMenu.name,
+                  }
+                : {
+                    pairingDessertMode: 'catalog',
+                    pairingDessertId: newMenu.id,
+                    pairingDessertName: newMenu.name,
+                  }),
+            }
+          : prev
+      );
+      onDirtyChange(true);
+      onToast(
+        'success',
+        `"${newMenu.name}"을(를) 공통 페어링 메뉴로 등록하고 연결했습니다. (아래 "작품 저장"으로 작품 변경사항도 저장하세요)`
+      );
+    } catch (err) {
+      onToast('error', `공통 메뉴 전환 실패: ${formatSafeErrorMessage(err)}`);
+    } finally {
+      setPairingConvertBusy(false);
+    }
   };
 
   const handleSaveWork = async (e: React.FormEvent) => {
@@ -2021,13 +2147,31 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                               key={opt.mode}
                               type="button"
                               onClick={() => {
-                                setEditingWork({
-                                  ...editingWork,
-                                  pairingDrinkMode: opt.mode,
-                                  ...(opt.mode === 'unset'
-                                    ? {pairingDrinkId: '', pairingDrinkCustom: '', pairingDrinkName: ''}
-                                    : {}),
-                                });
+                                if (opt.mode === 'custom' && editingWork.pairingDrinkMode === 'catalog') {
+                                  const matchedDrink = editingWork.pairingDrinkId
+                                    ? beverageMenus.find((m) => m.id === editingWork.pairingDrinkId)
+                                    : undefined;
+                                  const preservedName =
+                                    matchedDrink?.name ??
+                                    editingWork.pairingDrinkName ??
+                                    editingWork.pairingDrinkCustom ??
+                                    '';
+                                  setEditingWork({
+                                    ...editingWork,
+                                    pairingDrinkMode: 'custom',
+                                    pairingDrinkId: '',
+                                    pairingDrinkCustom: preservedName,
+                                    pairingDrinkName: preservedName,
+                                  });
+                                } else {
+                                  setEditingWork({
+                                    ...editingWork,
+                                    pairingDrinkMode: opt.mode,
+                                    ...(opt.mode === 'unset'
+                                      ? {pairingDrinkId: '', pairingDrinkCustom: '', pairingDrinkName: ''}
+                                      : {}),
+                                  });
+                                }
                                 onDirtyChange(true);
                               }}
                               className={`rounded-xs border px-2 py-1 text-[11px] font-semibold ${
@@ -2042,49 +2186,148 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                         </div>
                       </div>
 
-                      {editingWork.pairingDrinkMode === 'catalog' && (
-                        <select
-                          value={editingWork.pairingDrinkId ?? ''}
-                          onChange={(e) => {
-                            const chosen = beverageMenus.find((m) => m.id === e.target.value);
-                            setEditingWork({
-                              ...editingWork,
-                              pairingDrinkId: chosen ? chosen.id : '',
-                              pairingDrinkName: chosen ? chosen.name : '',
-                            });
-                            onDirtyChange(true);
-                          }}
-                          className="w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
-                        >
-                          <option value="">
-                            {beverageMenus.length === 0
-                              ? '등록된 커피/차/음료 메뉴가 없습니다 (페어링 메뉴 탭에서 추가)'
-                              : '공통 음료 메뉴를 선택하세요'}
-                          </option>
-                          {beverageMenus.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              [{PAIRING_CATEGORY_LABELS[m.category]}] {m.name}
-                              {m.isPublic === false ? ' (비공개)' : ''}
-                            </option>
-                          ))}
-                        </select>
-                      )}
+                      {editingWork.pairingDrinkMode === 'catalog' && (() => {
+                        const selectedDrink = editingWork.pairingDrinkId
+                          ? beverageMenus.find((m) => m.id === editingWork.pairingDrinkId)
+                          : undefined;
+                        return (
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                value={editingWork.pairingDrinkId ?? ''}
+                                onChange={(e) => {
+                                  const chosen = beverageMenus.find((m) => m.id === e.target.value);
+                                  setEditingWork({
+                                    ...editingWork,
+                                    pairingDrinkId: chosen ? chosen.id : '',
+                                    pairingDrinkName: chosen ? chosen.name : '',
+                                  });
+                                  onDirtyChange(true);
+                                }}
+                                className="min-w-0 flex-1 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
+                              >
+                                <option value="">
+                                  {beverageMenus.length === 0
+                                    ? '등록된 커피/차/음료 메뉴가 없습니다 (페어링 메뉴 탭에서 추가)'
+                                    : '공통 음료 메뉴를 선택하세요'}
+                                </option>
+                                {beverageMenus.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    [{PAIRING_CATEGORY_LABELS[m.category]}] {m.name}
+                                    {m.isPublic === false ? ' (비공개)' : ''}
+                                  </option>
+                                ))}
+                              </select>
+                              {selectedDrink && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingWork({
+                                      ...editingWork,
+                                      pairingDrinkMode: 'custom',
+                                      pairingDrinkId: '',
+                                      pairingDrinkCustom: selectedDrink.name,
+                                      pairingDrinkName: selectedDrink.name,
+                                    });
+                                    onDirtyChange(true);
+                                    onToast(
+                                      'info',
+                                      `공통 메뉴 연결을 해제하고 "${selectedDrink.name}" 직접 입력으로 전환했습니다. 추천 문구·테이스팅 노트는 그대로 유지됩니다.`
+                                    );
+                                  }}
+                                  className="shrink-0 rounded-xs border border-[#713D16] bg-[#FBF5EA] px-2.5 py-2 text-[11px] font-semibold text-[#713D16] dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F5DFA4]"
+                                >
+                                  연결 해제 → 직접 입력 전환
+                                </button>
+                              )}
+                            </div>
+                            {selectedDrink && selectedDrink.isPublic === false && (
+                              <p className="text-[11px] font-semibold text-[#8C2B22] dark:text-[#F4ACA4]">
+                                안내: 선택된 공통 메뉴는 현재 &quot;비공개&quot; 상태입니다. 작품 연결은 유지되며 방문자 화면에서만 숨겨집니다.
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
 
-                      {editingWork.pairingDrinkMode === 'custom' && (
-                        <input
-                          type="text"
-                          value={editingWork.pairingDrinkCustom ?? ''}
-                          onChange={(e) => {
-                            setEditingWork({
-                              ...editingWork,
-                              pairingDrinkCustom: e.target.value,
-                            });
-                            onDirtyChange(true);
-                          }}
-                          placeholder="예: 더블 리스트레토"
-                          className="w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
-                        />
-                      )}
+                      {editingWork.pairingDrinkMode === 'custom' && (() => {
+                        const customTrim = (editingWork.pairingDrinkCustom ?? '').trim();
+                        const exactMatch = customTrim
+                          ? beverageMenus.find(
+                              (m) => m.name.trim().toLowerCase() === customTrim.toLowerCase()
+                            )
+                          : undefined;
+                        return (
+                          <div className="space-y-2">
+                            <input
+                              type="text"
+                              value={editingWork.pairingDrinkCustom ?? ''}
+                              onChange={(e) => {
+                                setEditingWork({
+                                  ...editingWork,
+                                  pairingDrinkCustom: e.target.value,
+                                });
+                                onDirtyChange(true);
+                              }}
+                              placeholder="예: 더블 리스트레토"
+                              className="w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
+                            />
+                            {customTrim && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1.5 text-[11px] dark:border-[#4A3226] dark:bg-[#241711]">
+                                <span className="opacity-80">
+                                  {exactMatch
+                                    ? `동일한 공통 메뉴("${exactMatch.name}")가 이미 있습니다.`
+                                    : '현재 직접 입력 문구를 공통 페어링 메뉴로 전환하면 여러 작품에서 재사용할 수 있습니다.'}
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {exactMatch ? (
+                                    <button
+                                      type="button"
+                                      disabled={pairingConvertBusy}
+                                      onClick={() =>
+                                        void handleConvertCustomPairingToCatalog('drink', exactMatch.category)
+                                      }
+                                      className="rounded-xs bg-[#713D16] px-2.5 py-1 font-semibold text-[#F8EEDD] dark:bg-[#AC7D55] dark:text-[#1A100C]"
+                                    >
+                                      기존 공통 메뉴 연결
+                                    </button>
+                                  ) : (
+                                    <>
+                                      <select
+                                        value={convertDrinkCategory}
+                                        onChange={(e) =>
+                                          setConvertDrinkCategory(
+                                            e.target.value as 'coffee' | 'tea' | 'non_coffee'
+                                          )
+                                        }
+                                        aria-label="전환할 음료 분류"
+                                        className="rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-1 font-semibold dark:border-[#4A3226] dark:bg-[#1B110C]"
+                                      >
+                                        <option value="coffee">커피</option>
+                                        <option value="tea">차 (TEA)</option>
+                                        <option value="non_coffee">논커피 음료</option>
+                                      </select>
+                                      <button
+                                        type="button"
+                                        disabled={pairingConvertBusy}
+                                        onClick={() =>
+                                          void handleConvertCustomPairingToCatalog(
+                                            'drink',
+                                            convertDrinkCategory
+                                          )
+                                        }
+                                        className="rounded-xs bg-[#713D16] px-2.5 py-1 font-semibold text-[#F8EEDD] disabled:opacity-45 dark:bg-[#AC7D55] dark:text-[#1A100C]"
+                                      >
+                                        {pairingConvertBusy ? '전환 중...' : '새 공통 메뉴 등록 후 연결'}
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     {/* Dessert Selector */}
@@ -2104,17 +2347,35 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                               key={opt.mode}
                               type="button"
                               onClick={() => {
-                                setEditingWork({
-                                  ...editingWork,
-                                  pairingDessertMode: opt.mode,
-                                  ...(opt.mode === 'unset' || opt.mode === 'none'
-                                    ? {
-                                        pairingDessertId: '',
-                                        pairingDessertCustom: '',
-                                        pairingDessertName: '',
-                                      }
-                                    : {}),
-                                });
+                                if (opt.mode === 'custom' && editingWork.pairingDessertMode === 'catalog') {
+                                  const matchedDessert = editingWork.pairingDessertId
+                                    ? dessertMenus.find((m) => m.id === editingWork.pairingDessertId)
+                                    : undefined;
+                                  const preservedName =
+                                    matchedDessert?.name ??
+                                    editingWork.pairingDessertName ??
+                                    editingWork.pairingDessertCustom ??
+                                    '';
+                                  setEditingWork({
+                                    ...editingWork,
+                                    pairingDessertMode: 'custom',
+                                    pairingDessertId: '',
+                                    pairingDessertCustom: preservedName,
+                                    pairingDessertName: preservedName,
+                                  });
+                                } else {
+                                  setEditingWork({
+                                    ...editingWork,
+                                    pairingDessertMode: opt.mode,
+                                    ...(opt.mode === 'unset' || opt.mode === 'none'
+                                      ? {
+                                          pairingDessertId: '',
+                                          pairingDessertCustom: '',
+                                          pairingDessertName: '',
+                                        }
+                                      : {}),
+                                  });
+                                }
                                 onDirtyChange(true);
                               }}
                               className={`rounded-xs border px-2 py-1 text-[11px] font-semibold ${
@@ -2129,49 +2390,118 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                         </div>
                       </div>
 
-                      {editingWork.pairingDessertMode === 'catalog' && (
-                        <select
-                          value={editingWork.pairingDessertId ?? ''}
-                          onChange={(e) => {
-                            const chosen = dessertMenus.find((m) => m.id === e.target.value);
-                            setEditingWork({
-                              ...editingWork,
-                              pairingDessertId: chosen ? chosen.id : '',
-                              pairingDessertName: chosen ? chosen.name : '',
-                            });
-                            onDirtyChange(true);
-                          }}
-                          className="w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
-                        >
-                          <option value="">
-                            {dessertMenus.length === 0
-                              ? '등록된 디저트 메뉴가 없습니다 (페어링 메뉴 탭에서 추가)'
-                              : '공통 디저트 메뉴를 선택하세요'}
-                          </option>
-                          {dessertMenus.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name}
-                              {m.isPublic === false ? ' (비공개)' : ''}
-                            </option>
-                          ))}
-                        </select>
-                      )}
+                      {editingWork.pairingDessertMode === 'catalog' && (() => {
+                        const selectedDessert = editingWork.pairingDessertId
+                          ? dessertMenus.find((m) => m.id === editingWork.pairingDessertId)
+                          : undefined;
+                        return (
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                value={editingWork.pairingDessertId ?? ''}
+                                onChange={(e) => {
+                                  const chosen = dessertMenus.find((m) => m.id === e.target.value);
+                                  setEditingWork({
+                                    ...editingWork,
+                                    pairingDessertId: chosen ? chosen.id : '',
+                                    pairingDessertName: chosen ? chosen.name : '',
+                                  });
+                                  onDirtyChange(true);
+                                }}
+                                className="min-w-0 flex-1 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
+                              >
+                                <option value="">
+                                  {dessertMenus.length === 0
+                                    ? '등록된 디저트 메뉴가 없습니다 (페어링 메뉴 탭에서 추가)'
+                                    : '공통 디저트 메뉴를 선택하세요'}
+                                </option>
+                                {dessertMenus.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.name}
+                                    {m.isPublic === false ? ' (비공개)' : ''}
+                                  </option>
+                                ))}
+                              </select>
+                              {selectedDessert && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingWork({
+                                      ...editingWork,
+                                      pairingDessertMode: 'custom',
+                                      pairingDessertId: '',
+                                      pairingDessertCustom: selectedDessert.name,
+                                      pairingDessertName: selectedDessert.name,
+                                    });
+                                    onDirtyChange(true);
+                                    onToast(
+                                      'info',
+                                      `공통 디저트 연결을 해제하고 "${selectedDessert.name}" 직접 입력으로 전환했습니다. 추천 문구·테이스팅 노트는 그대로 유지됩니다.`
+                                    );
+                                  }}
+                                  className="shrink-0 rounded-xs border border-[#713D16] bg-[#FBF5EA] px-2.5 py-2 text-[11px] font-semibold text-[#713D16] dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F5DFA4]"
+                                >
+                                  연결 해제 → 직접 입력 전환
+                                </button>
+                              )}
+                            </div>
+                            {selectedDessert && selectedDessert.isPublic === false && (
+                              <p className="text-[11px] font-semibold text-[#8C2B22] dark:text-[#F4ACA4]">
+                                안내: 선택된 공통 디저트는 현재 &quot;비공개&quot; 상태입니다. 작품 연결은 유지되며 방문자 화면에서만 숨겨집니다.
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
 
-                      {editingWork.pairingDessertMode === 'custom' && (
-                        <input
-                          type="text"
-                          value={editingWork.pairingDessertCustom ?? ''}
-                          onChange={(e) => {
-                            setEditingWork({
-                              ...editingWork,
-                              pairingDessertCustom: e.target.value,
-                            });
-                            onDirtyChange(true);
-                          }}
-                          placeholder="예: 다크 초콜릿 칸놀리"
-                          className="w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
-                        />
-                      )}
+                      {editingWork.pairingDessertMode === 'custom' && (() => {
+                        const customTrim = (editingWork.pairingDessertCustom ?? '').trim();
+                        const exactMatch = customTrim
+                          ? dessertMenus.find(
+                              (m) => m.name.trim().toLowerCase() === customTrim.toLowerCase()
+                            )
+                          : undefined;
+                        return (
+                          <div className="space-y-2">
+                            <input
+                              type="text"
+                              value={editingWork.pairingDessertCustom ?? ''}
+                              onChange={(e) => {
+                                setEditingWork({
+                                  ...editingWork,
+                                  pairingDessertCustom: e.target.value,
+                                });
+                                onDirtyChange(true);
+                              }}
+                              placeholder="예: 다크 초콜릿 칸놀리"
+                              className="w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
+                            />
+                            {customTrim && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1.5 text-[11px] dark:border-[#4A3226] dark:bg-[#241711]">
+                                <span className="opacity-80">
+                                  {exactMatch
+                                    ? `동일한 공통 디저트("${exactMatch.name}")가 이미 있습니다.`
+                                    : '현재 직접 입력 디저트를 공통 페어링 메뉴(디저트)로 전환할 수 있습니다.'}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={pairingConvertBusy}
+                                  onClick={() =>
+                                    void handleConvertCustomPairingToCatalog('dessert', 'dessert')
+                                  }
+                                  className="rounded-xs bg-[#713D16] px-2.5 py-1 font-semibold text-[#F8EEDD] disabled:opacity-45 dark:bg-[#AC7D55] dark:text-[#1A100C]"
+                                >
+                                  {pairingConvertBusy
+                                    ? '전환 중...'
+                                    : exactMatch
+                                      ? '기존 공통 디저트 연결'
+                                      : '공통 디저트로 등록 후 연결'}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     {/* Pairing Image & Barista Comment */}
