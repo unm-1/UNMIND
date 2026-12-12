@@ -26,7 +26,7 @@ interface UiDecorationLayerProps {
   onNextSpeech: () => void;
   onStartRelocateMouse: () => void;
   onCancelRelocateMouse: () => void;
-  onOpenMenu: () => void;
+  onOpenMenu?: () => void;
 }
 
 const SEASON_KO: Record<SeasonType, string> = {
@@ -230,13 +230,15 @@ export const UiDecorationLayer: React.FC<UiDecorationLayerProps> = ({
               <MessageCircle className="h-3 w-3" />
               <span>한마디 더</span>
             </button>
-            <button
-              type="button"
-              onClick={onOpenMenu}
-              className="rounded-xs bg-[#713D16] px-2.5 py-1 text-[11px] font-semibold text-[#F8EEDD] hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C]"
-            >
-              메뉴판 보기
-            </button>
+            {onOpenMenu && (
+              <button
+                type="button"
+                onClick={onOpenMenu}
+                className="rounded-xs bg-[#713D16] px-2.5 py-1 text-[11px] font-semibold text-[#F8EEDD] hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C]"
+              >
+                메뉴판 보기
+              </button>
+            )}
           </div>
         </div>
       )}

@@ -8,6 +8,7 @@ import {
   Copy,
   Database,
   FileJson,
+  FolderOpen,
   Image as ImageIcon,
   Inbox,
   LayoutDashboard,
@@ -38,10 +39,13 @@ import type {
   AssetSlot,
   AuditLogEntry,
   BaristaNote,
+  CafeDecorPlacement,
   CafeEnvironmentConfig,
   DbConnectionState,
+  LegacySecuritySyncStatus,
   LetterPolicyConfig,
   NoticeItem,
+  PixelCollectionItem,
   RadioTrack,
   ReceiptEntry,
   RoastingProject,
@@ -65,12 +69,14 @@ import {
   AdminSettingsSection,
 } from '../admin/AdminMediaAndConfigSections';
 import {AdminGuestsSection} from '../admin/AdminGuestsSection';
+import {AdminPixelCollectionSection} from '../admin/AdminPixelCollectionSection';
 import {PixelStaffDoor} from '../pixel/PixelSprites';
 
 type ConsoleTab =
   | 'dashboard'
   | 'works'
   | 'guests'
+  | 'pixelCollection'
   | 'notices'
   | 'letters'
   | 'radio'
@@ -95,6 +101,14 @@ interface AdminBundleState {
   receipts: ReceiptEntry[];
   notices: NoticeItem[];
   radioTracks: RadioTrack[];
+  pixelCollection: PixelCollectionItem[];
+  cafeDecor: CafeDecorPlacement[];
+  rulesStatus: {
+    pixelCollectionReady: boolean;
+    cafeDecorReady: boolean;
+    cafeGuestsReady: boolean;
+  };
+  legacySecuritySync: LegacySecuritySyncStatus;
   auditLogs: AuditLogEntry[];
   unreadLettersCount: number;
   recentLetters: AdminLetterItem[];
@@ -124,6 +138,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
   const [connState, setConnState] = useState<DbConnectionState | null>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [migrating, setMigrating] = useState(false);
+  const [syncingPrivacySplit, setSyncingPrivacySplit] = useState(false);
 
   const [toasts, setToasts] = useState<AdminToast[]>([]);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
@@ -324,6 +339,23 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
     }
   };
 
+  const handleRunLegacyPrivacySync = async () => {
+    if (!session.user || syncingPrivacySplit) return;
+    setSyncingPrivacySplit(true);
+    try {
+      const res = await firestoreService.migrateLegacyDataAndCleanPublicConfig();
+      pushToast(
+        'success',
+        `보안 분리 완료: 캐릭터 ${res.migratedGuestsCount}명 이전(중복 ${res.skippedDuplicateGuestsCount}명 건너뜀), 공개 문서 정리 완료.`
+      );
+      await refreshAllAndPublic();
+    } catch (err) {
+      pushToast('error', `보안 분리·마이그레이션 실패: ${formatSafeErrorMessage(err)}`);
+    } finally {
+      setSyncingPrivacySplit(false);
+    }
+  };
+
   /* ------------------------------------------------------------------------ */
   /* AUTH GATE VIEWS                                                          */
   /* ------------------------------------------------------------------------ */
@@ -474,6 +506,12 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
       label: '손님 캐릭터',
       icon: <Users className="h-4 w-4" />,
       badge: bundle?.siteSettings.cafeGuests?.length ?? 0,
+    },
+    {
+      id: 'pixelCollection',
+      label: '도트 보관함 · 장식',
+      icon: <FolderOpen className="h-4 w-4" />,
+      badge: bundle?.pixelCollection.length ?? 0,
     },
     {
       id: 'notices',
@@ -664,6 +702,38 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
             </div>
           )}
 
+          {/* Legacy Public Privacy Cleanup & Guest Migration Banner */}
+          {bundle &&
+            bundle.rulesStatus.cafeGuestsReady &&
+            bundle.legacySecuritySync.needsSync && (
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-sm border-2 border-[#B4463C] bg-[#B4463C]/10 p-4 text-xs dark:bg-[#2A1412]">
+                <div>
+                  <p className="flex items-center gap-1.5 font-bold text-[#7A1F18] dark:text-[#F4ACA4]">
+                    <ShieldAlert className="h-4 w-4 shrink-0" />
+                    <span>공개 문서(site_settings) 비공개 데이터 분리 및 캐릭터 안전 마이그레이션 필요</span>
+                  </p>
+                  <p className="mt-1 text-[#302019]/85 dark:text-[#DCC3A3]">
+                    기존 <code>public_config/site_settings</code>에 잔존한 항목: 캐릭터 스냅샷{' '}
+                    {bundle.legacySecuritySync.legacyGuestsInPublicDoc}건(비공개{' '}
+                    {bundle.legacySecuritySync.hiddenGuestsInPublicDoc}건) · 비공개 작품 메타{' '}
+                    {bundle.legacySecuritySync.hiddenWorkMetaInPublicDoc}건 · 비공개 페어링{' '}
+                    {bundle.legacySecuritySync.hiddenPairingItemsInPublicDoc}건 · 비공개 시리즈{' '}
+                    {bundle.legacySecuritySync.hiddenSeriesInPublicDoc}건.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={syncingPrivacySplit}
+                  onClick={handleRunLegacyPrivacySync}
+                  className="shrink-0 rounded-sm bg-[#8C2B22] px-4 py-2.5 font-semibold text-[#F8EEDD] hover:bg-[#701F18] disabled:opacity-50"
+                >
+                  {syncingPrivacySplit
+                    ? '검증 및 정리 중...'
+                    : '검증 후 비공개 데이터 분리 실행'}
+                </button>
+              </div>
+            )}
+
           <div className="rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-5 sm:p-6 dark:border-[#4A3226] dark:bg-[#241711]">
             {loadingData && !bundle ? (
               <div className="py-16 text-center text-sm text-[#713D16] dark:text-[#DCC3A3]">
@@ -747,10 +817,11 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
                     </div>
 
                     {/* Quick Jump Shortcuts */}
-                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-7">
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-8">
                       {[
                         {tab: 'works' as const, label: '작품 추가·수정'},
                         {tab: 'guests' as const, label: '손님 캐릭터 배치'},
+                        {tab: 'pixelCollection' as const, label: '도트 보관함 · 장식'},
                         {tab: 'notices' as const, label: '공지 작성'},
                         {tab: 'letters' as const, label: '쪽지함 열기'},
                         {tab: 'radio' as const, label: '음원·가사 편집'},
@@ -886,6 +957,26 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
                     environment={bundle.environment}
                     works={bundle.works}
                     assets={effectiveAssets}
+                    pixelCollection={bundle.pixelCollection}
+                    rulesStatus={bundle.rulesStatus}
+                    onReload={refreshAllAndPublic}
+                    onToast={pushToast}
+                    onRequestConfirm={setConfirmDialog}
+                    onDirtyChange={setIsDirty}
+                  />
+                )}
+
+                {activeTab === 'pixelCollection' && (
+                  <AdminPixelCollectionSection
+                    items={bundle.pixelCollection}
+                    decorPlacements={bundle.cafeDecor}
+                    guests={bundle.siteSettings.cafeGuests ?? []}
+                    works={bundle.works}
+                    brand={bundle.brand}
+                    environment={bundle.environment}
+                    siteSettings={bundle.siteSettings}
+                    assets={effectiveAssets}
+                    rulesStatus={bundle.rulesStatus}
                     onReload={refreshAllAndPublic}
                     onToast={pushToast}
                     onRequestConfirm={setConfirmDialog}
@@ -1003,6 +1094,8 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
                     receipts={bundle.receipts}
                     notices={bundle.notices}
                     radioTracks={bundle.radioTracks}
+                    pixelCollection={bundle.pixelCollection}
+                    cafeDecor={bundle.cafeDecor}
                     onReload={refreshAllAndPublic}
                     onToast={pushToast}
                     onRequestConfirm={setConfirmDialog}

@@ -17,7 +17,7 @@ interface WorkDetailModalProps {
   assets: Record<string, AssetSlot>;
   pairingMenuCatalog?: PairingMenuItem[];
   onClose: () => void;
-  onNavigateReceipt: () => void;
+  onNavigateReceipt?: () => void;
 }
 
 export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
@@ -307,16 +307,20 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
 
             {/* Footer actions */}
             <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-[#DCC3A3] pt-5 dark:border-[#4A3226]">
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onNavigateReceipt();
-                }}
-                className="rounded-sm border border-[#713D16] px-4 py-2.5 text-xs font-semibold text-[#713D16] transition-colors hover:bg-[#EFE3CE] dark:border-[#AC7D55] dark:text-[#DCC3A3] dark:hover:bg-[#302019]"
-              >
-                업데이트 영수증 보기
-              </button>
+              {onNavigateReceipt ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onNavigateReceipt();
+                  }}
+                  className="rounded-sm border border-[#713D16] px-4 py-2.5 text-xs font-semibold text-[#713D16] transition-colors hover:bg-[#EFE3CE] dark:border-[#AC7D55] dark:text-[#DCC3A3] dark:hover:bg-[#302019]"
+                >
+                  업데이트 영수증 보기
+                </button>
+              ) : (
+                <span />
+              )}
 
               {(crackLink || extraLinks.length > 0) && (
                 <div className="flex flex-wrap items-center justify-end gap-2">

@@ -79,14 +79,17 @@ export function clampGuestScale(raw: unknown): number {
 }
 
 export function normalizeGuestTimeSlot(raw: unknown): GuestTimeSlot {
+  const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (val === 'dawn') return 'morning';
+  if (val === 'dusk') return 'evening';
   if (
-    raw === 'morning' ||
-    raw === 'day' ||
-    raw === 'evening' ||
-    raw === 'night' ||
-    raw === 'all'
+    val === 'morning' ||
+    val === 'day' ||
+    val === 'evening' ||
+    val === 'night' ||
+    val === 'all'
   ) {
-    return raw;
+    return val;
   }
   return 'all';
 }

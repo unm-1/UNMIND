@@ -325,7 +325,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(letterId);
     }
 
-    // Private configuration ('letter_policy')
+    // Private configuration ('letter_policy', 'catalog_meta')
     match /private_config/{docId} {
       function isValidLetterPolicy(data) {
         return data.keys().hasAll([
@@ -345,10 +345,27 @@ service cloud.firestore {
           data.updatedAt == request.time;
       }
 
+      function isValidCatalogMeta(data) {
+        return data.keys().hasAll(['configType', 'payload', 'updatedAt']) &&
+          data.keys().hasOnly(['configType', 'payload', 'updatedBy', 'updatedAt']) &&
+          data.configType is string &&
+          data.configType == 'catalog_meta' &&
+          data.payload is map &&
+          (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+          data.updatedAt == request.time;
+      }
+
       allow get: if isAdmin() && isValidId(docId);
       allow list: if isAdmin();
-      allow create: if isAdmin() && isValidId(docId) && docId == 'letter_policy' && isValidLetterPolicy(request.resource.data);
-      allow update: if isAdmin() && isValidId(docId) && docId == 'letter_policy' && isValidLetterPolicy(request.resource.data);
+      allow create: if isAdmin() && isValidId(docId) && (
+        (docId == 'letter_policy' && isValidLetterPolicy(request.resource.data)) ||
+        (docId == 'catalog_meta' && isValidCatalogMeta(request.resource.data))
+      );
+      allow update: if isAdmin() && isValidId(docId) && (
+        (docId == 'letter_policy' && isValidLetterPolicy(request.resource.data)) ||
+        (docId == 'catalog_meta' && isValidCatalogMeta(request.resource.data) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['payload', 'updatedBy', 'updatedAt']))
+      );
       allow delete: if false;
     }
 
@@ -396,6 +413,157 @@ service cloud.firestore {
       allow update: if isAdmin() && isValidId(docId) && docId == 'migration' && isValidMetaState(request.resource.data) &&
         resource.data.seeded == true && request.resource.data.version > resource.data.version;
       allow delete: if false;
+    }
+
+    // Pixel dot asset vault (admin-only reusable pixel sprites; zero visitor reads; no Base64 blobs)
+    match /pixel_collection/{assetId} {
+      function isValidPixelCollectionItem(data) {
+        return data.keys().hasAll([
+            'id', 'name', 'imageUrl', 'category', 'description',
+            'adminMemo', 'isActive', 'sortOrder', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'name', 'imageUrl', 'category', 'workId', 'characterName',
+            'description', 'adminMemo', 'isActive', 'sortOrder', 'createdAt', 'updatedAt'
+          ]) &&
+          data.id is string && data.id == assetId && data.id.size() <= 128 &&
+          data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+          data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 1024 &&
+          (data.imageUrl.matches('^https?://.*') || data.imageUrl.matches('^/[^/].*')) &&
+          data.category in [
+            'character', 'pigeon', 'animal', 'furniture', 'prop',
+            'food_drink', 'plant', 'seasonal_decor', 'easter_egg', 'other'
+          ] &&
+          (!('workId' in data) || (data.workId is string && data.workId.size() <= 128)) &&
+          (!('characterName' in data) || (data.characterName is string && data.characterName.size() <= 80)) &&
+          data.description is string && data.description.size() <= 600 &&
+          data.adminMemo is string && data.adminMemo.size() <= 600 &&
+          data.isActive is bool &&
+          data.sortOrder is number &&
+          data.updatedAt == request.time;
+      }
+
+      allow get: if isAdmin() && isValidId(assetId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(assetId) && isValidPixelCollectionItem(request.resource.data) &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() && isValidId(assetId) && isValidPixelCollectionItem(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin() && isValidId(assetId);
+    }
+
+    // Cafe spatial decor placements (public visitors may only read isVisible == true)
+    match /cafe_decor/{decorId} {
+      function isValidCafeDecor(data) {
+        return data.keys().hasAll([
+            'id', 'name', 'imageUrl', 'scene', 'x', 'y', 'scale', 'flipX',
+            'layerOrder', 'timeSlot', 'season', 'isVisible', 'sortOrder',
+            'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'collectionItemId', 'name', 'imageUrl', 'scene', 'x', 'y',
+            'scale', 'flipX', 'layerOrder', 'timeSlot', 'season',
+            'eventTag', 'eventStartDate', 'eventEndDate',
+            'isVisible', 'sortOrder', 'createdAt', 'updatedAt'
+          ]) &&
+          data.id is string && data.id == decorId && data.id.size() <= 128 &&
+          (!('collectionItemId' in data) || (data.collectionItemId is string && data.collectionItemId.size() <= 128)) &&
+          data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+          data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 1024 &&
+          (data.imageUrl.matches('^https?://.*') || data.imageUrl.matches('^/[^/].*')) &&
+          data.scene in ['interior', 'exterior'] &&
+          data.x is number && data.x >= 2 && data.x <= 98 &&
+          data.y is number && data.y >= 5 && data.y <= 98 &&
+          data.scale is number && data.scale >= 0.3 && data.scale <= 3.0 &&
+          data.flipX is bool &&
+          data.layerOrder is number && data.layerOrder >= 1 && data.layerOrder <= 99 &&
+          data.timeSlot in ['all', 'morning', 'day', 'evening', 'night'] &&
+          data.season in ['all', 'spring', 'summer', 'autumn', 'winter'] &&
+          (!('eventTag' in data) || (data.eventTag is string && data.eventTag.size() <= 40)) &&
+          (!('eventStartDate' in data) || (data.eventStartDate is string && (data.eventStartDate == '' || data.eventStartDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))) &&
+          (!('eventEndDate' in data) || (data.eventEndDate is string && (data.eventEndDate == '' || data.eventEndDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))) &&
+          data.isVisible is bool &&
+          data.sortOrder is number &&
+          data.updatedAt == request.time;
+      }
+
+      allow get: if isValidId(decorId) && (resource.data.isVisible == true || isAdmin());
+      allow list: if resource.data.isVisible == true || isAdmin();
+      allow create: if isAdmin() && isValidId(decorId) && isValidCafeDecor(request.resource.data) &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() && isValidId(decorId) && isValidCafeDecor(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin() && isValidId(decorId);
+    }
+
+    // Cafe guest characters (public visitors may only read isVisible == true)
+    match /cafe_guests/{guestId} {
+      function isValidGuestDialogueAt(list, idx) {
+        return list.size() <= idx || (list[idx] is string && list[idx].size() <= 180);
+      }
+
+      function isValidCafeGuest(data) {
+        return data.keys().hasAll([
+            'id', 'name', 'imageUrl', 'scale', 'flipX', 'layerOrder',
+            'defaultX', 'defaultY', 'isVisible', 'timeSlot', 'isRandomSpawn',
+            'spawnProbability', 'movementEnabled', 'moveRange', 'dialogueEnabled',
+            'dialogues', 'sortOrder', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'name', 'workId', 'imageUrl', 'scale', 'flipX', 'layerOrder',
+            'defaultX', 'defaultY', 'isVisible', 'timeSlot', 'isRandomSpawn',
+            'spawnProbability', 'movementEnabled', 'moveRange', 'dialogueEnabled',
+            'dialogues', 'sortOrder', 'createdAt', 'updatedAt'
+          ]) &&
+          data.id is string && data.id == guestId && data.id.size() <= 128 &&
+          data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+          (!('workId' in data) || (data.workId is string && data.workId.size() <= 128)) &&
+          data.imageUrl is string && data.imageUrl.size() <= 1024 &&
+          (data.imageUrl == '' || data.imageUrl.matches('^https?://.*') || data.imageUrl.matches('^/[^/].*')) &&
+          data.scale is number && data.scale >= 0.4 && data.scale <= 2.5 &&
+          data.flipX is bool &&
+          data.layerOrder is number && data.layerOrder >= 1 && data.layerOrder <= 99 &&
+          data.defaultX is number && data.defaultX >= 5 && data.defaultX <= 95 &&
+          data.defaultY is number && data.defaultY >= 35 && data.defaultY <= 95 &&
+          data.isVisible is bool &&
+          data.timeSlot in ['all', 'morning', 'day', 'evening', 'night'] &&
+          data.isRandomSpawn is bool &&
+          data.spawnProbability is number && data.spawnProbability >= 0 && data.spawnProbability <= 100 &&
+          data.movementEnabled is bool &&
+          data.moveRange is number && data.moveRange >= 0 && data.moveRange <= 35 &&
+          data.dialogueEnabled is bool &&
+          data.dialogues is list && data.dialogues.size() <= 20 &&
+          isValidGuestDialogueAt(data.dialogues, 0) &&
+          isValidGuestDialogueAt(data.dialogues, 1) &&
+          isValidGuestDialogueAt(data.dialogues, 2) &&
+          isValidGuestDialogueAt(data.dialogues, 3) &&
+          isValidGuestDialogueAt(data.dialogues, 4) &&
+          isValidGuestDialogueAt(data.dialogues, 5) &&
+          isValidGuestDialogueAt(data.dialogues, 6) &&
+          isValidGuestDialogueAt(data.dialogues, 7) &&
+          isValidGuestDialogueAt(data.dialogues, 8) &&
+          isValidGuestDialogueAt(data.dialogues, 9) &&
+          isValidGuestDialogueAt(data.dialogues, 10) &&
+          isValidGuestDialogueAt(data.dialogues, 11) &&
+          isValidGuestDialogueAt(data.dialogues, 12) &&
+          isValidGuestDialogueAt(data.dialogues, 13) &&
+          isValidGuestDialogueAt(data.dialogues, 14) &&
+          isValidGuestDialogueAt(data.dialogues, 15) &&
+          isValidGuestDialogueAt(data.dialogues, 16) &&
+          isValidGuestDialogueAt(data.dialogues, 17) &&
+          isValidGuestDialogueAt(data.dialogues, 18) &&
+          isValidGuestDialogueAt(data.dialogues, 19) &&
+          data.sortOrder is number &&
+          data.updatedAt == request.time;
+      }
+
+      allow get: if isValidId(guestId) && (resource.data.isVisible == true || isAdmin());
+      allow list: if resource.data.isVisible == true || isAdmin();
+      allow create: if isAdmin() && isValidId(guestId) && isValidCafeGuest(request.resource.data) &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() && isValidId(guestId) && isValidCafeGuest(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin() && isValidId(guestId);
     }
   }
 }

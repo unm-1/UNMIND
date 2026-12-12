@@ -2,6 +2,7 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {ArrowRight, ArrowUpDown, ChevronDown, ChevronRight, Sparkles, Star} from 'lucide-react';
 import type {
   AssetSlot,
+  PageId,
   RoastingProject,
   SiteBrandConfig,
   WorkItem,
@@ -32,6 +33,7 @@ interface CafeMenuBoardModalProps {
   menuSortMode?: WorkSortMode;
   roasting: RoastingProject[];
   assets: Record<string, AssetSlot>;
+  visiblePageIds?: Set<PageId>;
   onSelectWork: (work: WorkItem) => void;
   onOpenRoastingRoom: () => void;
 }
@@ -52,12 +54,48 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
   menuSortMode = 'manual',
   roasting,
   assets,
+  visiblePageIds,
   onSelectWork,
   onOpenRoastingRoom,
 }) => {
-  const [tab, setTab] = useState<MenuBoardTab>(initialTab);
+  const canShowMenu = !visiblePageIds || visiblePageIds.has('menu');
+  const canShowSignature = !visiblePageIds || visiblePageIds.has('signature');
+  const canShowSeasonal = !visiblePageIds || visiblePageIds.has('seasonal');
+  const canShowRoasting = !visiblePageIds || visiblePageIds.has('roasting');
+
+  const availableTabs = useMemo(() => {
+    const list: Array<{id: MenuBoardTab; label: string}> = [];
+    if (canShowMenu) {
+      list.push({id: 'all', label: 'ALL MENU'});
+    }
+    if (canShowSignature) {
+      list.push({id: 'signature', label: 'SIGNATURE'});
+    }
+    if (canShowSeasonal) {
+      list.push({id: 'seasonal', label: 'SEASONAL'});
+    }
+    if (canShowMenu) {
+      list.push({id: 'barista_pick', label: 'BARISTA PICK'});
+    }
+    if (canShowRoasting) {
+      list.push({id: 'upcoming', label: '예정작 · COMING SOON'});
+    }
+    return list;
+  }, [canShowMenu, canShowSignature, canShowSeasonal, canShowRoasting]);
+
+  const [tab, setTab] = useState<MenuBoardTab>(() =>
+    availableTabs.some((t) => t.id === initialTab)
+      ? initialTab
+      : availableTabs[0]?.id ?? 'all'
+  );
   const [sortMode, setSortMode] = useState<WorkSortMode>(menuSortMode);
   const [collapsedSeries, setCollapsedSeries] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (availableTabs.length > 0 && !availableTabs.some((t) => t.id === tab)) {
+      setTab(availableTabs[0].id);
+    }
+  }, [availableTabs, tab]);
 
   useEffect(() => {
     setSortMode(menuSortMode);
@@ -218,13 +256,7 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
         {/* Menu Board Category Tabs + Sort Selector */}
         <div className="flex shrink-0 flex-col items-stretch gap-2 lg:items-end">
           <div className="flex flex-wrap items-center gap-1.5 rounded-sm border border-[#5E4132] bg-[#221510] p-1.5">
-            {[
-              {id: 'all' as const, label: 'ALL MENU'},
-              {id: 'signature' as const, label: 'SIGNATURE'},
-              {id: 'seasonal' as const, label: 'SEASONAL'},
-              {id: 'barista_pick' as const, label: 'BARISTA PICK'},
-              {id: 'upcoming' as const, label: '예정작 · COMING SOON'},
-            ].map((item) => (
+            {availableTabs.map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -260,7 +292,7 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
       </div>
 
       {/* 01. SIGNATURE HOUSE BLENDS (Series Grouped) */}
-      {(tab === 'all' || tab === 'signature') && (
+      {canShowSignature && (tab === 'all' || tab === 'signature') && (
         <section>
           <div className="mb-3 flex items-center justify-between border-b border-[#DCC3A3] pb-2 dark:border-[#4A3226]">
             <div className="flex items-center gap-2">
@@ -348,7 +380,7 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
       )}
 
       {/* 02. NEW & SEASONAL MENU (Sorted by Release Date Desc) */}
-      {(tab === 'all' || tab === 'seasonal') && (
+      {canShowSeasonal && (tab === 'all' || tab === 'seasonal') && (
         <section>
           <div className="mb-3 flex items-center justify-between border-b border-[#DCC3A3] pb-2 dark:border-[#4A3226]">
             <div className="flex items-center gap-2">
@@ -374,7 +406,7 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
       )}
 
       {/* 03. BARISTA PICK (Featured Works Sorted by Work Updated At Desc) */}
-      {(tab === 'all' || tab === 'barista_pick') && (
+      {canShowMenu && (tab === 'all' || tab === 'barista_pick') && (
         <section>
           <div className="mb-3 flex items-center justify-between border-b border-[#DCC3A3] pb-2 dark:border-[#4A3226]">
             <div className="flex items-center gap-2">
@@ -400,7 +432,7 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
       )}
 
       {/* 04. SINGLE ORIGIN */}
-      {tab === 'all' && (
+      {canShowMenu && tab === 'all' && (
         <section>
           <div className="mb-3 flex items-center justify-between border-b border-[#DCC3A3] pb-2 dark:border-[#4A3226]">
             <h3 className="font-pixel text-sm font-bold text-[#713D16] dark:text-[#AC7D55]">
@@ -417,7 +449,7 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
       )}
 
       {/* 05. COMING SOON */}
-      {(tab === 'all' || tab === 'upcoming') && (
+      {canShowRoasting && (tab === 'all' || tab === 'upcoming') && (
         <section>
           <div className="mb-3 flex items-center justify-between border-b border-[#DCC3A3] pb-2 dark:border-[#4A3226]">
             <div className="flex items-center gap-2">

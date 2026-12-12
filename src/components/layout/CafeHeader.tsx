@@ -40,6 +40,28 @@ export const CafeHeader: React.FC<CafeHeaderProps> = ({
 
   const visibleIds = useMemo(() => new Set(visibleDirectory.map((d) => d.id)), [visibleDirectory]);
 
+  const orderById = useMemo(() => {
+    const map = new Map<PageId, number>();
+    directory.forEach((d, idx) => {
+      map.set(d.id, Number.isFinite(Number(d.order)) ? Number(d.order) : idx + 1);
+    });
+    return map;
+  }, [directory]);
+
+  const orderedPrimaryNav = useMemo(() => {
+    return PRIMARY_NAV.filter((nav) => nav.matches.some((m) => visibleIds.has(m))).sort(
+      (a, b) => {
+        const minA = Math.min(
+          ...a.matches.filter((m) => visibleIds.has(m)).map((m) => orderById.get(m) ?? 999)
+        );
+        const minB = Math.min(
+          ...b.matches.filter((m) => visibleIds.has(m)).map((m) => orderById.get(m) ?? 999)
+        );
+        return minA - minB;
+      }
+    );
+  }, [visibleIds, orderById]);
+
   const handleSelect = (page: PageId) => {
     if (page === 'staff' && onOpenAdmin) {
       setMobileOpen(false);
@@ -73,21 +95,27 @@ export const CafeHeader: React.FC<CafeHeaderProps> = ({
           </span>
         </button>
 
-        {/* Zone 2: Concise single-line text nav links respecting admin visibility */}
+        {/* Zone 2: Concise single-line text nav links respecting admin visibility & order */}
         <nav className="hidden items-center gap-6 lg:flex" aria-label="카페 빠른 이동">
-          {PRIMARY_NAV.filter(
-            (nav) => nav.id === 'home' || nav.matches.some((m) => visibleIds.has(m))
-          ).map((item) => {
+          {orderedPrimaryNav.map((item) => {
             const isActive = item.matches.includes(currentPage);
             const firstVisibleTarget =
               item.id === 'home'
                 ? 'home'
                 : (item.matches.find((m) => visibleIds.has(m)) ?? item.id);
+            const targetMenuTab =
+              firstVisibleTarget === 'menu'
+                ? visibleIds.has('menu')
+                  ? 'menu'
+                  : visibleIds.has('signature')
+                    ? 'signature'
+                    : 'seasonal'
+                : firstVisibleTarget;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => handleSelect(firstVisibleTarget)}
+                onClick={() => handleSelect(targetMenuTab)}
                 className={`shrink-0 border-b-2 py-1 font-pixel text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-[#713D16] ${
                   isActive
                     ? 'border-[#713D16] text-[#713D16] dark:border-[#AC7D55] dark:text-[#F8EEDD]'

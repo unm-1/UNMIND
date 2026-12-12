@@ -16,10 +16,12 @@ import {firestoreService, makeSafeDocId} from '../../services/firestoreService';
 import type {
   AdminDefaultTimePreset,
   BaristaNote,
+  CafeDecorPlacement,
   CafeEnvironmentConfig,
   ContentBackupBundle,
   LettersBackupBundle,
   NoticeItem,
+  PixelCollectionItem,
   RadioTrack,
   ReceiptEntry,
   RoastingProject,
@@ -28,6 +30,7 @@ import type {
   SiteSettingsConfig,
   WorkItem,
 } from '../../types/cafe';
+import {DECOR_EVENT_PRESETS, sanitizeDecorEventTag} from '../../utils/pixelCollection';
 import {
   downloadJsonFile,
   formatSafeErrorMessage,
@@ -502,13 +505,13 @@ export const AdminAssetsSection: React.FC<AdminAssetsSectionProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DCC3A3] pb-4 dark:border-[#4A3226]">
         <div>
           <p className="font-pixel text-xs font-semibold text-[#713D16] dark:text-[#AC7D55]">
-            PIXEL &amp; ILLUSTRATION ASSETS · URL ONLY
+            PIXEL ART PROPS &amp; ILLUSTRATION INVENTORY · ADMIN ONLY
           </p>
           <h2 className="mt-1 text-xl font-bold text-[#302019] dark:text-[#F8EEDD]">
-            이미지 · 도트 에셋 URL 관리 ({slots.length}종)
+            카페 도트 가구 · 소품 인벤토리 및 이미지 URL 관리 ({slots.length}종)
           </h2>
           <p className="mt-1 text-xs text-[#302019]/75 dark:text-[#DCC3A3]/75">
-            외부 CDN/GitHub Raw/R2 이미지 URL만 저장하며 Firestore에 바이너리를 업로드하지 않습니다.
+            외부 CDN/GitHub Raw/R2 이미지 URL만 저장하며 Firestore에 바이너리를 업로드하지 않습니다. 가구·소품 인벤토리 목록은 방문자 ABOUT US에서 분리되어 관리자 전용으로 관리됩니다.
           </p>
         </div>
 
@@ -783,6 +786,60 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
             />
             <span>커피 김 · 간판 · 조명 애니메이션 ON</span>
           </label>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 border-t border-[#DCC3A3] pt-3 sm:grid-cols-2 dark:border-[#4A3226]">
+          <div>
+            <label className="block text-xs font-semibold">
+              활성 카페 이벤트 프리셋 (이벤트 장식 연동)
+            </label>
+            <select
+              value={
+                DECOR_EVENT_PRESETS.some((p) => p.value === (settingsDraft.activeEventTag ?? ''))
+                  ? (settingsDraft.activeEventTag ?? '')
+                  : '__custom__'
+              }
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === '__custom__') return;
+                setSettingsDraft({...settingsDraft, activeEventTag: v});
+                onDirtyChange(true);
+              }}
+              className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+            >
+              {DECOR_EVENT_PRESETS.map((preset) => (
+                <option key={preset.value || '__none__'} value={preset.value}>
+                  {preset.label}
+                </option>
+              ))}
+              {!DECOR_EVENT_PRESETS.some(
+                (p) => p.value === (settingsDraft.activeEventTag ?? '')
+              ) && (
+                <option value="__custom__">
+                  직접 입력: {settingsDraft.activeEventTag}
+                </option>
+              )}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold">
+              활성 이벤트 태그 직접 입력 (최대 40자, 영문/한글)
+            </label>
+            <input
+              type="text"
+              maxLength={40}
+              value={settingsDraft.activeEventTag ?? ''}
+              onChange={(e) => {
+                setSettingsDraft({
+                  ...settingsDraft,
+                  activeEventTag: sanitizeDecorEventTag(e.target.value),
+                });
+                onDirtyChange(true);
+              }}
+              placeholder="예: christmas, anniversary, spring-fair (비우면 없음)"
+              className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+            />
+          </div>
         </div>
       </section>
 
@@ -1165,6 +1222,8 @@ interface AdminBackupSectionProps {
   receipts: ReceiptEntry[];
   notices: NoticeItem[];
   radioTracks: RadioTrack[];
+  pixelCollection?: PixelCollectionItem[];
+  cafeDecor?: CafeDecorPlacement[];
   onReload: () => Promise<void>;
   onToast: (kind: ToastKind, text: string) => void;
   onRequestConfirm: (dialog: ConfirmDialogState) => void;
@@ -1178,6 +1237,8 @@ const VALID_BACKUP_KINDS = new Set([
   'environment',
   'site_settings',
   'cafe_guests',
+  'pixel_collection',
+  'cafe_decor',
   'letters',
 ]);
 
@@ -1192,6 +1253,8 @@ export const AdminBackupSection: React.FC<AdminBackupSectionProps> = ({
   receipts,
   notices,
   radioTracks,
+  pixelCollection = [],
+  cafeDecor = [],
   onReload,
   onToast,
   onRequestConfirm,
@@ -1245,6 +1308,12 @@ export const AdminBackupSection: React.FC<AdminBackupSectionProps> = ({
     if (kind === 'full-content' || kind === 'radio') {
       bundle.radioTracks = radioTracks;
     }
+    if (kind === 'full-content' || kind === 'pixel_collection') {
+      bundle.pixelCollection = pixelCollection;
+    }
+    if (kind === 'full-content' || kind === 'cafe_decor') {
+      bundle.cafeDecor = cafeDecor;
+    }
     downloadJsonFile(`unmind-coffee-${kind}-${stamp}.json`, bundle);
     onToast('success', `${kind} JSON 백업 파일을 다운로드했습니다.`);
   };
@@ -1287,6 +1356,8 @@ export const AdminBackupSection: React.FC<AdminBackupSectionProps> = ({
         'seriesCatalog',
         'pairingMenuCatalog',
         'cafeGuests',
+        'pixelCollection',
+        'cafeDecor',
         'roasting',
         'notes',
         'receipts',
@@ -1325,6 +1396,12 @@ export const AdminBackupSection: React.FC<AdminBackupSectionProps> = ({
     const guestsList =
       parsedPreview.cafeGuests ?? parsedPreview.siteSettings?.cafeGuests;
     if (guestsList) parts.push(`손님 캐릭터 ${guestsList.length}명`);
+    if (parsedPreview.pixelCollection) {
+      parts.push(`도트 보관함 ${parsedPreview.pixelCollection.length}점`);
+    }
+    if (parsedPreview.cafeDecor) {
+      parts.push(`카페 장식 ${parsedPreview.cafeDecor.length}개`);
+    }
     if (parsedPreview.works) parts.push(`작품 ${parsedPreview.works.length}건`);
     if (parsedPreview.roasting) parts.push(`로스팅 ${parsedPreview.roasting.length}건`);
     if (parsedPreview.notes) parts.push(`노트 ${parsedPreview.notes.length}건`);
@@ -1437,6 +1514,24 @@ export const AdminBackupSection: React.FC<AdminBackupSectionProps> = ({
           className="flex items-center justify-between rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-4 text-left text-xs font-semibold dark:border-[#4A3226] dark:bg-[#1B110C]"
         >
           <span>손님 캐릭터 백업 ({siteSettings.cafeGuests?.length ?? 0}명)</span>
+          <Download className="h-4 w-4 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => exportContent('pixel_collection')}
+          className="flex items-center justify-between rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-4 text-left text-xs font-semibold dark:border-[#4A3226] dark:bg-[#1B110C]"
+        >
+          <span>도트 보관함 백업 ({pixelCollection.length}점)</span>
+          <Download className="h-4 w-4 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => exportContent('cafe_decor')}
+          className="flex items-center justify-between rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-4 text-left text-xs font-semibold dark:border-[#4A3226] dark:bg-[#1B110C]"
+        >
+          <span>카페 장식 배치 백업 ({cafeDecor.length}개)</span>
           <Download className="h-4 w-4 shrink-0" />
         </button>
 

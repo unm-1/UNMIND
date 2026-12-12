@@ -28,7 +28,6 @@ import {SafeImage} from '../common/SafeImage';
 import {
   PixelLetterBox,
   PixelNoticeBoard,
-  PixelSpriteByType,
   PixelTurntable,
 } from '../pixel/PixelSprites';
 
@@ -1102,9 +1101,6 @@ interface AboutUsPageProps {
 
 export const AboutUsPage: React.FC<AboutUsPageProps> = ({brand, faqs, assets}) => {
   const [openFaqId, setOpenFaqId] = useState<string>(faqs[0]?.id ?? '');
-  const pixelSlots = Object.values(assets).filter(
-    (a) => a.layer === 'object' || a.layer === 'furniture'
-  );
 
   return (
     <div className="mx-auto max-w-6xl space-y-12 px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
@@ -1219,34 +1215,6 @@ export const AboutUsPage: React.FC<AboutUsPageProps> = ({brand, faqs, assets}) =
               </div>
             );
           })}
-        </div>
-      </section>
-
-      {/* Replaceable Pixel Props Inventory */}
-      <section>
-        <div className="border-b border-[#DCC3A3] pb-4 dark:border-[#4A3226]">
-          <p className="font-pixel text-xs font-semibold text-[#566B50] dark:text-[#96B78B]">
-            PIXEL ART PROPS INVENTORY
-          </p>
-          <h2 className="mt-1 text-xl font-bold text-[#302019] dark:text-[#F8EEDD]">
-            카페 도트 가구 · 소품 인벤토리 ({pixelSlots.length}종)
-          </h2>
-        </div>
-        <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-          {pixelSlots.map((slot) => (
-            <div
-              key={slot.key}
-              className="flex flex-col items-center rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-4 text-center dark:border-[#4A3226] dark:bg-[#241711]"
-            >
-              <PixelSpriteByType src={slot.src} className="h-10 w-10" />
-              <p className="mt-3 text-xs font-semibold text-[#302019] dark:text-[#F8EEDD]">
-                {slot.label}
-              </p>
-              <p className="mt-1 w-full truncate font-mono-tabular text-[10px] text-[#566B50] dark:text-[#96B78B]">
-                {slot.src ? '등록됨' : slot.recommendedPath}
-              </p>
-            </div>
-          ))}
         </div>
       </section>
     </div>

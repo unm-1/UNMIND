@@ -17,6 +17,7 @@ import {
   where,
   writeBatch,
   type DocumentData,
+  type Query,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import {CAFE_ASSETS} from '../data/assets';
@@ -36,15 +37,19 @@ import type {
   AssetSlot,
   AuditLogEntry,
   BaristaNote,
+  CafeDecorPlacement,
   CafeEnvironmentConfig,
   CafeGuestCharacter,
   ContentBackupBundle,
   DbConnectionState,
+  LegacySecuritySyncStatus,
   LetterPolicyConfig,
   LettersBackupBundle,
   LetterStatus,
+  NavDirectoryItem,
   NoticeItem,
   PairingMenuItem,
+  PixelCollectionItem,
   RadioLyricLine,
   RadioTrack,
   ReceiptEntry,
@@ -56,7 +61,26 @@ import type {
   WorkSeriesItem,
   WorkSortMode,
 } from '../types/cafe';
-import {sanitizeCafeGuests, stripPrivateGuests} from '../utils/cafeGuests';
+import {
+  isDataOrBase64ImageUrl,
+  sanitizeCafeGuests,
+  stripPrivateGuests,
+} from '../utils/cafeGuests';
+import {DEFAULT_SPATIAL_LAYOUT, sanitizeSpatialLayout} from '../utils/cafeLayout';
+import {
+  makeDecorPlacementId,
+  makePixelCollectionId,
+  normalizeDecorScene,
+  normalizeDecorSeason,
+  normalizePixelCategory,
+  normalizeUrlForDuplicateCheck,
+  sanitizeCafeDecorPlacement,
+  sanitizeDecorEventDate,
+  sanitizeDecorEventTag,
+  sanitizePixelCollectionItem,
+  sanitizePixelImageUrl,
+  stripPrivateDecorPlacements,
+} from '../utils/pixelCollection';
 import {
   isValidRoastLevelCode,
   ROAST_LEVEL_MAP,
@@ -92,6 +116,54 @@ export const DEFAULT_LETTER_POLICY: LetterPolicyConfig = {
     '욕설·비방·개인정보(연락처/실명)·불법 홍보·스팸 도배는 사전 통보 없이 차단 및 삭제될 수 있습니다.',
 };
 
+export function normalizeNavMenuItems(rawItems: unknown): NavDirectoryItem[] {
+  const defaultById = new Map(NAV_DIRECTORY.map((item, idx) => [item.id, {item, idx}]));
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    return NAV_DIRECTORY.map((item, idx) => ({
+      ...item,
+      visible: true,
+      order: idx + 1,
+    }));
+  }
+
+  const seen = new Set<string>();
+  const normalized: NavDirectoryItem[] = [];
+  rawItems.forEach((entry, idx) => {
+    if (!entry || typeof entry !== 'object') return;
+    const rec = entry as Partial<NavDirectoryItem>;
+    const id = rec.id;
+    if (!id || !defaultById.has(id) || seen.has(id)) return;
+    seen.add(id);
+    const def = defaultById.get(id)!.item;
+    normalized.push({
+      ...def,
+      id,
+      enLabel: typeof rec.enLabel === 'string' && rec.enLabel.trim() ? rec.enLabel.trim() : def.enLabel,
+      koLabel: typeof rec.koLabel === 'string' && rec.koLabel.trim() ? rec.koLabel.trim() : def.koLabel,
+      description: typeof rec.description === 'string' ? rec.description : def.description,
+      visible: rec.visible !== false,
+      order: Number.isFinite(Number(rec.order)) ? Number(rec.order) : idx + 1,
+    });
+  });
+
+  NAV_DIRECTORY.forEach((def, idx) => {
+    if (!seen.has(def.id)) {
+      normalized.push({
+        ...def,
+        visible: true,
+        order: normalized.length + idx + 1,
+      });
+    }
+  });
+
+  return normalized
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+    .map((item, idx) => ({
+      ...item,
+      order: idx + 1,
+    }));
+}
+
 export const DEFAULT_SITE_SETTINGS: SiteSettingsConfig = {
   maintenanceMode: false,
   maintenanceMessage: '잠시 카페 원두와 메뉴를 정비하고 있습니다. 곧 다시 문을 열겠습니다.',
@@ -100,14 +172,12 @@ export const DEFAULT_SITE_SETTINGS: SiteSettingsConfig = {
   lettersEnabled: false,
   radioEnabled: true,
   letterForbiddenNotice: DEFAULT_LETTER_POLICY.forbiddenNotice,
-  navMenuItems: NAV_DIRECTORY.map((item, idx) => ({
-    ...item,
-    visible: true,
-    order: idx + 1,
-  })),
+  navMenuItems: normalizeNavMenuItems(NAV_DIRECTORY),
   faqs: PREVIEW_FAQS,
   cafeGuests: [],
   guestDragEnabled: true,
+  activeEventTag: '',
+  spatialLayout: DEFAULT_SPATIAL_LAYOUT,
 };
 
 export interface PublicCafeSnapshot {
@@ -116,6 +186,7 @@ export interface PublicCafeSnapshot {
   environment: CafeEnvironmentConfig;
   siteSettings: SiteSettingsConfig;
   assets: Record<string, AssetSlot>;
+  cafeDecor: CafeDecorPlacement[];
   works: WorkItem[];
   roasting: RoastingProject[];
   notes: BaristaNote[];
@@ -501,6 +572,322 @@ function mapRadioTrackFromDoc(data: DocumentData): RadioTrack {
   };
 }
 
+function isPermissionDeniedError(error: unknown): boolean {
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as {code?: unknown}).code).toLowerCase()
+      : '';
+  if (code.includes('permission-denied')) return true;
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return msg.includes('permission-denied') || msg.includes('insufficient permissions');
+}
+
+async function safeListDocs(q: Query<DocumentData>): Promise<{
+  docs: QueryDocumentSnapshot<DocumentData>[];
+  permissionDenied: boolean;
+}> {
+  try {
+    const snap = await getDocs(q);
+    return {docs: snap.docs, permissionDenied: false};
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      return {docs: [], permissionDenied: true};
+    }
+    throw error;
+  }
+}
+
+function mapPixelCollectionFromDoc(data: DocumentData): PixelCollectionItem {
+  const normalized = sanitizePixelCollectionItem({
+    id: String(data.id ?? ''),
+    name: String(data.name ?? ''),
+    imageUrl: String(data.imageUrl ?? ''),
+    category: normalizePixelCategory(data.category),
+    workId: data.workId ? String(data.workId) : undefined,
+    characterName: data.characterName ? String(data.characterName) : undefined,
+    description: String(data.description ?? ''),
+    adminMemo: String(data.adminMemo ?? ''),
+    isActive: data.isActive !== false,
+    sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 0,
+    createdAtMs: data.createdAt ? toMillis(data.createdAt) : undefined,
+    updatedAtMs: data.updatedAt ? toMillis(data.updatedAt) : undefined,
+  });
+  return normalized;
+}
+
+function buildPixelCollectionPayload(item: PixelCollectionItem, id: string) {
+  const name = sanitizeText(item.name, 100);
+  if (!name) {
+    throw new Error('도트 이미지 이름을 입력해 주세요.');
+  }
+  const rawUrl = (item.imageUrl ?? '').trim();
+  if (!rawUrl) {
+    throw new Error('도트 이미지 URL을 입력해 주세요.');
+  }
+  if (isDataOrBase64ImageUrl(rawUrl)) {
+    throw new Error('Base64(data:) 이미지는 Firestore에 직접 저장할 수 없습니다.');
+  }
+  const imageUrl = sanitizePixelImageUrl(rawUrl);
+  if (!imageUrl || imageUrl.length > 1024) {
+    throw new Error('올바른 이미지 URL(https://, http:// 또는 / 경로, 최대 1024자)만 허용됩니다.');
+  }
+  return sanitizeFirestoreValue({
+    id,
+    name,
+    imageUrl,
+    category: normalizePixelCategory(item.category),
+    workId: sanitizeText(item.workId ?? '', 128).replace(/[^a-zA-Z0-9_-]/g, ''),
+    characterName: sanitizeText(item.characterName ?? '', 80),
+    description: sanitizeText(item.description ?? '', 600),
+    adminMemo: sanitizeText(item.adminMemo ?? '', 600),
+    isActive: item.isActive !== false,
+    sortOrder: Number.isFinite(Number(item.sortOrder)) ? Math.round(Number(item.sortOrder)) : 1,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+function mapCafeDecorFromDoc(data: DocumentData): CafeDecorPlacement {
+  return sanitizeCafeDecorPlacement({
+    id: String(data.id ?? ''),
+    collectionItemId: data.collectionItemId ? String(data.collectionItemId) : undefined,
+    name: String(data.name ?? ''),
+    imageUrl: String(data.imageUrl ?? ''),
+    scene: normalizeDecorScene(data.scene),
+    x: Number(data.x),
+    y: Number(data.y),
+    scale: Number(data.scale),
+    flipX: Boolean(data.flipX),
+    layerOrder: Number(data.layerOrder),
+    timeSlot: data.timeSlot,
+    season: normalizeDecorSeason(data.season),
+    eventTag: data.eventTag ? sanitizeDecorEventTag(String(data.eventTag)) : '',
+    eventStartDate: data.eventStartDate ? sanitizeDecorEventDate(String(data.eventStartDate)) : '',
+    eventEndDate: data.eventEndDate ? sanitizeDecorEventDate(String(data.eventEndDate)) : '',
+    isVisible: data.isVisible !== false,
+    sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 0,
+  });
+}
+
+function buildCafeDecorPayload(decor: CafeDecorPlacement, id: string) {
+  const rawUrl = (decor.imageUrl ?? '').trim();
+  if (!rawUrl || isDataOrBase64ImageUrl(rawUrl)) {
+    throw new Error('유효한 도트 이미지 URL(Base64 불가)이 필요합니다.');
+  }
+  const normalized = sanitizeCafeDecorPlacement({...decor, id});
+  if (!normalized.imageUrl || normalized.imageUrl.length > 1024) {
+    throw new Error('장식 이미지 URL은 https://, http:// 또는 / 경로(최대 1024자)만 허용됩니다.');
+  }
+  return sanitizeFirestoreValue({
+    id,
+    collectionItemId: normalized.collectionItemId ?? '',
+    name: normalized.name,
+    imageUrl: normalized.imageUrl,
+    scene: normalized.scene,
+    x: normalized.x,
+    y: normalized.y,
+    scale: normalized.scale,
+    flipX: normalized.flipX,
+    layerOrder: normalized.layerOrder,
+    timeSlot: normalized.timeSlot,
+    season: normalized.season,
+    eventTag: normalized.eventTag ?? '',
+    eventStartDate: normalized.eventStartDate ?? '',
+    eventEndDate: normalized.eventEndDate ?? '',
+    isVisible: normalized.isVisible,
+    sortOrder: normalized.sortOrder,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+function mapCafeGuestFromDoc(data: DocumentData): CafeGuestCharacter | null {
+  const [clean] = sanitizeCafeGuests([data]);
+  return clean ?? null;
+}
+
+function buildCafeGuestDocPayload(guest: CafeGuestCharacter, id: string) {
+  const rawUrl = (guest.imageUrl ?? '').trim();
+  if (rawUrl && isDataOrBase64ImageUrl(rawUrl)) {
+    throw new Error('Base64(data:) 이미지는 Firestore에 직접 저장할 수 없습니다.');
+  }
+  const [clean] = sanitizeCafeGuests([{...guest, id}]);
+  if (!clean) {
+    throw new Error('손님 캐릭터 이름이 비어 있습니다.');
+  }
+  if (clean.imageUrl.length > 1024) {
+    throw new Error('캐릭터 이미지 URL은 최대 1024자까지 허용됩니다.');
+  }
+  return sanitizeFirestoreValue({
+    id,
+    name: clean.name,
+    workId: clean.workId ?? '',
+    imageUrl: clean.imageUrl,
+    scale: clean.scale,
+    flipX: clean.flipX,
+    layerOrder: clean.layerOrder,
+    defaultX: clean.defaultX,
+    defaultY: clean.defaultY,
+    isVisible: clean.isVisible,
+    timeSlot: clean.timeSlot,
+    isRandomSpawn: clean.isRandomSpawn,
+    spawnProbability: clean.spawnProbability,
+    movementEnabled: clean.movementEnabled,
+    moveRange: clean.moveRange,
+    dialogueEnabled: clean.dialogueEnabled,
+    dialogues: clean.dialogues,
+    sortOrder: clean.sortOrder,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+function makeGuestDedupSignature(
+  guest: Pick<
+    CafeGuestCharacter,
+    | 'id'
+    | 'name'
+    | 'imageUrl'
+    | 'workId'
+    | 'defaultX'
+    | 'defaultY'
+    | 'timeSlot'
+    | 'isVisible'
+    | 'isRandomSpawn'
+    | 'spawnProbability'
+  >
+): string {
+  const normUrl = normalizeUrlForDuplicateCheck(guest.imageUrl);
+  const normName = guest.name.trim().toLowerCase();
+  const normWork = (guest.workId ?? '').trim();
+  const spawnKey = `${guest.defaultX},${guest.defaultY},${guest.timeSlot},${guest.isVisible},${guest.isRandomSpawn},${guest.spawnProbability}`;
+  if (normName && normUrl) {
+    return `nu:${normName}||${normUrl}||${normWork}||${spawnKey}`;
+  }
+  return `id:${guest.id}||${normName}||${spawnKey}`;
+}
+
+export function projectPublicWorkMetaMap(
+  fullMetaMap: Record<string, WorkExtendedMeta> | undefined,
+  worksVisibilityMap: Map<string, boolean>,
+  fullPairingCatalog: PairingMenuItem[]
+): Record<string, WorkExtendedMeta> {
+  if (!fullMetaMap || typeof fullMetaMap !== 'object') return {};
+  const privatePairingIds = new Set(
+    fullPairingCatalog.filter((m) => m.isPublic === false).map((m) => m.id)
+  );
+  const publicMetaMap: Record<string, WorkExtendedMeta> = {};
+
+  for (const [workId, rawMeta] of Object.entries(fullMetaMap)) {
+    if (!rawMeta || typeof rawMeta !== 'object') continue;
+    // Strip metadata for all hidden (isPublic === false) or unknown/deleted works
+    if (worksVisibilityMap.get(workId) !== true) {
+      continue;
+    }
+    const nextMeta: WorkExtendedMeta = {...rawMeta};
+    if (nextMeta.pairingPublished === false) {
+      nextMeta.pairingDrinkMode = 'unset';
+      nextMeta.pairingDrinkId = '';
+      nextMeta.pairingDrinkCustom = '';
+      nextMeta.pairingDrinkName = '';
+      nextMeta.pairingDessertMode = 'unset';
+      nextMeta.pairingDessertId = '';
+      nextMeta.pairingDessertCustom = '';
+      nextMeta.pairingDessertName = '';
+      nextMeta.pairingImageUrl = '';
+      nextMeta.baristaComment = '';
+    } else {
+      if (
+        nextMeta.pairingDrinkMode === 'catalog' &&
+        nextMeta.pairingDrinkId &&
+        privatePairingIds.has(nextMeta.pairingDrinkId)
+      ) {
+        nextMeta.pairingDrinkMode = 'unset';
+        nextMeta.pairingDrinkId = '';
+        nextMeta.pairingDrinkName = '';
+      }
+      if (
+        nextMeta.pairingDessertMode === 'catalog' &&
+        nextMeta.pairingDessertId &&
+        privatePairingIds.has(nextMeta.pairingDessertId)
+      ) {
+        nextMeta.pairingDessertMode = 'unset';
+        nextMeta.pairingDessertId = '';
+        nextMeta.pairingDessertName = '';
+      }
+    }
+    if (nextMeta.showExternalLinks === false) {
+      nextMeta.crackUrl = '';
+      nextMeta.externalLinks = [];
+    }
+    publicMetaMap[workId] = sanitizeFirestoreValue(nextMeta);
+  }
+  return publicMetaMap;
+}
+
+function buildDualCatalogAndSettingsPayloads(params: {
+  baseSettings: Record<string, unknown>;
+  fullSeriesCatalog?: WorkSeriesItem[];
+  fullPairingCatalog: PairingMenuItem[];
+  fullWorkMetaMap: Record<string, WorkExtendedMeta>;
+  worksVisibilityMap: Map<string, boolean>;
+  cafeGuestsMigrated: boolean;
+  publicDocGuests: CafeGuestCharacter[];
+}): {
+  publicSettingsPayload: Record<string, unknown>;
+  catalogMetaPayload: Record<string, unknown>;
+} {
+  const cleanSeries =
+    params.fullSeriesCatalog !== undefined
+      ? sanitizeSeriesCatalog(params.fullSeriesCatalog)
+      : undefined;
+  const cleanPairings = sanitizePairingMenuCatalog(params.fullPairingCatalog);
+  const cleanMetaMap = sanitizeFirestoreValue(params.fullWorkMetaMap ?? {});
+
+  const publicSeries = cleanSeries?.filter((s) => s.isPublic !== false);
+  const publicPairings = cleanPairings.filter((m) => m.isPublic !== false);
+  const publicMetaMap = projectPublicWorkMetaMap(
+    cleanMetaMap,
+    params.worksVisibilityMap,
+    cleanPairings
+  );
+
+  const catalogMetaPayload = sanitizeFirestoreValue({
+    ...(cleanSeries !== undefined ? {seriesCatalog: cleanSeries} : {}),
+    pairingMenuCatalog: cleanPairings,
+    workMetaMap: cleanMetaMap,
+    cafeGuestsMigrated: Boolean(params.cafeGuestsMigrated),
+  });
+
+  const publicSettingsPayload = sanitizeFirestoreValue({
+    ...DEFAULT_SITE_SETTINGS,
+    ...params.baseSettings,
+    navMenuItems: normalizeNavMenuItems(params.baseSettings.navMenuItems),
+    activeEventTag: sanitizeDecorEventTag(String(params.baseSettings.activeEventTag ?? '')) ?? '',
+    spatialLayout: sanitizeSpatialLayout(params.baseSettings.spatialLayout),
+    ...(publicSeries !== undefined ? {seriesCatalog: publicSeries} : {}),
+    pairingMenuCatalog: publicPairings,
+    workMetaMap: publicMetaMap,
+    cafeGuests: params.cafeGuestsMigrated ? [] : sanitizeCafeGuests(params.publicDocGuests),
+    cafeGuestsMigrated: Boolean(params.cafeGuestsMigrated),
+  });
+
+  return {publicSettingsPayload, catalogMetaPayload};
+}
+
+async function fetchWorksVisibilityMap(
+  overrides?: Map<string, boolean>
+): Promise<Map<string, boolean>> {
+  const snap = await getDocs(query(collection(db, 'works'), limit(250)));
+  const map = new Map<string, boolean>();
+  snap.docs.forEach((d) => {
+    map.set(d.id, d.data()?.isPublic !== false);
+  });
+  if (overrides) {
+    overrides.forEach((val, key) => {
+      map.set(key, val);
+    });
+  }
+  return map;
+}
+
 function toMillis(val: unknown): number {
   if (val instanceof Timestamp) return val.toMillis();
   if (val && typeof val === 'object' && 'seconds' in val) {
@@ -578,6 +965,7 @@ export const firestoreService = {
       environment: DEFAULT_ENVIRONMENT_CONFIG,
       siteSettings: DEFAULT_SITE_SETTINGS,
       assets: CAFE_ASSETS,
+      cafeDecor: [],
       works: PREVIEW_WORKS.map((w, i) =>
         mergeWorkWithMeta({...w, isPublic: true, sortOrder: i + 1})
       ),
@@ -601,6 +989,8 @@ export const firestoreService = {
         receiptsSnap,
         noticesSnap,
         radioSnap,
+        decorResult,
+        guestsResult,
       ] = await Promise.all([
         getDoc(doc(db, 'public_config', 'brand')),
         getDoc(doc(db, 'public_config', 'environment')),
@@ -612,6 +1002,8 @@ export const firestoreService = {
         getDocs(query(collection(db, 'receipts'), where('isPublic', '==', true), limit(50))),
         getDocs(query(collection(db, 'notices'), where('isPublic', '==', true), limit(50))),
         getDocs(query(collection(db, 'radio_tracks'), where('isPublic', '==', true), limit(50))),
+        safeListDocs(query(collection(db, 'cafe_decor'), where('isVisible', '==', true), limit(150))),
+        safeListDocs(query(collection(db, 'cafe_guests'), where('isVisible', '==', true), limit(100))),
       ]);
 
       const hasSeededBrand = brandSnap.exists();
@@ -688,16 +1080,33 @@ export const firestoreService = {
         }
       }
 
+      const collectionGuests = !guestsResult.permissionDenied
+        ? guestsResult.docs
+            .map((d) => mapCafeGuestFromDoc(d.data()))
+            .filter((g): g is CafeGuestCharacter => g !== null)
+        : [];
+      const resolvedPublicGuests = !guestsResult.permissionDenied
+        ? stripPrivateGuests(collectionGuests)
+        : stripPrivateGuests(rawSettingsPayload?.cafeGuests);
+
       const siteSettings: SiteSettingsConfig = {
         ...DEFAULT_SITE_SETTINGS,
         ...(rawSettingsPayload ?? {}),
+        navMenuItems: normalizeNavMenuItems(rawSettingsPayload?.navMenuItems),
         menuSortMode: normalizeWorkSortMode(rawSettingsPayload?.menuSortMode),
         seriesCatalog: rawSeriesCatalog?.filter((s) => s.isPublic !== false),
         pairingMenuCatalog: rawPairingMenuCatalog.filter((m) => m.isPublic !== false),
         workMetaMap: publicWorkMetaMap,
-        cafeGuests: stripPrivateGuests(rawSettingsPayload?.cafeGuests),
+        cafeGuests: resolvedPublicGuests,
         guestDragEnabled: rawSettingsPayload?.guestDragEnabled !== false,
+        activeEventTag: sanitizeDecorEventTag(rawSettingsPayload?.activeEventTag) ?? '',
+        spatialLayout: sanitizeSpatialLayout(rawSettingsPayload?.spatialLayout),
       };
+      const cafeDecor = !decorResult.permissionDenied
+        ? stripPrivateDecorPlacements(
+            decorResult.docs.map((d) => mapCafeDecorFromDoc(d.data()))
+          )
+        : [];
       const roasting = roastingSnap.docs
         .map((d) => mapRoastingFromDoc(d.data()))
         .filter((r) => r.isPublic !== false)
@@ -729,6 +1138,7 @@ export const firestoreService = {
         environment,
         siteSettings,
         assets: mergeAssetsWithOverrides(assetOverrides),
+        cafeDecor,
         works: hasSeededBrand ? works : works.length > 0 ? works : fallbackSnapshot.works,
         roasting: hasSeededBrand ? roasting : roasting.length > 0 ? roasting : fallbackSnapshot.roasting,
         notes: hasSeededBrand ? notes : notes.length > 0 ? notes : fallbackSnapshot.notes,
@@ -1005,6 +1415,14 @@ export const firestoreService = {
     receipts: ReceiptEntry[];
     notices: NoticeItem[];
     radioTracks: RadioTrack[];
+    pixelCollection: PixelCollectionItem[];
+    cafeDecor: CafeDecorPlacement[];
+    rulesStatus: {
+      pixelCollectionReady: boolean;
+      cafeDecorReady: boolean;
+      cafeGuestsReady: boolean;
+    };
+    legacySecuritySync: LegacySecuritySyncStatus;
     auditLogs: AuditLogEntry[];
     unreadLettersCount: number;
     recentLetters: AdminLetterItem[];
@@ -1015,6 +1433,7 @@ export const firestoreService = {
         brandSnap,
         envSnap,
         settingsSnap,
+        catalogMetaSnap,
         assetsSnap,
         policySnap,
         metaSnap,
@@ -1024,6 +1443,9 @@ export const firestoreService = {
         receiptsSnap,
         noticesSnap,
         radioSnap,
+        pixelCollectionResult,
+        cafeDecorResult,
+        cafeGuestsResult,
         auditSnap,
         unreadCountSnap,
         recentLettersSnap,
@@ -1031,15 +1453,19 @@ export const firestoreService = {
         getDoc(doc(db, 'public_config', 'brand')),
         getDoc(doc(db, 'public_config', 'environment')),
         getDoc(doc(db, 'public_config', 'site_settings')),
+        getDoc(doc(db, 'private_config', 'catalog_meta')),
         getDoc(doc(db, 'public_config', 'assets_registry')),
         getDoc(doc(db, 'private_config', 'letter_policy')),
         getDoc(doc(db, 'meta', 'migration')),
-        getDocs(query(collection(db, 'works'), orderBy('sortOrder', 'asc'), limit(100))),
+        getDocs(query(collection(db, 'works'), orderBy('sortOrder', 'asc'), limit(150))),
         getDocs(query(collection(db, 'roasting'), orderBy('sortOrder', 'asc'), limit(50))),
         getDocs(query(collection(db, 'notes'), orderBy('sortOrder', 'asc'), limit(50))),
         getDocs(query(collection(db, 'receipts'), orderBy('sortOrder', 'asc'), limit(50))),
         getDocs(query(collection(db, 'notices'), orderBy('sortOrder', 'asc'), limit(100))),
         getDocs(query(collection(db, 'radio_tracks'), orderBy('sortOrder', 'asc'), limit(100))),
+        safeListDocs(query(collection(db, 'pixel_collection'), limit(300))),
+        safeListDocs(query(collection(db, 'cafe_decor'), limit(200))),
+        safeListDocs(query(collection(db, 'cafe_guests'), limit(100))),
         getDocs(query(collection(db, 'audit_logs'), orderBy('createdAt', 'desc'), limit(12))),
         getCountFromServer(query(collection(db, 'letters'), where('status', '==', 'unread'))),
         getDocs(query(collection(db, 'letters'), orderBy('createdAt', 'desc'), limit(8))),
@@ -1048,27 +1474,100 @@ export const firestoreService = {
       const rawSettingsPayload = settingsSnap.exists()
         ? (settingsSnap.data()?.payload as Partial<SiteSettingsConfig>)
         : undefined;
-      const resolvedSeriesCatalog = Array.isArray(rawSettingsPayload?.seriesCatalog)
-        ? sanitizeSeriesCatalog(rawSettingsPayload.seriesCatalog)
+      const rawCatalogMetaPayload = catalogMetaSnap.exists()
+        ? (catalogMetaSnap.data()?.payload as Partial<SiteSettingsConfig>)
         : undefined;
-      const resolvedPairingMenuCatalog = Array.isArray(rawSettingsPayload?.pairingMenuCatalog)
-        ? sanitizePairingMenuCatalog(rawSettingsPayload.pairingMenuCatalog)
+
+      const resolvedSeriesCatalog =
+        Array.isArray(rawCatalogMetaPayload?.seriesCatalog)
+          ? sanitizeSeriesCatalog(rawCatalogMetaPayload.seriesCatalog)
+          : Array.isArray(rawSettingsPayload?.seriesCatalog)
+            ? sanitizeSeriesCatalog(rawSettingsPayload.seriesCatalog)
+            : undefined;
+      const resolvedPairingMenuCatalog =
+        Array.isArray(rawCatalogMetaPayload?.pairingMenuCatalog)
+          ? sanitizePairingMenuCatalog(rawCatalogMetaPayload.pairingMenuCatalog)
+          : Array.isArray(rawSettingsPayload?.pairingMenuCatalog)
+            ? sanitizePairingMenuCatalog(rawSettingsPayload.pairingMenuCatalog)
+            : [];
+      const resolvedWorkMetaMap: Record<string, WorkExtendedMeta> = {
+        ...(rawSettingsPayload?.workMetaMap ?? {}),
+        ...(rawCatalogMetaPayload?.workMetaMap ?? {}),
+      };
+      const cafeGuestsMigrated = Boolean(
+        rawCatalogMetaPayload?.cafeGuestsMigrated || rawSettingsPayload?.cafeGuestsMigrated
+      );
+
+      const collectionCafeGuests = !cafeGuestsResult.permissionDenied
+        ? cafeGuestsResult.docs
+            .map((d) => mapCafeGuestFromDoc(d.data()))
+            .filter((g): g is CafeGuestCharacter => g !== null)
         : [];
-      const resolvedWorkMetaMap = rawSettingsPayload?.workMetaMap ?? {};
-      const resolvedCafeGuests = Array.isArray(rawSettingsPayload?.cafeGuests)
+      const fallbackSettingsGuests = Array.isArray(rawSettingsPayload?.cafeGuests)
         ? sanitizeCafeGuests(rawSettingsPayload.cafeGuests)
         : [];
+      const resolvedCafeGuests = !cafeGuestsResult.permissionDenied
+        ? collectionCafeGuests.length > 0 || cafeGuestsMigrated
+          ? sanitizeCafeGuests(collectionCafeGuests)
+          : fallbackSettingsGuests
+        : fallbackSettingsGuests;
+
+      const worksVisibilityMap = new Map<string, boolean>();
+      worksSnap.docs.forEach((d) => {
+        worksVisibilityMap.set(d.id, d.data()?.isPublic !== false);
+      });
+      const rawSettingsMetaMap = rawSettingsPayload?.workMetaMap ?? {};
+      const hiddenWorkMetaInPublicDoc = Object.keys(rawSettingsMetaMap).filter(
+        (wid) => worksVisibilityMap.get(wid) !== true
+      ).length;
+      const hiddenPairingItemsInPublicDoc = Array.isArray(rawSettingsPayload?.pairingMenuCatalog)
+        ? rawSettingsPayload.pairingMenuCatalog.filter((m) => m && m.isPublic === false).length
+        : 0;
+      const hiddenSeriesInPublicDoc = Array.isArray(rawSettingsPayload?.seriesCatalog)
+        ? rawSettingsPayload.seriesCatalog.filter((s) => s && s.isPublic === false).length
+        : 0;
+      const legacyGuestsInPublicDoc = Array.isArray(rawSettingsPayload?.cafeGuests)
+        ? rawSettingsPayload.cafeGuests.length
+        : 0;
+      const hiddenGuestsInPublicDoc = Array.isArray(rawSettingsPayload?.cafeGuests)
+        ? rawSettingsPayload.cafeGuests.filter((g) => g && g.isVisible === false).length
+        : 0;
+      const legacySecuritySync: LegacySecuritySyncStatus = {
+        needsSync:
+          legacyGuestsInPublicDoc > 0 ||
+          hiddenGuestsInPublicDoc > 0 ||
+          hiddenWorkMetaInPublicDoc > 0 ||
+          hiddenPairingItemsInPublicDoc > 0 ||
+          hiddenSeriesInPublicDoc > 0,
+        legacyGuestsInPublicDoc,
+        hiddenGuestsInPublicDoc,
+        hiddenWorkMetaInPublicDoc,
+        hiddenPairingItemsInPublicDoc,
+        hiddenSeriesInPublicDoc,
+      };
 
       const siteSettings: SiteSettingsConfig = {
         ...DEFAULT_SITE_SETTINGS,
         ...(rawSettingsPayload ?? {}),
+        navMenuItems: normalizeNavMenuItems(rawSettingsPayload?.navMenuItems),
         menuSortMode: normalizeWorkSortMode(rawSettingsPayload?.menuSortMode),
         seriesCatalog: resolvedSeriesCatalog,
         pairingMenuCatalog: resolvedPairingMenuCatalog,
         workMetaMap: resolvedWorkMetaMap,
         cafeGuests: resolvedCafeGuests,
+        cafeGuestsMigrated,
         guestDragEnabled: rawSettingsPayload?.guestDragEnabled !== false,
+        activeEventTag: sanitizeDecorEventTag(rawSettingsPayload?.activeEventTag) ?? '',
+        spatialLayout: sanitizeSpatialLayout(rawSettingsPayload?.spatialLayout),
       };
+
+      const pixelCollection = pixelCollectionResult.docs
+        .map((d) => mapPixelCollectionFromDoc(d.data()))
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ko'));
+
+      const cafeDecor = cafeDecorResult.docs
+        .map((d) => mapCafeDecorFromDoc(d.data()))
+        .sort((a, b) => a.layerOrder - b.layerOrder || a.sortOrder - b.sortOrder);
 
       return {
         brand: brandSnap.exists()
@@ -1104,6 +1603,14 @@ export const firestoreService = {
               (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
           ),
         radioTracks: radioSnap.docs.map((d) => mapRadioTrackFromDoc(d.data())),
+        pixelCollection,
+        cafeDecor,
+        rulesStatus: {
+          pixelCollectionReady: !pixelCollectionResult.permissionDenied,
+          cafeDecorReady: !cafeDecorResult.permissionDenied,
+          cafeGuestsReady: !cafeGuestsResult.permissionDenied,
+        },
+        legacySecuritySync,
         auditLogs: auditSnap.docs.map((d) => {
           const data = d.data();
           return {
@@ -1148,72 +1655,133 @@ export const firestoreService = {
       throw new Error('관리자 로그인 세션이 확인되지 않았습니다.');
     }
     const ref = doc(db, 'public_config', docId);
+    const catalogMetaRef = doc(db, 'private_config', 'catalog_meta');
+    let opPath = `public_config/${docId}`;
     try {
+      let worksVisibilityMap = new Map<string, boolean>();
+      if (docId === 'site_settings') {
+        opPath = 'works';
+        worksVisibilityMap = await fetchWorksVisibilityMap();
+        opPath = 'public_config/site_settings (+ private_config/catalog_meta)';
+      }
+
       await runTransaction(db, async (tx) => {
         const existing = await tx.get(ref);
-        let rawNextPayload: Record<string, unknown> = {...payload};
-        if (docId === 'site_settings') {
-          const existingPayload = existing.exists()
-            ? ((existing.data()?.payload as Record<string, unknown>) || {})
-            : {};
-          rawNextPayload = {
-            ...DEFAULT_SITE_SETTINGS,
-            ...rawNextPayload,
-            ...(Object.prototype.hasOwnProperty.call(payload, 'seriesCatalog') ||
-            existingPayload.seriesCatalog === undefined
-              ? {}
-              : {seriesCatalog: existingPayload.seriesCatalog}),
-            ...(Object.prototype.hasOwnProperty.call(payload, 'menuSortMode') ||
-            existingPayload.menuSortMode === undefined
-              ? {}
-              : {menuSortMode: existingPayload.menuSortMode}),
-            ...(Object.prototype.hasOwnProperty.call(payload, 'pairingMenuCatalog') ||
-            existingPayload.pairingMenuCatalog === undefined
-              ? {}
-              : {pairingMenuCatalog: existingPayload.pairingMenuCatalog}),
-            ...(Object.prototype.hasOwnProperty.call(payload, 'workMetaMap') ||
-            existingPayload.workMetaMap === undefined
-              ? {}
-              : {workMetaMap: existingPayload.workMetaMap}),
-            ...(Object.prototype.hasOwnProperty.call(payload, 'cafeGuests') ||
-            existingPayload.cafeGuests === undefined
-              ? {}
-              : {cafeGuests: existingPayload.cafeGuests}),
-            ...(Object.prototype.hasOwnProperty.call(payload, 'guestDragEnabled') ||
-            existingPayload.guestDragEnabled === undefined
-              ? {}
-              : {guestDragEnabled: existingPayload.guestDragEnabled}),
-          };
-          if (Array.isArray(rawNextPayload.seriesCatalog)) {
-            rawNextPayload.seriesCatalog = sanitizeSeriesCatalog(
-              rawNextPayload.seriesCatalog as WorkSeriesItem[]
-            );
+        if (docId !== 'site_settings') {
+          const nextPayload = sanitizeFirestoreValue({...payload});
+          if (existing.exists()) {
+            tx.update(ref, {
+              payload: nextPayload,
+              updatedBy: uid,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            tx.set(ref, {
+              configType: docId,
+              payload: nextPayload,
+              updatedBy: uid,
+              updatedAt: serverTimestamp(),
+            });
           }
-          if (Array.isArray(rawNextPayload.pairingMenuCatalog)) {
-            rawNextPayload.pairingMenuCatalog = sanitizePairingMenuCatalog(
-              rawNextPayload.pairingMenuCatalog as PairingMenuItem[]
-            );
-          }
-          if (Array.isArray(rawNextPayload.cafeGuests)) {
-            rawNextPayload.cafeGuests = sanitizeCafeGuests(
-              rawNextPayload.cafeGuests as CafeGuestCharacter[]
-            );
-          }
-          if (rawNextPayload.menuSortMode !== undefined) {
-            rawNextPayload.menuSortMode = normalizeWorkSortMode(rawNextPayload.menuSortMode);
-          }
+          return;
         }
-        const nextPayload = sanitizeFirestoreValue(rawNextPayload);
+
+        const existingCatalogMetaSnap = await tx.get(catalogMetaRef);
+        const existingSettings = existing.exists()
+          ? ((existing.data()?.payload as Partial<SiteSettingsConfig>) || {})
+          : {};
+        const existingCatalogMeta = existingCatalogMetaSnap.exists()
+          ? ((existingCatalogMetaSnap.data()?.payload as Partial<SiteSettingsConfig>) || {})
+          : {};
+
+        const incoming = payload as Partial<SiteSettingsConfig>;
+        const fullSeriesCatalog = Object.prototype.hasOwnProperty.call(payload, 'seriesCatalog')
+          ? Array.isArray(incoming.seriesCatalog)
+            ? sanitizeSeriesCatalog(incoming.seriesCatalog)
+            : undefined
+          : Array.isArray(existingCatalogMeta.seriesCatalog)
+            ? sanitizeSeriesCatalog(existingCatalogMeta.seriesCatalog)
+            : Array.isArray(existingSettings.seriesCatalog)
+              ? sanitizeSeriesCatalog(existingSettings.seriesCatalog)
+              : undefined;
+
+        const fullPairingCatalog = Object.prototype.hasOwnProperty.call(
+          payload,
+          'pairingMenuCatalog'
+        )
+          ? sanitizePairingMenuCatalog(incoming.pairingMenuCatalog)
+          : sanitizePairingMenuCatalog(
+              existingCatalogMeta.pairingMenuCatalog ?? existingSettings.pairingMenuCatalog
+            );
+
+        const fullWorkMetaMap: Record<string, WorkExtendedMeta> = Object.prototype.hasOwnProperty.call(
+          payload,
+          'workMetaMap'
+        )
+          ? {...(incoming.workMetaMap ?? {})}
+          : {
+              ...(existingSettings.workMetaMap ?? {}),
+              ...(existingCatalogMeta.workMetaMap ?? {}),
+            };
+
+        const cafeGuestsMigrated = Boolean(
+          incoming.cafeGuestsMigrated ??
+            existingCatalogMeta.cafeGuestsMigrated ??
+            existingSettings.cafeGuestsMigrated
+        );
+
+        const publicDocGuests = Object.prototype.hasOwnProperty.call(payload, 'cafeGuests')
+          ? sanitizeCafeGuests(incoming.cafeGuests)
+          : sanitizeCafeGuests(existingSettings.cafeGuests);
+
+        const baseSettings: Record<string, unknown> = {
+          ...DEFAULT_SITE_SETTINGS,
+          ...existingSettings,
+          ...payload,
+          menuSortMode: normalizeWorkSortMode(
+            incoming.menuSortMode ?? existingSettings.menuSortMode
+          ),
+          guestDragEnabled:
+            incoming.guestDragEnabled !== undefined
+              ? Boolean(incoming.guestDragEnabled)
+              : existingSettings.guestDragEnabled !== false,
+        };
+
+        const {publicSettingsPayload, catalogMetaPayload} = buildDualCatalogAndSettingsPayloads({
+          baseSettings,
+          fullSeriesCatalog,
+          fullPairingCatalog,
+          fullWorkMetaMap,
+          worksVisibilityMap,
+          cafeGuestsMigrated,
+          publicDocGuests,
+        });
+
+        if (existingCatalogMetaSnap.exists()) {
+          tx.update(catalogMetaRef, {
+            payload: catalogMetaPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(catalogMetaRef, {
+            configType: 'catalog_meta',
+            payload: catalogMetaPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
         if (existing.exists()) {
           tx.update(ref, {
-            payload: nextPayload,
+            payload: publicSettingsPayload,
             updatedBy: uid,
             updatedAt: serverTimestamp(),
           });
         } else {
           tx.set(ref, {
-            configType: docId,
-            payload: nextPayload,
+            configType: 'site_settings',
+            payload: publicSettingsPayload,
             updatedBy: uid,
             updatedAt: serverTimestamp(),
           });
@@ -1222,7 +1790,7 @@ export const firestoreService = {
       invalidatePublicCache();
       await this.appendAuditLog('UPDATE_CONFIG', docId, auditLabel);
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `public_config/${docId}`);
+      handleFirestoreError(error, OperationType.WRITE, opPath);
     }
   },
 
@@ -1242,25 +1810,43 @@ export const firestoreService = {
     const id = work.id.replace(/[^a-zA-Z0-9_-]/g, '') || makeSafeDocId('work');
     const workRef = doc(db, 'works', id);
     const settingsRef = doc(db, 'public_config', 'site_settings');
+    const catalogMetaRef = doc(db, 'private_config', 'catalog_meta');
 
+    let opPath = `works/${id}`;
     try {
+      const worksVisibilityMap = await fetchWorksVisibilityMap(
+        new Map([[id, work.isPublic !== false]])
+      );
+      opPath = `works/${id} (+ public_config/site_settings, private_config/catalog_meta)`;
       let savedTitle = '';
       await runTransaction(db, async (tx) => {
-        const [existingWork, existingSettingsSnap] = await Promise.all([
+        const [existingWork, existingSettingsSnap, existingCatalogMetaSnap] = await Promise.all([
           tx.get(workRef),
           tx.get(settingsRef),
+          tx.get(catalogMetaRef),
         ]);
 
         const rawSettings = existingSettingsSnap.exists()
           ? ((existingSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
           : {};
-        const existingSeries = Array.isArray(rawSettings.seriesCatalog)
-          ? sanitizeSeriesCatalog(rawSettings.seriesCatalog)
-          : undefined;
-        const existingPairingCatalog = Array.isArray(rawSettings.pairingMenuCatalog)
-          ? sanitizePairingMenuCatalog(rawSettings.pairingMenuCatalog)
-          : [];
-        const existingMetaMap = {...(rawSettings.workMetaMap ?? {})};
+        const rawCatalogMeta = existingCatalogMetaSnap.exists()
+          ? ((existingCatalogMetaSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+          : {};
+
+        const existingSeries = Array.isArray(rawCatalogMeta.seriesCatalog)
+          ? sanitizeSeriesCatalog(rawCatalogMeta.seriesCatalog)
+          : Array.isArray(rawSettings.seriesCatalog)
+            ? sanitizeSeriesCatalog(rawSettings.seriesCatalog)
+            : undefined;
+        const existingPairingCatalog = Array.isArray(rawCatalogMeta.pairingMenuCatalog)
+          ? sanitizePairingMenuCatalog(rawCatalogMeta.pairingMenuCatalog)
+          : Array.isArray(rawSettings.pairingMenuCatalog)
+            ? sanitizePairingMenuCatalog(rawSettings.pairingMenuCatalog)
+            : [];
+        const existingMetaMap: Record<string, WorkExtendedMeta> = {
+          ...(rawSettings.workMetaMap ?? {}),
+          ...(rawCatalogMeta.workMetaMap ?? {}),
+        };
 
         const matchedSeries =
           work.seriesId && existingSeries
@@ -1299,34 +1885,51 @@ export const firestoreService = {
         savedTitle = basePayload.title;
         existingMetaMap[id] = buildWorkExtendedMeta(resolvedWork);
 
-        const nextSettingsPayload = sanitizeFirestoreValue({
-          ...DEFAULT_SITE_SETTINGS,
-          ...rawSettings,
-          ...(Array.isArray(rawSettings.seriesCatalog)
-            ? {seriesCatalog: sanitizeSeriesCatalog(rawSettings.seriesCatalog)}
-            : {}),
-          ...(Array.isArray(rawSettings.pairingMenuCatalog)
-            ? {pairingMenuCatalog: existingPairingCatalog}
-            : {}),
-          workMetaMap: existingMetaMap,
+        const cafeGuestsMigrated = Boolean(
+          rawCatalogMeta.cafeGuestsMigrated || rawSettings.cafeGuestsMigrated
+        );
+
+        const {publicSettingsPayload, catalogMetaPayload} = buildDualCatalogAndSettingsPayloads({
+          baseSettings: rawSettings as Record<string, unknown>,
+          fullSeriesCatalog: existingSeries,
+          fullPairingCatalog: existingPairingCatalog,
+          fullWorkMetaMap: existingMetaMap,
+          worksVisibilityMap,
+          cafeGuestsMigrated,
+          publicDocGuests: sanitizeCafeGuests(rawSettings.cafeGuests),
         });
 
-        if (isNewRecord || !existingWork.exists()) {
+        if (!existingWork.exists()) {
           tx.set(workRef, {...basePayload, createdAt: serverTimestamp()});
         } else {
           tx.update(workRef, basePayload);
         }
 
+        if (existingCatalogMetaSnap.exists()) {
+          tx.update(catalogMetaRef, {
+            payload: catalogMetaPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(catalogMetaRef, {
+            configType: 'catalog_meta',
+            payload: catalogMetaPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
         if (existingSettingsSnap.exists()) {
           tx.update(settingsRef, {
-            payload: nextSettingsPayload,
+            payload: publicSettingsPayload,
             updatedBy: uid,
             updatedAt: serverTimestamp(),
           });
         } else {
           tx.set(settingsRef, {
             configType: 'site_settings',
-            payload: nextSettingsPayload,
+            payload: publicSettingsPayload,
             updatedBy: uid,
             updatedAt: serverTimestamp(),
           });
@@ -1340,7 +1943,7 @@ export const firestoreService = {
         savedTitle || work.title
       );
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `works/${id}`);
+      handleFirestoreError(error, OperationType.WRITE, opPath);
     }
   },
 
@@ -1392,6 +1995,7 @@ export const firestoreService = {
       throw new Error('관리자 로그인 세션이 확인되지 않았습니다.');
     }
     const settingsRef = doc(db, 'public_config', 'site_settings');
+    const catalogMetaRef = doc(db, 'private_config', 'catalog_meta');
     const sanitizedWorkUpdates = (params.workUpdates ?? [])
       .map((w) => {
         const id = w.id.replace(/[^a-zA-Z0-9_-]/g, '');
@@ -1399,18 +2003,33 @@ export const firestoreService = {
       })
       .filter((entry): entry is {id: string; work: WorkItem; ref: ReturnType<typeof doc>} => entry !== null);
 
+    let opPath = 'works';
     try {
+      const visibilityOverrides = new Map<string, boolean>();
+      sanitizedWorkUpdates.forEach((entry) => {
+        visibilityOverrides.set(entry.id, entry.work.isPublic !== false);
+      });
+      const worksVisibilityMap = await fetchWorksVisibilityMap(visibilityOverrides);
+      opPath = 'public_config/site_settings (+ private_config/catalog_meta)';
+
       await runTransaction(db, async (tx) => {
-        const [existingSettingsSnap, ...existingWorkSnaps] = await Promise.all([
-          tx.get(settingsRef),
-          ...sanitizedWorkUpdates.map((entry) => tx.get(entry.ref)),
-        ]);
+        const [existingSettingsSnap, existingCatalogMetaSnap, ...existingWorkSnaps] =
+          await Promise.all([
+            tx.get(settingsRef),
+            tx.get(catalogMetaRef),
+            ...sanitizedWorkUpdates.map((entry) => tx.get(entry.ref)),
+          ]);
 
         const rawSettings = existingSettingsSnap.exists()
           ? ((existingSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
           : {};
+        const rawCatalogMeta = existingCatalogMetaSnap.exists()
+          ? ((existingCatalogMetaSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+          : {};
+
         const nextMetaMap: Record<string, WorkExtendedMeta> = {
           ...(rawSettings.workMetaMap ?? {}),
+          ...(rawCatalogMeta.workMetaMap ?? {}),
         };
 
         sanitizedWorkUpdates.forEach((entry, idx) => {
@@ -1427,30 +2046,65 @@ export const firestoreService = {
         const resolvedSeriesCatalog =
           params.seriesCatalog !== undefined
             ? sanitizeSeriesCatalog(params.seriesCatalog)
-            : Array.isArray(rawSettings.seriesCatalog)
-              ? sanitizeSeriesCatalog(rawSettings.seriesCatalog)
-              : undefined;
+            : Array.isArray(rawCatalogMeta.seriesCatalog)
+              ? sanitizeSeriesCatalog(rawCatalogMeta.seriesCatalog)
+              : Array.isArray(rawSettings.seriesCatalog)
+                ? sanitizeSeriesCatalog(rawSettings.seriesCatalog)
+                : undefined;
 
-        const nextSettingsPayload = sanitizeFirestoreValue({
+        const fullPairingCatalog = Array.isArray(rawCatalogMeta.pairingMenuCatalog)
+          ? sanitizePairingMenuCatalog(rawCatalogMeta.pairingMenuCatalog)
+          : Array.isArray(rawSettings.pairingMenuCatalog)
+            ? sanitizePairingMenuCatalog(rawSettings.pairingMenuCatalog)
+            : [];
+
+        const cafeGuestsMigrated = Boolean(
+          rawCatalogMeta.cafeGuestsMigrated || rawSettings.cafeGuestsMigrated
+        );
+
+        const baseSettings: Record<string, unknown> = {
           ...DEFAULT_SITE_SETTINGS,
           ...rawSettings,
-          ...(resolvedSeriesCatalog !== undefined ? {seriesCatalog: resolvedSeriesCatalog} : {}),
           ...(params.menuSortMode !== undefined
             ? {menuSortMode: normalizeWorkSortMode(params.menuSortMode)}
             : {}),
-          workMetaMap: nextMetaMap,
+        };
+
+        const {publicSettingsPayload, catalogMetaPayload} = buildDualCatalogAndSettingsPayloads({
+          baseSettings,
+          fullSeriesCatalog: resolvedSeriesCatalog,
+          fullPairingCatalog,
+          fullWorkMetaMap: nextMetaMap,
+          worksVisibilityMap,
+          cafeGuestsMigrated,
+          publicDocGuests: sanitizeCafeGuests(rawSettings.cafeGuests),
         });
+
+        if (existingCatalogMetaSnap.exists()) {
+          tx.update(catalogMetaRef, {
+            payload: catalogMetaPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(catalogMetaRef, {
+            configType: 'catalog_meta',
+            payload: catalogMetaPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
 
         if (existingSettingsSnap.exists()) {
           tx.update(settingsRef, {
-            payload: nextSettingsPayload,
+            payload: publicSettingsPayload,
             updatedBy: uid,
             updatedAt: serverTimestamp(),
           });
         } else {
           tx.set(settingsRef, {
             configType: 'site_settings',
-            payload: nextSettingsPayload,
+            payload: publicSettingsPayload,
             updatedBy: uid,
             updatedAt: serverTimestamp(),
           });
@@ -1460,7 +2114,7 @@ export const firestoreService = {
       invalidatePublicCache();
       await this.appendAuditLog('UPDATE_MENU_CATALOG', 'site_settings', params.auditLabel);
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, 'public_config/site_settings');
+      handleFirestoreError(error, OperationType.WRITE, opPath);
     }
   },
 
@@ -1473,19 +2127,33 @@ export const firestoreService = {
       throw new Error('관리자 로그인 세션이 확인되지 않았습니다.');
     }
     const settingsRef = doc(db, 'public_config', 'site_settings');
+    const catalogMetaRef = doc(db, 'private_config', 'catalog_meta');
     const nextCatalog = sanitizePairingMenuCatalog(params.pairingMenuCatalog);
     const catalogById = new Map(nextCatalog.map((item) => [item.id, item]));
 
+    let opPath = 'works';
     try {
+      const worksVisibilityMap = await fetchWorksVisibilityMap();
+      opPath = 'public_config/site_settings (+ private_config/catalog_meta)';
       await runTransaction(db, async (tx) => {
-        const existingSettingsSnap = await tx.get(settingsRef);
+        const [existingSettingsSnap, existingCatalogMetaSnap] = await Promise.all([
+          tx.get(settingsRef),
+          tx.get(catalogMetaRef),
+        ]);
         const rawSettings = existingSettingsSnap.exists()
           ? ((existingSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
           : {};
-        const prevCatalog = sanitizePairingMenuCatalog(rawSettings.pairingMenuCatalog);
+        const rawCatalogMeta = existingCatalogMetaSnap.exists()
+          ? ((existingCatalogMetaSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+          : {};
+
+        const prevCatalog = sanitizePairingMenuCatalog(
+          rawCatalogMeta.pairingMenuCatalog ?? rawSettings.pairingMenuCatalog
+        );
         const prevById = new Map(prevCatalog.map((item) => [item.id, item]));
         const nextMetaMap: Record<string, WorkExtendedMeta> = {
           ...(rawSettings.workMetaMap ?? {}),
+          ...(rawCatalogMeta.workMetaMap ?? {}),
         };
 
         const workDrinkChanges = new Map<string, string>();
@@ -1577,26 +2245,51 @@ export const firestoreService = {
           });
         });
 
-        const nextSettingsPayload = sanitizeFirestoreValue({
-          ...DEFAULT_SITE_SETTINGS,
-          ...rawSettings,
-          ...(Array.isArray(rawSettings.seriesCatalog)
-            ? {seriesCatalog: sanitizeSeriesCatalog(rawSettings.seriesCatalog)}
-            : {}),
-          pairingMenuCatalog: nextCatalog,
-          workMetaMap: nextMetaMap,
+        const fullSeriesCatalog = Array.isArray(rawCatalogMeta.seriesCatalog)
+          ? sanitizeSeriesCatalog(rawCatalogMeta.seriesCatalog)
+          : Array.isArray(rawSettings.seriesCatalog)
+            ? sanitizeSeriesCatalog(rawSettings.seriesCatalog)
+            : undefined;
+
+        const cafeGuestsMigrated = Boolean(
+          rawCatalogMeta.cafeGuestsMigrated || rawSettings.cafeGuestsMigrated
+        );
+
+        const {publicSettingsPayload, catalogMetaPayload} = buildDualCatalogAndSettingsPayloads({
+          baseSettings: rawSettings as Record<string, unknown>,
+          fullSeriesCatalog,
+          fullPairingCatalog: nextCatalog,
+          fullWorkMetaMap: nextMetaMap,
+          worksVisibilityMap,
+          cafeGuestsMigrated,
+          publicDocGuests: sanitizeCafeGuests(rawSettings.cafeGuests),
         });
+
+        if (existingCatalogMetaSnap.exists()) {
+          tx.update(catalogMetaRef, {
+            payload: catalogMetaPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(catalogMetaRef, {
+            configType: 'catalog_meta',
+            payload: catalogMetaPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
 
         if (existingSettingsSnap.exists()) {
           tx.update(settingsRef, {
-            payload: nextSettingsPayload,
+            payload: publicSettingsPayload,
             updatedBy: uid,
             updatedAt: serverTimestamp(),
           });
         } else {
           tx.set(settingsRef, {
             configType: 'site_settings',
-            payload: nextSettingsPayload,
+            payload: publicSettingsPayload,
             updatedBy: uid,
             updatedAt: serverTimestamp(),
           });
@@ -1606,7 +2299,7 @@ export const firestoreService = {
       invalidatePublicCache();
       await this.appendAuditLog('UPDATE_PAIRING_MENU', 'site_settings', params.auditLabel);
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, 'public_config/site_settings');
+      handleFirestoreError(error, OperationType.WRITE, opPath);
     }
   },
 
@@ -1620,41 +2313,131 @@ export const firestoreService = {
       throw new Error('관리자 로그인 세션이 확인되지 않았습니다.');
     }
     const settingsRef = doc(db, 'public_config', 'site_settings');
+    const catalogMetaRef = doc(db, 'private_config', 'catalog_meta');
     const cleanGuests = sanitizeCafeGuests(params.cafeGuests);
 
+    // Explicitly verify Base64 rejection before committing any docs
+    params.cafeGuests.forEach((rawGuest) => {
+      if (rawGuest.imageUrl && isDataOrBase64ImageUrl(rawGuest.imageUrl)) {
+        throw new Error('Base64(data:) 이미지는 Firestore에 직접 저장할 수 없습니다.');
+      }
+    });
+
+    // Determine whether cafe_guests rules are already provisioned; NEVER hide write permission/validation errors!
+    const existingResult = await safeListDocs(query(collection(db, 'cafe_guests'), limit(150)));
+    let syncedSeparatedCollection = false;
+
+    if (!existingResult.permissionDenied) {
+      try {
+        const existingMap = new Map(existingResult.docs.map((d) => [d.id, d]));
+        const nextIds = new Set(cleanGuests.map((g) => g.id));
+        const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+        cleanGuests.forEach((guest) => {
+          const guestRef = doc(db, 'cafe_guests', guest.id);
+          const payload = buildCafeGuestDocPayload(guest, guest.id);
+          if (existingMap.has(guest.id)) {
+            ops.push((batch) => batch.update(guestRef, payload));
+          } else {
+            ops.push((batch) => batch.set(guestRef, {...payload, createdAt: serverTimestamp()}));
+          }
+        });
+        existingResult.docs.forEach((snapDoc) => {
+          if (!nextIds.has(snapDoc.id)) {
+            ops.push((batch) => batch.delete(snapDoc.ref));
+          }
+        });
+
+        for (let i = 0; i < ops.length; i += 400) {
+          const batch = writeBatch(db);
+          ops.slice(i, i + 400).forEach((apply) => apply(batch));
+          await batch.commit();
+        }
+        syncedSeparatedCollection = true;
+      } catch (writeErr) {
+        handleFirestoreError(writeErr, OperationType.WRITE, 'cafe_guests');
+      }
+    }
+
+    let opPath = 'works';
     try {
+      const worksVisibilityMap = await fetchWorksVisibilityMap();
+      opPath = 'public_config/site_settings (+ private_config/catalog_meta)';
       await runTransaction(db, async (tx) => {
-        const existingSettingsSnap = await tx.get(settingsRef);
+        const [existingSettingsSnap, existingCatalogMetaSnap] = await Promise.all([
+          tx.get(settingsRef),
+          tx.get(catalogMetaRef),
+        ]);
         const rawSettings = existingSettingsSnap.exists()
           ? ((existingSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
           : {};
+        const rawCatalogMeta = existingCatalogMetaSnap.exists()
+          ? ((existingCatalogMetaSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+          : {};
 
-        const nextSettingsPayload = sanitizeFirestoreValue({
+        const fullSeriesCatalog = Array.isArray(rawCatalogMeta.seriesCatalog)
+          ? sanitizeSeriesCatalog(rawCatalogMeta.seriesCatalog)
+          : Array.isArray(rawSettings.seriesCatalog)
+            ? sanitizeSeriesCatalog(rawSettings.seriesCatalog)
+            : undefined;
+        const fullPairingCatalog = Array.isArray(rawCatalogMeta.pairingMenuCatalog)
+          ? sanitizePairingMenuCatalog(rawCatalogMeta.pairingMenuCatalog)
+          : Array.isArray(rawSettings.pairingMenuCatalog)
+            ? sanitizePairingMenuCatalog(rawSettings.pairingMenuCatalog)
+            : [];
+        const fullWorkMetaMap: Record<string, WorkExtendedMeta> = {
+          ...(rawSettings.workMetaMap ?? {}),
+          ...(rawCatalogMeta.workMetaMap ?? {}),
+        };
+
+        const cafeGuestsMigrated =
+          syncedSeparatedCollection ||
+          Boolean(rawCatalogMeta.cafeGuestsMigrated || rawSettings.cafeGuestsMigrated);
+
+        const baseSettings: Record<string, unknown> = {
           ...DEFAULT_SITE_SETTINGS,
           ...rawSettings,
-          ...(Array.isArray(rawSettings.seriesCatalog)
-            ? {seriesCatalog: sanitizeSeriesCatalog(rawSettings.seriesCatalog)}
-            : {}),
-          ...(Array.isArray(rawSettings.pairingMenuCatalog)
-            ? {pairingMenuCatalog: sanitizePairingMenuCatalog(rawSettings.pairingMenuCatalog)}
-            : {}),
-          cafeGuests: cleanGuests,
           guestDragEnabled:
             params.guestDragEnabled !== undefined
               ? Boolean(params.guestDragEnabled)
               : rawSettings.guestDragEnabled !== false,
+        };
+
+        const {publicSettingsPayload, catalogMetaPayload} = buildDualCatalogAndSettingsPayloads({
+          baseSettings,
+          fullSeriesCatalog,
+          fullPairingCatalog,
+          fullWorkMetaMap,
+          worksVisibilityMap,
+          cafeGuestsMigrated,
+          publicDocGuests: syncedSeparatedCollection ? [] : cleanGuests,
         });
+
+        if (existingCatalogMetaSnap.exists()) {
+          tx.update(catalogMetaRef, {
+            payload: catalogMetaPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(catalogMetaRef, {
+            configType: 'catalog_meta',
+            payload: catalogMetaPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
 
         if (existingSettingsSnap.exists()) {
           tx.update(settingsRef, {
-            payload: nextSettingsPayload,
+            payload: publicSettingsPayload,
             updatedBy: uid,
             updatedAt: serverTimestamp(),
           });
         } else {
           tx.set(settingsRef, {
             configType: 'site_settings',
-            payload: nextSettingsPayload,
+            payload: publicSettingsPayload,
             updatedBy: uid,
             updatedAt: serverTimestamp(),
           });
@@ -1662,9 +2445,449 @@ export const firestoreService = {
       });
 
       invalidatePublicCache();
-      await this.appendAuditLog('UPDATE_CAFE_GUESTS', 'site_settings', params.auditLabel);
+      await this.appendAuditLog('UPDATE_CAFE_GUESTS', 'cafe_guests', params.auditLabel);
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, 'public_config/site_settings');
+      handleFirestoreError(error, OperationType.WRITE, opPath);
+    }
+  },
+
+  /**
+   * Idempotent migration & privacy scrub:
+   * 1) Migrates any legacy `site_settings.payload.cafeGuests` -> `cafe_guests/{id}` without duplication
+   * 2) Verifies all migrated guests exist in `cafe_guests` collection before touching legacy data
+   * 3) Moves full `workMetaMap`, `seriesCatalog`, and `pairingMenuCatalog` to `private_config/catalog_meta`
+   * 4) Strips hidden characters, hidden work metadata, hidden pairing items, and hidden series from `public_config/site_settings`
+   */
+  async migrateLegacyDataAndCleanPublicConfig(): Promise<{
+    migratedGuestsCount: number;
+    skippedDuplicateGuestsCount: number;
+    verifiedTotalGuests: number;
+    removedGuestsFromPublicDoc: number;
+    removedHiddenGuestsFromPublicDoc: number;
+    scrubbedHiddenWorkMetaCount: number;
+    scrubbedHiddenPairingCount: number;
+    scrubbedHiddenSeriesCount: number;
+  }> {
+    const uid = auth.currentUser?.uid ?? '';
+    if (!uid) {
+      throw new Error('관리자 로그인 세션이 확인되지 않았습니다.');
+    }
+
+    const settingsRef = doc(db, 'public_config', 'site_settings');
+    const catalogMetaRef = doc(db, 'private_config', 'catalog_meta');
+
+    let settingsSnap;
+    let catalogMetaSnap;
+    let existingGuestsSnap;
+    let worksVisibilityMap: Map<string, boolean>;
+
+    try {
+      [settingsSnap, catalogMetaSnap, existingGuestsSnap, worksVisibilityMap] = await Promise.all([
+        getDoc(settingsRef),
+        getDoc(catalogMetaRef),
+        getDocs(query(collection(db, 'cafe_guests'), limit(200))),
+        fetchWorksVisibilityMap(),
+      ]);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'cafe_guests');
+    }
+
+    const rawSettings = settingsSnap.exists()
+      ? ((settingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+      : {};
+    const rawCatalogMeta = catalogMetaSnap.exists()
+      ? ((catalogMetaSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+      : {};
+
+    const stableSnapshotKey = (val: unknown): string => {
+      if (Array.isArray(val)) {
+        return `[${val.map((item) => stableSnapshotKey(item)).join(',')}]`;
+      }
+      if (val && typeof val === 'object') {
+        const entries = Object.entries(val as Record<string, unknown>).sort(([a], [b]) =>
+          a.localeCompare(b)
+        );
+        return `{${entries
+          .map(([k, v]) => `${JSON.stringify(k)}:${stableSnapshotKey(v)}`)
+          .join(',')}}`;
+      }
+      return JSON.stringify(val ?? null);
+    };
+
+    const initialSettingsExists = settingsSnap.exists();
+    const initialSettingsFingerprint = stableSnapshotKey(
+      initialSettingsExists ? sanitizeFirestoreValue(rawSettings) : null
+    );
+    const initialCatalogMetaExists = catalogMetaSnap.exists();
+    const initialCatalogMetaFingerprint = stableSnapshotKey(
+      initialCatalogMetaExists ? sanitizeFirestoreValue(rawCatalogMeta) : null
+    );
+    const initialWorksVisibilityFingerprint = stableSnapshotKey(
+      Array.from(worksVisibilityMap.entries()).sort(([a], [b]) => a.localeCompare(b))
+    );
+
+    const rawLegacyGuests = Array.isArray(rawSettings.cafeGuests) ? rawSettings.cafeGuests : [];
+    const explicitLegacyIdByIndex = rawLegacyGuests.map((item) => {
+      if (!item || typeof item !== 'object') return '';
+      const rawId = String((item as Partial<CafeGuestCharacter>).id ?? '').replace(
+        /[^a-zA-Z0-9_-]/g,
+        ''
+      );
+      return rawId;
+    });
+    const explicitIdSet = new Set<string>(explicitLegacyIdByIndex.filter(Boolean));
+    const legacyGuests = sanitizeCafeGuests(rawLegacyGuests);
+    const removedGuestsFromPublicDoc = rawLegacyGuests.length;
+    const removedHiddenGuestsFromPublicDoc = rawLegacyGuests.filter(
+      (g) => g && g.isVisible === false
+    ).length;
+
+    const existingCollectionGuests = existingGuestsSnap.docs
+      .map((d) => mapCafeGuestFromDoc(d.data()))
+      .filter((g): g is CafeGuestCharacter => g !== null);
+    const existingIds = new Set(existingGuestsSnap.docs.map((d) => d.id));
+    const existingSignatures = new Set(
+      existingCollectionGuests.map((g) => makeGuestDedupSignature(g))
+    );
+
+    const guestsToCreate: CafeGuestCharacter[] = [];
+    let skippedDuplicateGuestsCount = 0;
+
+    legacyGuests.forEach((guest) => {
+      const sig = makeGuestDedupSignature(guest);
+      const hasDistinctExplicitId = explicitIdSet.has(guest.id);
+      // Never merge characters with different unique IDs; only skip if the exact ID already exists
+      // or if an entry without an explicit ID already matches a migrated signature.
+      if (
+        existingIds.has(guest.id) ||
+        (!hasDistinctExplicitId && guest.imageUrl && existingSignatures.has(sig))
+      ) {
+        skippedDuplicateGuestsCount++;
+        return;
+      }
+      existingIds.add(guest.id);
+      if (guest.imageUrl) {
+        existingSignatures.add(sig);
+      }
+      guestsToCreate.push(guest);
+    });
+
+    if (guestsToCreate.length > 0) {
+      try {
+        for (let i = 0; i < guestsToCreate.length; i += 400) {
+          const batch = writeBatch(db);
+          guestsToCreate.slice(i, i + 400).forEach((guest) => {
+            const payload = buildCafeGuestDocPayload(guest, guest.id);
+            batch.set(doc(db, 'cafe_guests', guest.id), {
+              ...payload,
+              createdAt: serverTimestamp(),
+            });
+          });
+          await batch.commit();
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, 'cafe_guests');
+      }
+    }
+
+    // Verification read BEFORE modifying public_config/site_settings:
+    // Checks total count AND every persisted guest field including imageUrl, scale, flipX,
+    // layerOrder, movement settings, sortOrder, and full dialogue contents.
+    let verifiedTotalGuests = existingCollectionGuests.length;
+    if (legacyGuests.length > 0 || guestsToCreate.length > 0) {
+      const verifySnap = await getDocs(query(collection(db, 'cafe_guests'), limit(200)));
+      const verifiedGuests = verifySnap.docs
+        .map((d) => mapCafeGuestFromDoc(d.data()))
+        .filter((g): g is CafeGuestCharacter => g !== null);
+      const verifiedById = new Map<string, CafeGuestCharacter>();
+      const verifiedBySig = new Map<string, CafeGuestCharacter>();
+      verifiedGuests.forEach((g) => {
+        verifiedById.set(g.id, g);
+        verifiedBySig.set(makeGuestDedupSignature(g), g);
+      });
+      verifiedTotalGuests = verifiedGuests.length;
+
+      const expectedMinimumTotal = existingCollectionGuests.length + guestsToCreate.length;
+      if (verifiedTotalGuests < expectedMinimumTotal) {
+        throw new Error(
+          `손님 캐릭터 개수 검증 실패(예상 최소 ${expectedMinimumTotal}건, 확인 ${verifiedTotalGuests}건)로 공개 문서 정리를 중단했습니다.`
+        );
+      }
+
+      for (const expectedGuest of legacyGuests) {
+        const expectedSig = makeGuestDedupSignature(expectedGuest);
+        const hasDistinctExplicitId = explicitIdSet.has(expectedGuest.id);
+        const persisted = hasDistinctExplicitId
+          ? verifiedById.get(expectedGuest.id)
+          : verifiedById.get(expectedGuest.id) ??
+            (expectedGuest.imageUrl ? verifiedBySig.get(expectedSig) : undefined);
+
+        if (!persisted) {
+          throw new Error(
+            `손님 캐릭터 "${expectedGuest.name}"(${expectedGuest.id}) 이관 확인 실패로 공개 문서 정리를 중단했습니다.`
+          );
+        }
+
+        const allFieldsMatched =
+          persisted.name === expectedGuest.name &&
+          (persisted.workId ?? '') === (expectedGuest.workId ?? '') &&
+          persisted.imageUrl === expectedGuest.imageUrl &&
+          persisted.scale === expectedGuest.scale &&
+          persisted.flipX === expectedGuest.flipX &&
+          persisted.layerOrder === expectedGuest.layerOrder &&
+          persisted.defaultX === expectedGuest.defaultX &&
+          persisted.defaultY === expectedGuest.defaultY &&
+          persisted.isVisible === expectedGuest.isVisible &&
+          persisted.timeSlot === expectedGuest.timeSlot &&
+          persisted.isRandomSpawn === expectedGuest.isRandomSpawn &&
+          persisted.spawnProbability === expectedGuest.spawnProbability &&
+          persisted.movementEnabled === expectedGuest.movementEnabled &&
+          persisted.moveRange === expectedGuest.moveRange &&
+          persisted.dialogueEnabled === expectedGuest.dialogueEnabled &&
+          persisted.sortOrder === expectedGuest.sortOrder &&
+          persisted.dialogues.length === expectedGuest.dialogues.length &&
+          persisted.dialogues.every((line, idx) => line === expectedGuest.dialogues[idx]);
+
+        if (!allFieldsMatched) {
+          throw new Error(
+            `손님 캐릭터 "${expectedGuest.name}"(${expectedGuest.id}) 전체 설정 검증 불일치로 공개 문서 정리를 중단했습니다.`
+          );
+        }
+      }
+    }
+
+    // Re-check works visibility right before cleanup transaction to detect concurrent work updates
+    const latestWorksVisibilityMap = await fetchWorksVisibilityMap();
+    const latestWorksVisibilityFingerprint = stableSnapshotKey(
+      Array.from(latestWorksVisibilityMap.entries()).sort(([a], [b]) => a.localeCompare(b))
+    );
+    if (latestWorksVisibilityFingerprint !== initialWorksVisibilityFingerprint) {
+      throw new Error(
+        '마이그레이션 도중 작품 공개 설정이 변경되어 공개 문서 정리를 안전하게 중단했습니다. 새로고침 후 다시 확인해 주세요.'
+      );
+    }
+
+    const scrubbedHiddenWorkMetaCount = Object.keys(rawSettings.workMetaMap ?? {}).filter(
+      (wid) => worksVisibilityMap.get(wid) !== true
+    ).length;
+    const scrubbedHiddenPairingCount = Array.isArray(rawSettings.pairingMenuCatalog)
+      ? rawSettings.pairingMenuCatalog.filter((m) => m && m.isPublic === false).length
+      : 0;
+    const scrubbedHiddenSeriesCount = Array.isArray(rawSettings.seriesCatalog)
+      ? rawSettings.seriesCatalog.filter((s) => s && s.isPublic === false).length
+      : 0;
+
+    try {
+      await runTransaction(db, async (tx) => {
+        const [latestSettingsSnap, latestCatalogMetaSnap] = await Promise.all([
+          tx.get(settingsRef),
+          tx.get(catalogMetaRef),
+        ]);
+        const latestSettings = latestSettingsSnap.exists()
+          ? ((latestSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+          : {};
+        const latestCatalogMeta = latestCatalogMetaSnap.exists()
+          ? ((latestCatalogMetaSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+          : {};
+
+        const latestSettingsFingerprint = stableSnapshotKey(
+          latestSettingsSnap.exists() ? sanitizeFirestoreValue(latestSettings) : null
+        );
+        const latestCatalogMetaFingerprint = stableSnapshotKey(
+          latestCatalogMetaSnap.exists() ? sanitizeFirestoreValue(latestCatalogMeta) : null
+        );
+
+        if (
+          latestSettingsSnap.exists() !== initialSettingsExists ||
+          latestSettingsFingerprint !== initialSettingsFingerprint ||
+          latestCatalogMetaSnap.exists() !== initialCatalogMetaExists ||
+          latestCatalogMetaFingerprint !== initialCatalogMetaFingerprint
+        ) {
+          throw new Error(
+            '마이그레이션 도중 데이터가 수정되어 안전을 위해 공개 문서 정리를 중단했습니다. 새로고침 후 다시 실행해 주세요.'
+          );
+        }
+
+        const fullSeriesCatalog =
+          Array.isArray(latestCatalogMeta.seriesCatalog)
+            ? sanitizeSeriesCatalog(latestCatalogMeta.seriesCatalog)
+            : Array.isArray(latestSettings.seriesCatalog)
+              ? sanitizeSeriesCatalog(latestSettings.seriesCatalog)
+              : undefined;
+        const fullPairingCatalog =
+          Array.isArray(latestCatalogMeta.pairingMenuCatalog)
+            ? sanitizePairingMenuCatalog(latestCatalogMeta.pairingMenuCatalog)
+            : Array.isArray(latestSettings.pairingMenuCatalog)
+              ? sanitizePairingMenuCatalog(latestSettings.pairingMenuCatalog)
+              : [];
+        const fullWorkMetaMap: Record<string, WorkExtendedMeta> = {
+          ...(latestSettings.workMetaMap ?? {}),
+          ...(latestCatalogMeta.workMetaMap ?? {}),
+        };
+
+        const {publicSettingsPayload, catalogMetaPayload} = buildDualCatalogAndSettingsPayloads({
+          baseSettings: latestSettings as Record<string, unknown>,
+          fullSeriesCatalog,
+          fullPairingCatalog,
+          fullWorkMetaMap,
+          worksVisibilityMap: latestWorksVisibilityMap,
+          cafeGuestsMigrated: true,
+          publicDocGuests: [],
+        });
+
+        if (latestCatalogMetaSnap.exists()) {
+          tx.update(catalogMetaRef, {
+            payload: catalogMetaPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(catalogMetaRef, {
+            configType: 'catalog_meta',
+            payload: catalogMetaPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        if (latestSettingsSnap.exists()) {
+          tx.update(settingsRef, {
+            payload: publicSettingsPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(settingsRef, {
+            configType: 'site_settings',
+            payload: publicSettingsPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+
+      invalidatePublicCache();
+      await this.appendAuditLog(
+        'MIGRATE_SECURITY_SPLIT',
+        'cafe_guests',
+        `캐릭터 이전 ${guestsToCreate.length}명 · 공개 문서 비공개 데이터 정리`
+      );
+
+      return {
+        migratedGuestsCount: guestsToCreate.length,
+        skippedDuplicateGuestsCount,
+        verifiedTotalGuests,
+        removedGuestsFromPublicDoc,
+        removedHiddenGuestsFromPublicDoc,
+        scrubbedHiddenWorkMetaCount,
+        scrubbedHiddenPairingCount,
+        scrubbedHiddenSeriesCount,
+      };
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.WRITE,
+        'public_config/site_settings (+ private_config/catalog_meta)'
+      );
+    }
+  },
+
+  async savePixelCollectionItem(
+    item: PixelCollectionItem,
+    isNewRecord: boolean
+  ): Promise<void> {
+    const id =
+      String(item.id ?? '').replace(/[^a-zA-Z0-9_-]/g, '') || makePixelCollectionId();
+    const ref = doc(db, 'pixel_collection', id);
+    const payload = buildPixelCollectionPayload(item, id);
+    try {
+      const existing = await getDoc(ref);
+      if (!existing.exists()) {
+        await setDoc(ref, {...payload, createdAt: serverTimestamp()});
+      } else {
+        await updateDoc(ref, payload);
+      }
+      await this.appendAuditLog(
+        isNewRecord ? 'CREATE_PIXEL_ASSET' : 'UPDATE_PIXEL_ASSET',
+        'pixel_collection',
+        payload.name
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `pixel_collection/${id}`);
+    }
+  },
+
+  async deletePixelCollectionItem(id: string, name: string): Promise<void> {
+    try {
+      await deleteDoc(doc(db, 'pixel_collection', id));
+      await this.appendAuditLog('DELETE_PIXEL_ASSET', 'pixel_collection', name);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `pixel_collection/${id}`);
+    }
+  },
+
+  async saveCafeDecorPlacement(
+    decor: CafeDecorPlacement,
+    isNewRecord: boolean
+  ): Promise<void> {
+    const id =
+      String(decor.id ?? '').replace(/[^a-zA-Z0-9_-]/g, '') || makeDecorPlacementId();
+    const ref = doc(db, 'cafe_decor', id);
+    const payload = buildCafeDecorPayload(decor, id);
+    try {
+      const existing = await getDoc(ref);
+      if (!existing.exists()) {
+        await setDoc(ref, {...payload, createdAt: serverTimestamp()});
+      } else {
+        await updateDoc(ref, payload);
+      }
+      invalidatePublicCache();
+      await this.appendAuditLog(
+        isNewRecord ? 'CREATE_CAFE_DECOR' : 'UPDATE_CAFE_DECOR',
+        'cafe_decor',
+        payload.name
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `cafe_decor/${id}`);
+    }
+  },
+
+  async saveCafeDecorBatch(
+    decors: CafeDecorPlacement[],
+    auditLabel: string
+  ): Promise<void> {
+    try {
+      const cleaned = decors.map((d, idx) => sanitizeCafeDecorPlacement(d, idx + 1));
+      const existingDocs = await Promise.all(
+        cleaned.map((d) => getDoc(doc(db, 'cafe_decor', d.id)))
+      );
+      for (let i = 0; i < cleaned.length; i += 400) {
+        const batch = writeBatch(db);
+        cleaned.slice(i, i + 400).forEach((decor, offset) => {
+          const ref = doc(db, 'cafe_decor', decor.id);
+          const payload = buildCafeDecorPayload(decor, decor.id);
+          if (existingDocs[i + offset].exists()) {
+            batch.update(ref, payload);
+          } else {
+            batch.set(ref, {...payload, createdAt: serverTimestamp()});
+          }
+        });
+        await batch.commit();
+      }
+      invalidatePublicCache();
+      await this.appendAuditLog('UPDATE_CAFE_DECOR_STAGE', 'cafe_decor', auditLabel);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'cafe_decor');
+    }
+  },
+
+  async deleteCafeDecorPlacement(id: string, name: string): Promise<void> {
+    try {
+      await deleteDoc(doc(db, 'cafe_decor', id));
+      invalidatePublicCache();
+      await this.appendAuditLog('DELETE_CAFE_DECOR', 'cafe_decor', name);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `cafe_decor/${id}`);
     }
   },
 
@@ -1674,37 +2897,94 @@ export const firestoreService = {
       throw new Error('관리자 로그인 세션이 확인되지 않았습니다.');
     }
     const settingsRef = doc(db, 'public_config', 'site_settings');
+    const catalogMetaRef = doc(db, 'private_config', 'catalog_meta');
     const workRef = doc(db, 'works', id);
+    let opPath = 'works';
     try {
+      const worksVisibilityMap = await fetchWorksVisibilityMap();
+      worksVisibilityMap.delete(id);
+      opPath = `works/${id} (+ public_config/site_settings, private_config/catalog_meta)`;
+
       await runTransaction(db, async (tx) => {
-        const existingSettingsSnap = await tx.get(settingsRef);
+        const [existingSettingsSnap, existingCatalogMetaSnap] = await Promise.all([
+          tx.get(settingsRef),
+          tx.get(catalogMetaRef),
+        ]);
         tx.delete(workRef);
+
+        const rawSettings = existingSettingsSnap.exists()
+          ? ((existingSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+          : {};
+        const rawCatalogMeta = existingCatalogMetaSnap.exists()
+          ? ((existingCatalogMetaSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+          : {};
+
+        const mergedMetaMap: Record<string, WorkExtendedMeta> = {
+          ...(rawSettings.workMetaMap ?? {}),
+          ...(rawCatalogMeta.workMetaMap ?? {}),
+        };
+        if (id in mergedMetaMap) {
+          delete mergedMetaMap[id];
+        }
+
+        const fullSeriesCatalog = Array.isArray(rawCatalogMeta.seriesCatalog)
+          ? sanitizeSeriesCatalog(rawCatalogMeta.seriesCatalog)
+          : Array.isArray(rawSettings.seriesCatalog)
+            ? sanitizeSeriesCatalog(rawSettings.seriesCatalog)
+            : undefined;
+        const fullPairingCatalog = Array.isArray(rawCatalogMeta.pairingMenuCatalog)
+          ? sanitizePairingMenuCatalog(rawCatalogMeta.pairingMenuCatalog)
+          : Array.isArray(rawSettings.pairingMenuCatalog)
+            ? sanitizePairingMenuCatalog(rawSettings.pairingMenuCatalog)
+            : [];
+        const cafeGuestsMigrated = Boolean(
+          rawCatalogMeta.cafeGuestsMigrated || rawSettings.cafeGuestsMigrated
+        );
+
+        const {publicSettingsPayload, catalogMetaPayload} = buildDualCatalogAndSettingsPayloads({
+          baseSettings: rawSettings as Record<string, unknown>,
+          fullSeriesCatalog,
+          fullPairingCatalog,
+          fullWorkMetaMap: mergedMetaMap,
+          worksVisibilityMap,
+          cafeGuestsMigrated,
+          publicDocGuests: sanitizeCafeGuests(rawSettings.cafeGuests),
+        });
+
+        if (existingCatalogMetaSnap.exists()) {
+          tx.update(catalogMetaRef, {
+            payload: catalogMetaPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(catalogMetaRef, {
+            configType: 'catalog_meta',
+            payload: catalogMetaPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
         if (existingSettingsSnap.exists()) {
-          const rawSettings =
-            (existingSettingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {};
-          if (rawSettings.workMetaMap && id in rawSettings.workMetaMap) {
-            const nextMetaMap = {...rawSettings.workMetaMap};
-            delete nextMetaMap[id];
-            const nextSettingsPayload = sanitizeFirestoreValue({
-              ...DEFAULT_SITE_SETTINGS,
-              ...rawSettings,
-              ...(Array.isArray(rawSettings.seriesCatalog)
-                ? {seriesCatalog: sanitizeSeriesCatalog(rawSettings.seriesCatalog)}
-                : {}),
-              workMetaMap: nextMetaMap,
-            });
-            tx.update(settingsRef, {
-              payload: nextSettingsPayload,
-              updatedBy: uid,
-              updatedAt: serverTimestamp(),
-            });
-          }
+          tx.update(settingsRef, {
+            payload: publicSettingsPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(settingsRef, {
+            configType: 'site_settings',
+            payload: publicSettingsPayload,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
         }
       });
       invalidatePublicCache();
       await this.appendAuditLog('DELETE_WORK', 'works', title);
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `works/${id}`);
+      handleFirestoreError(error, OperationType.DELETE, opPath);
     }
   },
 
@@ -1714,7 +2994,7 @@ export const firestoreService = {
     const payload = sanitizeFirestoreValue(buildNoticePayload(notice, id));
     try {
       const existing = await getDoc(ref);
-      if (isNewRecord || !existing.exists()) {
+      if (!existing.exists()) {
         await setDoc(ref, {...payload, createdAt: serverTimestamp()});
       } else {
         await updateDoc(ref, payload);
@@ -1746,7 +3026,7 @@ export const firestoreService = {
     const payload = sanitizeFirestoreValue(buildRoastingPayload(item, id));
     try {
       const existing = await getDoc(ref);
-      if (isNewRecord || !existing.exists()) {
+      if (!existing.exists()) {
         await setDoc(ref, {...payload, createdAt: serverTimestamp()});
       } else {
         await updateDoc(ref, payload);
@@ -1778,7 +3058,7 @@ export const firestoreService = {
     const payload = sanitizeFirestoreValue(buildNotePayload(note, id));
     try {
       const existing = await getDoc(ref);
-      if (isNewRecord || !existing.exists()) {
+      if (!existing.exists()) {
         await setDoc(ref, {...payload, createdAt: serverTimestamp()});
       } else {
         await updateDoc(ref, payload);
@@ -1810,7 +3090,7 @@ export const firestoreService = {
     const payload = sanitizeFirestoreValue(buildReceiptPayload(rcpt, id));
     try {
       const existing = await getDoc(ref);
-      if (isNewRecord || !existing.exists()) {
+      if (!existing.exists()) {
         await setDoc(ref, {...payload, createdAt: serverTimestamp()});
       } else {
         await updateDoc(ref, payload);
@@ -1842,7 +3122,7 @@ export const firestoreService = {
     const payload = sanitizeFirestoreValue(buildRadioTrackPayload(track, id));
     try {
       const existing = await getDoc(ref);
-      if (isNewRecord || !existing.exists()) {
+      if (!existing.exists()) {
         await setDoc(ref, {...payload, createdAt: serverTimestamp()});
       } else {
         await updateDoc(ref, payload);
@@ -2116,13 +3396,36 @@ export const firestoreService = {
       }
       const settingsRef = doc(db, 'public_config', 'site_settings');
       const settingsSnap = await getDoc(settingsRef);
+      const catalogMetaRef = doc(db, 'private_config', 'catalog_meta');
+      const catalogMetaSnap = await getDoc(catalogMetaRef);
       const existingSettingsPayload = settingsSnap.exists()
         ? ((settingsSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
         : {};
+      const existingCatalogMetaPayload = catalogMetaSnap.exists()
+        ? ((catalogMetaSnap.data()?.payload as Partial<SiteSettingsConfig>) ?? {})
+        : {};
+      const worksVisibilityMap = await fetchWorksVisibilityMap();
+
       const nextWorkMetaMap: Record<string, WorkExtendedMeta> = {
         ...(existingSettingsPayload.workMetaMap ?? {}),
+        ...(existingCatalogMetaPayload.workMetaMap ?? {}),
       };
       let shouldWriteSettings = false;
+      let nextSeriesCatalog: WorkSeriesItem[] | undefined = Array.isArray(
+        existingCatalogMetaPayload.seriesCatalog
+      )
+        ? sanitizeSeriesCatalog(existingCatalogMetaPayload.seriesCatalog)
+        : Array.isArray(existingSettingsPayload.seriesCatalog)
+          ? sanitizeSeriesCatalog(existingSettingsPayload.seriesCatalog)
+          : undefined;
+      let nextPairingCatalog: PairingMenuItem[] = sanitizePairingMenuCatalog(
+        existingCatalogMetaPayload.pairingMenuCatalog ??
+          existingSettingsPayload.pairingMenuCatalog
+      );
+      let nextCafeGuestsMigrated = Boolean(
+        existingCatalogMetaPayload.cafeGuestsMigrated ||
+          existingSettingsPayload.cafeGuestsMigrated
+      );
       let nextSettingsPayload: SiteSettingsConfig = {
         ...DEFAULT_SITE_SETTINGS,
         ...existingSettingsPayload,
@@ -2130,95 +3433,72 @@ export const firestoreService = {
 
       if (bundle.siteSettings) {
         if (overwriteExisting || !settingsSnap.exists()) {
+          if (Array.isArray(bundle.siteSettings.seriesCatalog)) {
+            nextSeriesCatalog = sanitizeSeriesCatalog(bundle.siteSettings.seriesCatalog);
+          }
+          if (Array.isArray(bundle.siteSettings.pairingMenuCatalog)) {
+            nextPairingCatalog = sanitizePairingMenuCatalog(
+              bundle.siteSettings.pairingMenuCatalog
+            );
+          }
+          Object.assign(nextWorkMetaMap, bundle.siteSettings.workMetaMap ?? {});
           nextSettingsPayload = {
             ...DEFAULT_SITE_SETTINGS,
             ...bundle.siteSettings,
-            ...(Array.isArray(bundle.siteSettings.seriesCatalog)
-              ? {seriesCatalog: sanitizeSeriesCatalog(bundle.siteSettings.seriesCatalog)}
-              : Array.isArray(existingSettingsPayload.seriesCatalog)
-                ? {seriesCatalog: sanitizeSeriesCatalog(existingSettingsPayload.seriesCatalog)}
-                : {}),
-            ...(Array.isArray(bundle.siteSettings.pairingMenuCatalog)
-              ? {
-                  pairingMenuCatalog: sanitizePairingMenuCatalog(
-                    bundle.siteSettings.pairingMenuCatalog
-                  ),
-                }
-              : Array.isArray(existingSettingsPayload.pairingMenuCatalog)
-                ? {
-                    pairingMenuCatalog: sanitizePairingMenuCatalog(
-                      existingSettingsPayload.pairingMenuCatalog
-                    ),
-                  }
-                : {}),
-            ...(bundle.siteSettings.menuSortMode !== undefined
-              ? {menuSortMode: normalizeWorkSortMode(bundle.siteSettings.menuSortMode)}
-              : existingSettingsPayload.menuSortMode !== undefined
-                ? {menuSortMode: normalizeWorkSortMode(existingSettingsPayload.menuSortMode)}
-                : {}),
-            ...(Array.isArray(bundle.siteSettings.cafeGuests)
-              ? {cafeGuests: sanitizeCafeGuests(bundle.siteSettings.cafeGuests)}
-              : Array.isArray(existingSettingsPayload.cafeGuests)
-                ? {cafeGuests: sanitizeCafeGuests(existingSettingsPayload.cafeGuests)}
-                : {}),
+            menuSortMode:
+              bundle.siteSettings.menuSortMode !== undefined
+                ? normalizeWorkSortMode(bundle.siteSettings.menuSortMode)
+                : existingSettingsPayload.menuSortMode !== undefined
+                  ? normalizeWorkSortMode(existingSettingsPayload.menuSortMode)
+                  : 'manual',
             guestDragEnabled:
               bundle.siteSettings.guestDragEnabled !== undefined
                 ? Boolean(bundle.siteSettings.guestDragEnabled)
                 : existingSettingsPayload.guestDragEnabled !== false,
-            workMetaMap: {
-              ...nextWorkMetaMap,
-              ...(bundle.siteSettings.workMetaMap ?? {}),
-            },
           };
           shouldWriteSettings = true;
         }
       }
 
       if (Array.isArray(bundle.seriesCatalog)) {
-        if (overwriteExisting || existingSettingsPayload.seriesCatalog === undefined) {
-          nextSettingsPayload = {
-            ...nextSettingsPayload,
-            seriesCatalog: sanitizeSeriesCatalog(bundle.seriesCatalog),
-          };
+        if (overwriteExisting || nextSeriesCatalog === undefined) {
+          nextSeriesCatalog = sanitizeSeriesCatalog(bundle.seriesCatalog);
           shouldWriteSettings = true;
         }
       }
 
       if (Array.isArray(bundle.pairingMenuCatalog)) {
-        if (overwriteExisting || existingSettingsPayload.pairingMenuCatalog === undefined) {
-          nextSettingsPayload = {
-            ...nextSettingsPayload,
-            pairingMenuCatalog: sanitizePairingMenuCatalog(bundle.pairingMenuCatalog),
-          };
+        if (overwriteExisting || nextPairingCatalog.length === 0) {
+          nextPairingCatalog = sanitizePairingMenuCatalog(bundle.pairingMenuCatalog);
           shouldWriteSettings = true;
         }
       }
 
-      if (Array.isArray(bundle.cafeGuests)) {
-        const existingGuests = Array.isArray(existingSettingsPayload.cafeGuests)
-          ? sanitizeCafeGuests(existingSettingsPayload.cafeGuests)
-          : [];
-        const incomingGuests = sanitizeCafeGuests(bundle.cafeGuests);
-        if (overwriteExisting || existingGuests.length === 0) {
-          nextSettingsPayload = {
-            ...nextSettingsPayload,
-            cafeGuests: incomingGuests,
-          };
-          shouldWriteSettings = true;
-        } else {
-          const existingIds = new Set(existingGuests.map((g) => g.id));
-          const merged = [
-            ...existingGuests,
-            ...incomingGuests.filter((g) => !existingIds.has(g.id)),
-          ];
-          if (merged.length > existingGuests.length) {
-            nextSettingsPayload = {
-              ...nextSettingsPayload,
-              cafeGuests: sanitizeCafeGuests(merged),
-            };
-            shouldWriteSettings = true;
-          }
+      const incomingGuests = sanitizeCafeGuests(
+        Array.isArray(bundle.cafeGuests)
+          ? bundle.cafeGuests
+          : Array.isArray(bundle.siteSettings?.cafeGuests)
+            ? bundle.siteSettings.cafeGuests
+            : []
+      );
+      if (incomingGuests.length > 0) {
+        const existingGuestDocsSnap = await getDocs(
+          query(collection(db, 'cafe_guests'), limit(200))
+        );
+        const existingGuestMap = new Map(existingGuestDocsSnap.docs.map((d) => [d.id, d]));
+        for (const guest of incomingGuests) {
+          const ref = doc(db, 'cafe_guests', guest.id);
+          const exists = existingGuestMap.has(guest.id);
+          if (exists && !overwriteExisting) continue;
+          const guestPayload = buildCafeGuestDocPayload(guest, guest.id);
+          ops.push((batch) =>
+            exists
+              ? batch.update(ref, guestPayload)
+              : batch.set(ref, {...guestPayload, createdAt: serverTimestamp()})
+          );
         }
+        nextCafeGuestsMigrated = true;
+        shouldWriteSettings = true;
       }
 
       if (bundle.guestDragEnabled !== undefined) {
@@ -2264,8 +3544,7 @@ export const firestoreService = {
       }
 
       if (Array.isArray(bundle.works)) {
-        const restoreSeries =
-          bundle.siteSettings?.seriesCatalog ?? bundle.seriesCatalog ?? existingSettingsPayload.seriesCatalog;
+        const restoreSeries = nextSeriesCatalog;
         for (const [idx, w] of bundle.works.slice(0, 100).entries()) {
           const id = String(w.id ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
           if (!id) continue;
@@ -2283,26 +3562,46 @@ export const firestoreService = {
               ? batch.update(ref, payload)
               : batch.set(ref, {...payload, createdAt: serverTimestamp()})
           );
+          worksVisibilityMap.set(id, normalizedWork.isPublic !== false);
           nextWorkMetaMap[id] = buildWorkExtendedMeta(normalizedWork);
           shouldWriteSettings = true;
         }
       }
 
       if (shouldWriteSettings) {
-        const finalSettingsPayload = sanitizeFirestoreValue({
-          ...nextSettingsPayload,
-          workMetaMap: nextWorkMetaMap,
+        const {publicSettingsPayload, catalogMetaPayload} = buildDualCatalogAndSettingsPayloads({
+          baseSettings: nextSettingsPayload as unknown as Record<string, unknown>,
+          fullSeriesCatalog: nextSeriesCatalog,
+          fullPairingCatalog: nextPairingCatalog,
+          fullWorkMetaMap: nextWorkMetaMap,
+          worksVisibilityMap,
+          cafeGuestsMigrated: nextCafeGuestsMigrated,
+          publicDocGuests: nextCafeGuestsMigrated ? [] : sanitizeCafeGuests(nextSettingsPayload.cafeGuests),
         });
+        ops.push((batch) =>
+          catalogMetaSnap.exists()
+            ? batch.update(catalogMetaRef, {
+                payload: catalogMetaPayload,
+                updatedBy: uid,
+                updatedAt: serverTimestamp(),
+              })
+            : batch.set(catalogMetaRef, {
+                configType: 'catalog_meta',
+                payload: catalogMetaPayload,
+                updatedBy: uid,
+                updatedAt: serverTimestamp(),
+              })
+        );
         ops.push((batch) =>
           settingsSnap.exists()
             ? batch.update(settingsRef, {
-                payload: finalSettingsPayload,
+                payload: publicSettingsPayload,
                 updatedBy: uid,
                 updatedAt: serverTimestamp(),
               })
             : batch.set(settingsRef, {
                 configType: 'site_settings',
-                payload: finalSettingsPayload,
+                payload: publicSettingsPayload,
                 updatedBy: uid,
                 updatedAt: serverTimestamp(),
               })
@@ -2390,6 +3689,48 @@ export const firestoreService = {
           if (snap.exists() && !overwriteExisting) continue;
           const payload = sanitizeFirestoreValue(
             buildRadioTrackPayload({...t, sortOrder: t.sortOrder ?? idx + 1}, id)
+          );
+          ops.push((batch) =>
+            snap.exists()
+              ? batch.update(ref, payload)
+              : batch.set(ref, {...payload, createdAt: serverTimestamp()})
+          );
+        }
+      }
+
+      if (Array.isArray(bundle.pixelCollection)) {
+        for (const [idx, item] of bundle.pixelCollection.slice(0, 300).entries()) {
+          const id =
+            String(item.id ?? '').replace(/[^a-zA-Z0-9_-]/g, '') ||
+            makePixelCollectionId();
+          if (!sanitizePixelImageUrl(item.imageUrl)) continue;
+          const ref = doc(db, 'pixel_collection', id);
+          const snap = await getDoc(ref);
+          if (snap.exists() && !overwriteExisting) continue;
+          const payload = buildPixelCollectionPayload(
+            {...item, id, sortOrder: item.sortOrder ?? idx + 1},
+            id
+          );
+          ops.push((batch) =>
+            snap.exists()
+              ? batch.update(ref, payload)
+              : batch.set(ref, {...payload, createdAt: serverTimestamp()})
+          );
+        }
+      }
+
+      if (Array.isArray(bundle.cafeDecor)) {
+        for (const [idx, decor] of bundle.cafeDecor.slice(0, 200).entries()) {
+          const id =
+            String(decor.id ?? '').replace(/[^a-zA-Z0-9_-]/g, '') ||
+            makeDecorPlacementId();
+          if (!sanitizePixelImageUrl(decor.imageUrl)) continue;
+          const ref = doc(db, 'cafe_decor', id);
+          const snap = await getDoc(ref);
+          if (snap.exists() && !overwriteExisting) continue;
+          const payload = buildCafeDecorPayload(
+            {...decor, id, sortOrder: decor.sortOrder ?? idx + 1},
+            id
           );
           ops.push((batch) =>
             snap.exists()

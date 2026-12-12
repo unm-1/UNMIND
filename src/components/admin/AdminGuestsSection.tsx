@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   FlipHorizontal2,
+  FolderOpen,
   Layers,
   MessageSquare,
   Move,
@@ -24,6 +25,7 @@ import type {
   CafeEnvironmentConfig,
   CafeGuestCharacter,
   GuestTimeSlot,
+  PixelCollectionItem,
   SiteBrandConfig,
   SiteSettingsConfig,
   TimeOfDay,
@@ -42,6 +44,7 @@ import {
 } from '../../utils/cafeGuests';
 import {BackgroundLayer} from '../game/layers/BackgroundLayer';
 import {ObjectsLayer} from '../game/layers/ObjectsLayer';
+import {PixelCollectionPickerModal} from './AdminPixelCollectionSection';
 import {
   formatSafeErrorMessage,
   type ConfirmDialogState,
@@ -54,6 +57,10 @@ interface AdminGuestsSectionProps {
   environment: CafeEnvironmentConfig;
   works: WorkItem[];
   assets: Record<string, AssetSlot>;
+  pixelCollection?: PixelCollectionItem[];
+  rulesStatus?: {
+    cafeGuestsReady: boolean;
+  };
   onReload: () => Promise<void>;
   onToast: (kind: ToastKind, text: string) => void;
   onRequestConfirm: (dialog: ConfirmDialogState) => void;
@@ -93,6 +100,8 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
   environment,
   works,
   assets,
+  pixelCollection = [],
+  rulesStatus,
   onReload,
   onToast,
   onRequestConfirm,
@@ -121,6 +130,7 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
   const [editingGuest, setEditingGuest] = useState<CafeGuestCharacter | null>(null);
   const [isNewGuest, setIsNewGuest] = useState(false);
   const [newDialogueText, setNewDialogueText] = useState('');
+  const [pixelPickerOpen, setPixelPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Stage pointer drag state
@@ -496,6 +506,15 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
           </button>
         </div>
       </div>
+
+      {rulesStatus && !rulesStatus.cafeGuestsReady && (
+        <div className="rounded-sm border-2 border-[#B4463C] bg-[#B4463C]/10 p-4 text-xs leading-relaxed text-[#7A1F18] dark:text-[#F4ACA4]">
+          <p className="font-bold">Firestore <code>cafe_guests</code> 보안 규칙 반영 필요</p>
+          <p className="mt-1">
+            현재 Firestore 규칙에 분리된 <code>cafe_guests</code> 컬렉션 규칙이 반영되지 않았습니다. 최신 <code>firestore.rules</code> 배포 후 캐릭터 마이그레이션 및 비공개 캐릭터 격리를 완료해 주세요.
+          </p>
+        </div>
+      )}
 
       {/* Interactive Stage Placement Editor */}
       <section className="space-y-4 rounded-sm border border-[#AC7D55] bg-[#F3E6D0] p-4 dark:border-[#6A4835] dark:bg-[#1B110C]">
@@ -948,12 +967,22 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
             </div>
           </div>
 
-          {/* Image URL + Preview */}
+          {/* Image URL + Pixel Collection Picker + Preview */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
             <div className="sm:col-span-9">
-              <label className="block font-semibold">
-                도트 이미지 URL * (PNG / GIF 외부 URL 또는 /assets/... 경로 · Base64 금지)
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block font-semibold">
+                  도트 이미지 URL * (PNG / GIF / WebP URL 또는 /assets/... 경로 · Base64 금지)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setPixelPickerOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-xs border border-[#713D16] bg-[#F3E6D0] px-2.5 py-1 text-[11px] font-bold text-[#713D16] hover:bg-[#713D16] hover:text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F5DFA4] dark:hover:bg-[#AC7D55] dark:hover:text-[#1A100C]"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  <span>PIXEL COLLECTION에서 이미지 불러오기</span>
+                </button>
+              </div>
               <input
                 type="text"
                 required
@@ -962,7 +991,7 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
                   setEditingGuest({...editingGuest, imageUrl: e.target.value})
                 }
                 placeholder="https://... 또는 /assets/guests/char.png"
-                className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
+                className="mt-1.5 w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
               />
               {isDataOrBase64ImageUrl(editingGuest.imageUrl) && (
                 <p className="mt-1 font-semibold text-[#8C2B22] dark:text-[#F4ACA4]">
@@ -1180,15 +1209,16 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
             <div className="flex gap-2">
               <input
                 type="text"
+                maxLength={180}
                 value={newDialogueText}
-                onChange={(e) => setNewDialogueText(e.target.value)}
+                onChange={(e) => setNewDialogueText(e.target.value.slice(0, 180))}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
                     addDialogueToEditing();
                   }
                 }}
-                placeholder="손님을 클릭했을 때 출력할 랜덤 대사를 입력하고 추가를 누르세요."
+                placeholder="손님을 클릭했을 때 출력할 랜덤 대사를 입력하고 추가를 누르세요. (최대 180자)"
                 className="flex-1 rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-1.5 dark:border-[#4A3226] dark:bg-[#1B110C]"
               />
               <button
@@ -1214,10 +1244,11 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
                     </span>
                     <input
                       type="text"
+                      maxLength={180}
                       value={line}
                       onChange={(e) => {
                         const next = [...editingGuest.dialogues];
-                        next[dIdx] = e.target.value;
+                        next[dIdx] = e.target.value.slice(0, 180);
                         setEditingGuest({...editingGuest, dialogues: next});
                       }}
                       className="flex-1 rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2.5 py-1 dark:border-[#4A3226] dark:bg-[#1B110C]"
@@ -1382,6 +1413,37 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
           })
         )}
       </div>
+
+      <PixelCollectionPickerModal
+        isOpen={pixelPickerOpen && editingGuest !== null}
+        items={pixelCollection}
+        works={works}
+        title="PIXEL COLLECTION에서 손님 캐릭터 이미지 선택"
+        initialCharacterFilter={
+          editingGuest?.name &&
+          pixelCollection.some(
+            (it) => (it.characterName ?? '').trim() === editingGuest.name.trim()
+          )
+            ? editingGuest.name.trim()
+            : ''
+        }
+        initialWorkFilter={editingGuest?.workId || 'all'}
+        initialCategoryFilter="all"
+        onSelect={(picked) => {
+          setEditingGuest((prev) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              imageUrl: picked.imageUrl,
+              name: prev.name.trim() ? prev.name : picked.characterName || picked.name,
+              workId: prev.workId ? prev.workId : picked.workId || '',
+            };
+          });
+          setPixelPickerOpen(false);
+          onToast('info', `"${picked.name}" 이미지를 선택했습니다.`);
+        }}
+        onClose={() => setPixelPickerOpen(false)}
+      />
     </div>
   );
 };

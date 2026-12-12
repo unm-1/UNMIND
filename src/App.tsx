@@ -103,6 +103,7 @@ export default function App() {
     environment: DEFAULT_ENVIRONMENT_CONFIG,
     siteSettings: DEFAULT_SITE_SETTINGS,
     assets: initialLocalSnapshot.assets,
+    cafeDecor: [],
     works: initialLocalSnapshot.works,
     roasting: initialLocalSnapshot.roasting,
     notes: initialLocalSnapshot.notes,
@@ -318,14 +319,59 @@ export default function App() {
     writeVisitorEnvPreference({...current, season: nextSeason});
   };
 
+  const directory = useMemo(
+    () => publicData.siteSettings.navMenuItems ?? initialLocalSnapshot.directory,
+    [publicData.siteSettings.navMenuItems, initialLocalSnapshot.directory]
+  );
+
+  const visiblePageIds = useMemo(() => {
+    const set = new Set<PageId>();
+    directory.forEach((item) => {
+      if (item.visible !== false) {
+        set.add(item.id);
+      }
+    });
+    return set;
+  }, [directory]);
+
+  const anyMenuTabVisible =
+    visiblePageIds.has('menu') ||
+    visiblePageIds.has('signature') ||
+    visiblePageIds.has('seasonal') ||
+    visiblePageIds.has('roasting');
+
   const handleOpenModal = (page: PageId, requestedMenuTab?: MenuBoardTab) => {
     if (page === 'home') {
       setModalPage(null);
       return;
     }
     if (page === 'menu') {
-      setMenuTab(requestedMenuTab ?? 'all');
-    } else if (page === 'signature') {
+      if (!anyMenuTabVisible) return;
+      const fallbackTab: MenuBoardTab = visiblePageIds.has('menu')
+        ? 'all'
+        : visiblePageIds.has('signature')
+          ? 'signature'
+          : visiblePageIds.has('seasonal')
+            ? 'seasonal'
+            : 'upcoming';
+      const resolvedTab =
+        requestedMenuTab === 'signature' && !visiblePageIds.has('signature')
+          ? fallbackTab
+          : requestedMenuTab === 'seasonal' && !visiblePageIds.has('seasonal')
+            ? fallbackTab
+            : requestedMenuTab === 'all' && !visiblePageIds.has('menu')
+              ? fallbackTab
+              : requestedMenuTab === 'upcoming' && !visiblePageIds.has('roasting')
+                ? fallbackTab
+                : requestedMenuTab ?? fallbackTab;
+      setMenuTab(resolvedTab);
+      setModalPage('menu');
+      return;
+    }
+    if (!visiblePageIds.has(page)) {
+      return;
+    }
+    if (page === 'signature') {
       setMenuTab('signature');
     } else if (page === 'seasonal') {
       setMenuTab('seasonal');
@@ -445,7 +491,6 @@ export default function App() {
   /* ROUTE 3: PUBLIC UNMIND COFFEE CAFÉ                                       */
   /* ------------------------------------------------------------------------ */
   const activeTrack = radioTracks.find((t) => t.id === activeTrackId) || radioTracks[0];
-  const directory = publicData.siteSettings.navMenuItems ?? initialLocalSnapshot.directory;
   const modalMeta = modalPage ? directory.find((d) => d.id === modalPage) : undefined;
   const activeSelectedWork = selectedWork
     ? publicData.works.find((w) => w.id === selectedWork.id) ?? selectedWork
@@ -471,6 +516,10 @@ export default function App() {
         season={season}
         assets={publicData.assets}
         guests={publicData.siteSettings.cafeGuests ?? []}
+        cafeDecor={publicData.cafeDecor ?? []}
+        navMenuItems={directory}
+        spatialLayout={publicData.siteSettings.spatialLayout}
+        activeEventTag={publicData.siteSettings.activeEventTag}
         guestDragEnabled={publicData.siteSettings.guestDragEnabled !== false}
         activeTrack={activeTrack}
         isRadioPlaying={isRadioPlaying}
@@ -505,8 +554,9 @@ export default function App() {
             menuSortMode={publicData.siteSettings.menuSortMode}
             roasting={publicData.roasting}
             assets={publicData.assets}
+            visiblePageIds={visiblePageIds}
             onSelectWork={setSelectedWork}
-            onOpenRoastingRoom={() => setModalPage('roasting')}
+            onOpenRoastingRoom={() => handleOpenModal('roasting')}
           />
         )}
 
@@ -533,7 +583,9 @@ export default function App() {
             notices={publicData.notices}
             boardEnabled={publicData.siteSettings.boardEnabled}
             visitorPostingEnabled={publicData.siteSettings.visitorPostingEnabled}
-            onOpenLetterBox={() => setModalPage('letter')}
+            onOpenLetterBox={
+              visiblePageIds.has('letter') ? () => handleOpenModal('letter') : undefined
+            }
           />
         )}
 
@@ -591,7 +643,9 @@ export default function App() {
         assets={publicData.assets}
         pairingMenuCatalog={publicData.siteSettings.pairingMenuCatalog ?? []}
         onClose={() => setSelectedWork(null)}
-        onNavigateReceipt={() => setModalPage('receipt')}
+        onNavigateReceipt={
+          visiblePageIds.has('receipt') ? () => handleOpenModal('receipt') : undefined
+        }
       />
     </div>
   );

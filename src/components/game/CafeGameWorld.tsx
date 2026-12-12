@@ -13,8 +13,11 @@ import {playCuteMouseSqueak, playCuteStepPop} from '../../services/soundEffects'
 import type {
   AdminDefaultTimePreset,
   AssetSlot,
+  CafeDecorPlacement,
   CafeGuestCharacter,
+  CafeSpatialLayoutConfig,
   MouseExpressionKey,
+  NavDirectoryItem,
   PageId,
   RadioTrack,
   SeasonType,
@@ -38,6 +41,7 @@ import {
 } from '../pixel/PixelSprites';
 import type {MenuBoardTab} from './CafeMenuBoardModal';
 import {BackgroundLayer} from './layers/BackgroundLayer';
+import {CafeDecorLayer} from './layers/CafeDecorLayer';
 import {CafeGuestsLayer} from './layers/CafeGuestsLayer';
 import {MascotLayer, type MouseStagePosition} from './layers/MascotLayer';
 import {ObjectsLayer} from './layers/ObjectsLayer';
@@ -113,6 +117,10 @@ interface CafeGameWorldProps {
   season: SeasonType;
   assets: Record<string, AssetSlot>;
   guests?: CafeGuestCharacter[];
+  cafeDecor?: CafeDecorPlacement[];
+  navMenuItems?: NavDirectoryItem[];
+  spatialLayout?: CafeSpatialLayoutConfig;
+  activeEventTag?: string;
   guestDragEnabled?: boolean;
   activeTrack?: RadioTrack;
   isRadioPlaying: boolean;
@@ -135,6 +143,10 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   season,
   assets,
   guests = [],
+  cafeDecor = [],
+  navMenuItems,
+  spatialLayout,
+  activeEventTag,
   guestDragEnabled = true,
   activeTrack,
   isRadioPlaying,
@@ -163,8 +175,32 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   const currentDialogue = BARISTA_DIALOGUES[dialogueIndex] ?? BARISTA_DIALOGUES[0];
   const activeMascotSlot = resolveMouseExpressionSlot(assets, currentDialogue.expression);
 
+  const visiblePageIds = React.useMemo(() => {
+    if (!navMenuItems || navMenuItems.length === 0) return null;
+    const set = new Set<PageId>();
+    navMenuItems.forEach((item) => {
+      if (item.visible !== false) set.add(item.id);
+    });
+    return set;
+  }, [navMenuItems]);
+
+  const orderByPageId = React.useMemo(() => {
+    const map = new Map<PageId, number>();
+    navMenuItems?.forEach((item, idx) => {
+      map.set(item.id, Number.isFinite(Number(item.order)) ? Number(item.order) : idx + 1);
+    });
+    return map;
+  }, [navMenuItems]);
+
+  const isNavItemVisible = (navId: PageId): boolean =>
+    !visiblePageIds || visiblePageIds.has(navId);
+
+  const anyMenuVisible =
+    isNavItemVisible('menu') || isNavItemVisible('signature') || isNavItemVisible('seasonal');
+
   const mobileRooms: Array<{
     id: string;
+    navId: PageId;
     targetPage: PageId;
     menuTab?: MenuBoardTab;
     label: string;
@@ -173,52 +209,59 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   }> = [
     {
       id: 'mob-menu',
-      targetPage: 'menu',
-      menuTab: 'all',
+      navId: 'menu' as const,
+      targetPage: 'menu' as const,
+      menuTab: 'all' as const,
       label: 'MENU BOARD',
       subLabel: '전체·신작·예정',
       icon: <PixelMenuBoard src={assets.objMenuBoard?.src} className="h-5 w-5" />,
     },
     {
       id: 'mob-sig',
-      targetPage: 'menu',
-      menuTab: 'signature',
+      navId: 'signature' as const,
+      targetPage: 'menu' as const,
+      menuTab: 'signature' as const,
       label: 'SIGNATURE',
       subLabel: '대표 시리즈',
       icon: <PixelCoffeeMachine src={assets.objCoffeeMachine?.src} className="h-5 w-5" />,
     },
     {
       id: 'mob-sea',
-      targetPage: 'menu',
-      menuTab: 'seasonal',
+      navId: 'seasonal' as const,
+      targetPage: 'menu' as const,
+      menuTab: 'seasonal' as const,
       label: 'SEASONAL',
       subLabel: '신작 디저트',
       icon: <PixelDessertCase src={assets.objDessertCase?.src} className="h-5 w-5" />,
     },
     {
       id: 'mob-roast',
-      targetPage: 'roasting',
+      navId: 'roasting' as const,
+      targetPage: 'roasting' as const,
       label: 'ROASTING',
       subLabel: '예정작',
       icon: <PixelCoffeeBeans src={assets.objRoaster?.src} className="h-5 w-5" />,
     },
     {
       id: 'mob-note',
-      targetPage: 'note',
+      navId: 'note' as const,
+      targetPage: 'note' as const,
       label: "BARISTA'S NOTE",
       subLabel: '제작 일지',
       icon: <PixelSteamingCup src={assets.objCoffeeSteam?.src} className="h-5 w-5" />,
     },
     {
       id: 'mob-receipt',
-      targetPage: 'receipt',
+      navId: 'receipt' as const,
+      targetPage: 'receipt' as const,
       label: 'RECEIPT',
       subLabel: '업데이트',
       icon: <PixelReceiptIcon src={assets.objReceiptPos?.src} className="h-5 w-5" />,
     },
     {
       id: 'mob-radio',
-      targetPage: 'radio',
+      navId: 'radio' as const,
+      targetPage: 'radio' as const,
       label: 'CAFÉ RADIO',
       subLabel: '작품 OST',
       icon: (
@@ -231,21 +274,24 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
     },
     {
       id: 'mob-letter',
-      targetPage: 'letter',
+      navId: 'letter' as const,
+      targetPage: 'letter' as const,
       label: 'LETTER BOX',
       subLabel: '익명 우편함',
       icon: <PixelLetterBox src={assets.objLetterBox?.src} className="h-5 w-5" />,
     },
     {
       id: 'mob-notice',
-      targetPage: 'notice',
+      navId: 'notice' as const,
+      targetPage: 'notice' as const,
       label: 'NOTICE',
       subLabel: '공지사항',
       icon: <PixelNoticeBoard src={assets.objNoticeBoard?.src} className="h-5 w-5" />,
     },
     {
       id: 'mob-about',
-      targetPage: 'about',
+      navId: 'about' as const,
+      targetPage: 'about' as const,
       label: 'ABOUT US',
       subLabel: '소개 · FAQ',
       icon: (
@@ -258,12 +304,15 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
     },
     {
       id: 'mob-staff',
-      targetPage: 'staff',
+      navId: 'staff' as const,
+      targetPage: 'staff' as const,
       label: 'STAFF ONLY',
       subLabel: '백오피스',
       icon: <PixelStaffDoor src={assets.objStaffDoor?.src} className="h-5 w-5" />,
     },
-  ];
+  ]
+    .filter((spot) => isNavItemVisible(spot.navId))
+    .sort((a, b) => (orderByPageId.get(a.navId) ?? 99) - (orderByPageId.get(b.navId) ?? 99));
 
   const handleDoorEnter = () => {
     setSpeechPopupOpen(false);
@@ -363,11 +412,23 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               season={season}
               brand={brand}
               assets={assets}
+              navMenuItems={navMenuItems}
+              spatialLayout={spatialLayout}
               isRadioPlaying={isRadioPlaying}
               animationsEnabled={animationsEnabled}
               onEnterCafe={handleDoorEnter}
               onOpenModal={onOpenModal}
               onHoverTip={setHoveredTip}
+            />
+
+            {/* Layer 2.2: Café Decor Placements Layer (Interior & Exterior) */}
+            <CafeDecorLayer
+              scene={scene}
+              decors={cafeDecor}
+              timeOfDay={timeOfDay}
+              timePreset={timePreset}
+              season={season}
+              activeEventTag={activeEventTag}
             />
 
             {/* Layer 2.5: Interactive Café Guests Layer */}
@@ -437,10 +498,14 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
                 setIsRelocatingMouse(true);
               }}
               onCancelRelocateMouse={() => setIsRelocatingMouse(false)}
-              onOpenMenu={() => {
-                setSpeechPopupOpen(false);
-                onOpenModal('menu', 'all');
-              }}
+              onOpenMenu={
+                anyMenuVisible
+                  ? () => {
+                      setSpeechPopupOpen(false);
+                      onOpenModal('menu');
+                    }
+                  : undefined
+              }
             />
           </div>
         </div>
@@ -477,13 +542,15 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               <DoorOpen className="h-4 w-4" />
               <span>카페 문 열고 입장하기</span>
             </button>
-            <button
-              type="button"
-              onClick={() => onOpenModal('menu', 'all')}
-              className="inline-flex min-h-[44px] items-center justify-center rounded-sm border border-[#713D16] bg-[#FBF5EA] px-4 py-2.5 text-xs font-semibold text-[#713D16] dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F8EEDD]"
-            >
-              메뉴판 미리보기
-            </button>
+            {anyMenuVisible && (
+              <button
+                type="button"
+                onClick={() => onOpenModal('menu')}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-sm border border-[#713D16] bg-[#FBF5EA] px-4 py-2.5 text-xs font-semibold text-[#713D16] dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F8EEDD]"
+              >
+                메뉴판 미리보기
+              </button>
+            )}
           </div>
         )}
       </div>

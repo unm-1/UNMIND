@@ -335,6 +335,84 @@ export interface CafeEnvironmentConfig {
 
 export type GuestTimeSlot = 'all' | 'morning' | 'day' | 'evening' | 'night';
 
+export type PixelCollectionCategory =
+  | 'character'
+  | 'pigeon'
+  | 'animal'
+  | 'furniture'
+  | 'prop'
+  | 'food_drink'
+  | 'plant'
+  | 'seasonal_decor'
+  | 'easter_egg'
+  | 'other';
+
+export interface PixelCollectionItem {
+  id: string;
+  name: string;
+  imageUrl: string;
+  category: PixelCollectionCategory;
+  workId?: string;
+  characterName?: string;
+  description: string;
+  adminMemo: string;
+  isActive: boolean;
+  sortOrder: number;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export type DecorSceneType = 'exterior' | 'interior';
+export type DecorSeasonSlot = 'all' | SeasonType;
+
+export interface CafeDecorPlacement {
+  id: string;
+  collectionItemId?: string;
+  name: string;
+  imageUrl: string;
+  scene: DecorSceneType;
+  x: number;
+  y: number;
+  scale: number;
+  flipX: boolean;
+  layerOrder: number;
+  timeSlot: GuestTimeSlot;
+  season: DecorSeasonSlot;
+  eventTag?: string;
+  eventStartDate?: string;
+  eventEndDate?: string;
+  isVisible: boolean;
+  sortOrder: number;
+}
+
+export type CafeInteriorBackgroundMode = 'default' | 'empty';
+
+export interface BuiltInFurnitureOverride {
+  id: string;
+  x: number;
+  y: number;
+  widthPct: number;
+  flipX: boolean;
+  layerOrder: number;
+  isVisible: boolean;
+}
+
+export interface MenuZoneOverride {
+  id: string;
+  leftPct: number;
+  topPct: number;
+  widthPct: number;
+  heightPct: number;
+  isVisible?: boolean;
+}
+
+export interface CafeSpatialLayoutConfig {
+  interiorBgMode: CafeInteriorBackgroundMode;
+  autoLinkZones: boolean;
+  furnitureOverrides: Record<string, BuiltInFurnitureOverride>;
+  zoneOverrides: Record<string, MenuZoneOverride>;
+}
+
 export interface CafeGuestCharacter {
   id: string;
   name: string;
@@ -371,7 +449,19 @@ export interface SiteSettingsConfig {
   pairingMenuCatalog?: PairingMenuItem[];
   workMetaMap?: Record<string, WorkExtendedMeta>;
   cafeGuests?: CafeGuestCharacter[];
+  cafeGuestsMigrated?: boolean;
   guestDragEnabled?: boolean;
+  activeEventTag?: string;
+  spatialLayout?: CafeSpatialLayoutConfig;
+}
+
+export interface LegacySecuritySyncStatus {
+  needsSync: boolean;
+  legacyGuestsInPublicDoc: number;
+  hiddenGuestsInPublicDoc: number;
+  hiddenWorkMetaInPublicDoc: number;
+  hiddenPairingItemsInPublicDoc: number;
+  hiddenSeriesInPublicDoc: number;
 }
 
 export type LetterStatus = 'unread' | 'read' | 'archived' | 'trash';
@@ -426,7 +516,9 @@ export interface ContentBackupBundle {
     | 'radio'
     | 'environment'
     | 'site_settings'
-    | 'cafe_guests';
+    | 'cafe_guests'
+    | 'pixel_collection'
+    | 'cafe_decor';
   brand?: SiteBrandConfig;
   environment?: CafeEnvironmentConfig;
   siteSettings?: SiteSettingsConfig;
@@ -436,6 +528,8 @@ export interface ContentBackupBundle {
   pairingMenuCatalog?: PairingMenuItem[];
   cafeGuests?: CafeGuestCharacter[];
   guestDragEnabled?: boolean;
+  pixelCollection?: PixelCollectionItem[];
+  cafeDecor?: CafeDecorPlacement[];
   works?: WorkItem[];
   roasting?: RoastingProject[];
   notes?: BaristaNote[];
@@ -450,3 +544,4 @@ export interface LettersBackupBundle {
   kind: 'letters';
   letters: AdminLetterItem[];
 }
+

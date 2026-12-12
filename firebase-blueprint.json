@@ -328,6 +328,96 @@
         "seededAt": { "type": "string", "format": "date-time" }
       },
       "required": ["seeded", "version", "seededByUid", "seededAt"]
+    },
+    "CatalogMeta": {
+      "title": "CatalogMeta",
+      "description": "Admin-only full catalog metadata including hidden work extended metadata, non-public series, and non-public pairing menu items",
+      "type": "object",
+      "properties": {
+        "configType": { "type": "string", "enum": ["catalog_meta"], "maxLength": 32 },
+        "payload": { "type": "object" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["configType", "payload", "updatedAt"]
+    },
+    "PixelCollectionItem": {
+      "title": "PixelCollectionItem",
+      "description": "Admin-only reusable pixel sprite library record (external URL or relative path; no Base64)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "category": {
+          "type": "string",
+          "enum": ["character", "pigeon", "animal", "furniture", "prop", "food_drink", "plant", "seasonal_decor", "easter_egg", "other"]
+        },
+        "workId": { "type": "string", "maxLength": 128 },
+        "characterName": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 600 },
+        "adminMemo": { "type": "string", "maxLength": 600 },
+        "isActive": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "imageUrl", "category", "description", "adminMemo", "isActive", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "CafeDecorPlacement": {
+      "title": "CafeDecorPlacement",
+      "description": "Spatial pixel decor placement on interior/exterior café scenes (public visitors read isVisible == true only)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "collectionItemId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "scene": { "type": "string", "enum": ["interior", "exterior"] },
+        "x": { "type": "number", "minimum": 2, "maximum": 98 },
+        "y": { "type": "number", "minimum": 5, "maximum": 98 },
+        "scale": { "type": "number", "minimum": 0.3, "maximum": 3.0 },
+        "flipX": { "type": "boolean" },
+        "layerOrder": { "type": "number", "minimum": 1, "maximum": 99 },
+        "timeSlot": { "type": "string", "enum": ["all", "morning", "day", "evening", "night"] },
+        "season": { "type": "string", "enum": ["all", "spring", "summer", "autumn", "winter"] },
+        "eventTag": { "type": "string", "maxLength": 40 },
+        "eventStartDate": { "type": "string", "maxLength": 10 },
+        "eventEndDate": { "type": "string", "maxLength": 10 },
+        "isVisible": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "imageUrl", "scene", "x", "y", "scale", "flipX", "layerOrder", "timeSlot", "season", "isVisible", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "CafeGuestCharacter": {
+      "title": "CafeGuestCharacter",
+      "description": "Pixel café guest character record (public visitors read isVisible == true only)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "workId": { "type": "string", "maxLength": 128 },
+        "imageUrl": { "type": "string", "maxLength": 1024 },
+        "scale": { "type": "number", "minimum": 0.4, "maximum": 2.5 },
+        "flipX": { "type": "boolean" },
+        "layerOrder": { "type": "number", "minimum": 1, "maximum": 99 },
+        "defaultX": { "type": "number", "minimum": 5, "maximum": 95 },
+        "defaultY": { "type": "number", "minimum": 35, "maximum": 95 },
+        "isVisible": { "type": "boolean" },
+        "timeSlot": { "type": "string", "enum": ["all", "morning", "day", "evening", "night"] },
+        "isRandomSpawn": { "type": "boolean" },
+        "spawnProbability": { "type": "number", "minimum": 0, "maximum": 100 },
+        "movementEnabled": { "type": "boolean" },
+        "moveRange": { "type": "number", "minimum": 0, "maximum": 35 },
+        "dialogueEnabled": { "type": "boolean" },
+        "dialogues": { "type": "array", "maxItems": 20 },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "imageUrl", "scale", "flipX", "layerOrder", "defaultX", "defaultY", "isVisible", "timeSlot", "isRandomSpawn", "spawnProbability", "movementEnabled", "moveRange", "dialogueEnabled", "dialogues", "sortOrder", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -369,7 +459,7 @@
     },
     "/private_config/{docId}": {
       "schema": { "$ref": "#/entities/LetterPolicy" },
-      "description": "Private rate limit and inbox reception policy"
+      "description": "Private admin configuration (letter_policy, catalog_meta)"
     },
     "/rate_limits/{bucketId}": {
       "schema": { "$ref": "#/entities/RateLimitLog" },
@@ -382,6 +472,18 @@
     "/meta/{docId}": {
       "schema": { "$ref": "#/entities/MetaState" },
       "description": "Migration sentinel preventing re-seeding overwrite"
+    },
+    "/pixel_collection/{assetId}": {
+      "schema": { "$ref": "#/entities/PixelCollectionItem" },
+      "description": "Admin-only pixel dot sprite vault (no visitor reads)"
+    },
+    "/cafe_decor/{decorId}": {
+      "schema": { "$ref": "#/entities/CafeDecorPlacement" },
+      "description": "Spatial pixel decor placements (public visitors may only read isVisible == true)"
+    },
+    "/cafe_guests/{guestId}": {
+      "schema": { "$ref": "#/entities/CafeGuestCharacter" },
+      "description": "Café guest characters (public visitors may only read isVisible == true)"
     }
   }
 }
