@@ -582,19 +582,19 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
           {...viewport.viewportEventHandlers}
           className={
             isExploreMode
-              ? `fixed inset-0 z-[45] h-[100dvh] w-screen overflow-hidden bg-[#140B08] select-none touch-none ${
+              ? `cafe-stage-nodrag fixed inset-0 z-[45] h-[100dvh] w-screen overflow-hidden bg-[#140B08] select-none touch-none ${
                   viewport.isPanning
-                    ? 'cursor-grabbing'
+                    ? 'cursor-grabbing [&_*]:!cursor-grabbing'
                     : viewport.canPan && !isRelocatingMouse
                       ? 'cursor-grab'
                       : 'cursor-default'
                 }`
-              : `relative mx-auto aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] shadow-xl transition-opacity duration-300 dark:border-[#AC7D55] ${
+              : `cafe-stage-nodrag relative mx-auto aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] shadow-xl transition-opacity duration-300 dark:border-[#AC7D55] ${
                   isEntering ? 'scale-[1.02] opacity-0' : 'opacity-100'
                 } ${
                   viewport.isZoomed
                     ? viewport.isPanning
-                      ? 'cursor-grabbing touch-none'
+                      ? 'cursor-grabbing [&_*]:!cursor-grabbing touch-none'
                       : 'cursor-grab touch-none'
                     : ''
                 }`
@@ -604,7 +604,7 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
           <div
             ref={stageRef}
             style={viewport.worldStyle}
-            className="relative overflow-hidden select-none"
+            className="cafe-stage-nodrag relative overflow-hidden select-none"
           >
             {/* Layer 1: Background & Scenery Layer */}
             <BackgroundLayer

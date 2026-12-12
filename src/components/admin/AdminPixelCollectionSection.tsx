@@ -2024,18 +2024,18 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
             <div
               ref={decorStageViewport.viewportRef}
               {...decorStageViewport.viewportEventHandlers}
-              className={`relative aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] select-none dark:border-[#AC7D55] ${
-                decorStageViewport.isZoomed
-                  ? decorStageViewport.isPanning
-                    ? 'cursor-grabbing touch-none'
-                    : 'cursor-grab touch-none'
-                  : ''
+              className={`cafe-stage-nodrag relative aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] select-none dark:border-[#AC7D55] ${
+                decorStageViewport.isPanning
+                  ? 'cursor-grabbing [&_*]:!cursor-grabbing touch-none'
+                  : decorStageViewport.canPan
+                    ? 'cursor-grab touch-none'
+                    : ''
               }`}
             >
               <div
                 ref={stageRef}
                 style={decorStageViewport.worldStyle}
-                className="relative overflow-hidden select-none"
+                className="cafe-stage-nodrag relative overflow-hidden select-none"
               >
               <BackgroundLayer
                 scene={studioScene}
@@ -2806,18 +2806,18 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
             <div
               ref={spatialStageViewport.viewportRef}
               {...spatialStageViewport.viewportEventHandlers}
-              className={`relative aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] select-none dark:border-[#AC7D55] ${
-                spatialStageViewport.isZoomed
-                  ? spatialStageViewport.isPanning
-                    ? 'cursor-grabbing touch-none'
-                    : 'cursor-grab touch-none'
-                  : ''
+              className={`cafe-stage-nodrag relative aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] select-none dark:border-[#AC7D55] ${
+                spatialStageViewport.isPanning
+                  ? 'cursor-grabbing [&_*]:!cursor-grabbing touch-none'
+                  : spatialStageViewport.canPan
+                    ? 'cursor-grab touch-none'
+                    : ''
               }`}
             >
               <div
                 ref={spatialStageRef}
                 style={spatialStageViewport.worldStyle}
-                className="relative overflow-hidden select-none"
+                className="cafe-stage-nodrag relative overflow-hidden select-none"
               >
               <BackgroundLayer
                 scene={spatialEditTarget === 'furniture' ? 'interior' : spatialScene}
@@ -2863,6 +2863,7 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
                     <img
                       src={decor.imageUrl}
                       alt=""
+                      draggable={false}
                       style={{transform: decor.flipX ? 'scaleX(-1)' : undefined}}
                       className="pixel-art h-auto w-full object-contain"
                     />

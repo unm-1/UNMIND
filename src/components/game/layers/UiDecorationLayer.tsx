@@ -133,12 +133,14 @@ export const UiDecorationLayer: React.FC<UiDecorationLayerProps> = ({
           <img
             src={cornerSrc}
             alt=""
+            draggable={false}
             referrerPolicy="no-referrer"
             className="pixel-art absolute left-1 top-1 h-6 w-6 object-contain"
           />
           <img
             src={cornerSrc}
             alt=""
+            draggable={false}
             referrerPolicy="no-referrer"
             className="pixel-art absolute right-1 top-1 h-6 w-6 -scale-x-100 object-contain"
           />

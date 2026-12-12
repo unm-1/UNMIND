@@ -39,6 +39,15 @@
   image-rendering: crisp-edges;
 }
 
+/* Prevent native browser image drag & text selection strictly inside café stage canvases */
+.cafe-stage-nodrag,
+.cafe-stage-nodrag img {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+}
+
 /* Subtle café steam rising animation */
 @keyframes cafe-steam-rise {
   0% {

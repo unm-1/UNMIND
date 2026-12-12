@@ -808,18 +808,18 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
         <div
           ref={guestStageViewport.viewportRef}
           {...guestStageViewport.viewportEventHandlers}
-          className={`relative aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] select-none dark:border-[#AC7D55] ${
-            guestStageViewport.isZoomed
-              ? guestStageViewport.isPanning
-                ? 'cursor-grabbing touch-none'
-                : 'cursor-grab touch-none'
-              : ''
+          className={`cafe-stage-nodrag relative aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] select-none dark:border-[#AC7D55] ${
+            guestStageViewport.isPanning
+              ? 'cursor-grabbing [&_*]:!cursor-grabbing touch-none'
+              : guestStageViewport.canPan
+                ? 'cursor-grab touch-none'
+                : ''
           }`}
         >
           <div
             ref={stageRef}
             style={guestStageViewport.worldStyle}
-            className="relative overflow-hidden select-none"
+            className="cafe-stage-nodrag relative overflow-hidden select-none"
           >
           <BackgroundLayer
             scene="interior"
@@ -855,6 +855,7 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
               <img
                 src={assets.mascotSmile.src}
                 alt="바리스타 기본 위치 참고"
+                draggable={false}
                 referrerPolicy="no-referrer"
                 className="pixel-art h-auto w-full object-contain"
               />

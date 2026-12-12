@@ -22,6 +22,7 @@ export const BrandLogoEmblem: React.FC<BrandLogoEmblemProps> = ({
       <img
         src={src}
         alt={alt}
+        draggable={false}
         referrerPolicy="no-referrer"
         className="h-full w-full object-cover"
       />

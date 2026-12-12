@@ -41,6 +41,7 @@ export const SafeImage: React.FC<SafeImageProps> = ({
     <img
       src={src}
       alt={alt}
+      draggable={false}
       loading={loading}
       referrerPolicy="no-referrer"
       onError={() => setHasError(true)}

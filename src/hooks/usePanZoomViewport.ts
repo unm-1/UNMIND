@@ -458,6 +458,32 @@ export function usePanZoomViewport(options: UsePanZoomViewportOptions = {}) {
     };
   }, [minScale, maxScale]);
 
+  // Prevent accidental page text selection if pointer crosses outside the stage while actively panning
+  useEffect(() => {
+    if (!isPanning) return;
+    if (typeof window !== 'undefined') {
+      window.getSelection?.()?.removeAllRanges();
+    }
+    const prevUserSelect = document.body.style.userSelect;
+    const prevWebkitUserSelect = (
+      document.body.style as CSSStyleDeclaration & {webkitUserSelect?: string}
+    ).webkitUserSelect;
+    document.body.style.userSelect = 'none';
+    (
+      document.body.style as CSSStyleDeclaration & {webkitUserSelect?: string}
+    ).webkitUserSelect = 'none';
+    return () => {
+      document.body.style.userSelect = prevUserSelect;
+      (
+        document.body.style as CSSStyleDeclaration & {webkitUserSelect?: string}
+      ).webkitUserSelect = prevWebkitUserSelect ?? '';
+    };
+  }, [isPanning]);
+
+  const handleDragStart = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+  }, []);
+
   const handleClickCapture = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     if (performance.now() < suppressClickUntilRef.current) {
       e.preventDefault();
@@ -520,6 +546,7 @@ export function usePanZoomViewport(options: UsePanZoomViewportOptions = {}) {
     jumpToWorldPct,
     viewportEventHandlers: {
       onPointerDown: handlePointerDown,
+      onDragStart: handleDragStart,
       onClickCapture: handleClickCapture,
     },
   };

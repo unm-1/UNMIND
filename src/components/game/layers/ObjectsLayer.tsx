@@ -146,6 +146,7 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
           <img
             src={assets.brandLogo?.src}
             alt="UNMIND COFFEE 공식 로고"
+            draggable={false}
             referrerPolicy="no-referrer"
             className="h-full w-full rounded-full object-cover"
           />
@@ -261,6 +262,7 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
               <img
                 src={src}
                 alt={furn.label}
+                draggable={false}
                 referrerPolicy="no-referrer"
                 style={{transform: furn.flipX ? 'scaleX(-1)' : undefined}}
                 className="pixel-art relative h-auto w-full object-contain"
@@ -281,6 +283,7 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
               <img
                 src={src}
                 alt={furn.label}
+                draggable={false}
                 referrerPolicy="no-referrer"
                 style={{transform: furn.flipX ? 'scaleX(-1)' : undefined}}
                 className="pixel-art relative h-auto w-full object-contain"
@@ -295,6 +298,7 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
               <img
                 src={src}
                 alt={furn.label}
+                draggable={false}
                 referrerPolicy="no-referrer"
                 style={{transform: furn.flipX ? 'scaleX(-1)' : undefined}}
                 className={`pixel-art h-auto w-full object-contain ${furn.dropShadowClass ?? ''}`}
@@ -313,6 +317,7 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
             key={furn.id}
             src={src}
             alt={furn.isSeasonalPlant ? (slot?.label ?? furn.label) : furn.label}
+            draggable={false}
             referrerPolicy="no-referrer"
             style={{
               ...baseStyle,
