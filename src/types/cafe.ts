@@ -56,6 +56,10 @@ export interface SocialLinkItem {
   id: string;
   label: string;
   url: string;
+  /** Whether to show this external link button on the main café bottom bar. Defaults to false for legacy items. */
+  showOnHome?: boolean;
+  /** Whether to show this external link button on the ABOUT US page. Defaults to true. */
+  visible?: boolean;
 }
 
 export interface SiteBrandConfig {
@@ -67,6 +71,8 @@ export interface SiteBrandConfig {
   creatorRoleLabel: string;
   platformName: string;
   platformUrl: string;
+  /** Whether to show the primary platform (CRACK) shortcut button on the homepage and ABOUT US page. Defaults to true. */
+  showPlatformShortcut?: boolean;
   slogan: string;
   letterRecipient: string;
   isOpen: boolean;

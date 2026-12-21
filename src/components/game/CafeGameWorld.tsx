@@ -22,6 +22,7 @@ import {
   requestElementFullscreen,
   supportsNativeFullscreen,
 } from '../../utils/cafeViewport';
+import {sanitizeCatalogUrl} from '../../utils/workCatalog';
 import type {
   AdminDefaultTimePreset,
   AssetSlot,
@@ -1042,16 +1043,40 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               <span className="font-pixel text-[11px]">RADIO</span>
             </button>
 
-            {/* CRACK External Link */}
-            <a
-              href={brand.platformUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hidden items-center gap-1 rounded-sm border border-[#713D16] px-3 py-2 font-pixel text-[11px] font-bold text-[#713D16] transition-colors hover:bg-[#F3E6D0] sm:inline-flex dark:border-[#AC7D55] dark:text-[#DCC3A3] dark:hover:bg-[#302019]"
-            >
-              <span>{brand.platformName}</span>
-              <ExternalLink className="h-3 w-3" />
-            </a>
+            {/* Primary Platform (CRACK) & External Shortcut Links */}
+            {brand.showPlatformShortcut !== false &&
+              brand.platformName.trim() &&
+              sanitizeCatalogUrl(brand.platformUrl) && (
+                <a
+                  href={sanitizeCatalogUrl(brand.platformUrl)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-sm border border-[#713D16] px-3 py-2 font-pixel text-[11px] font-bold text-[#713D16] transition-colors hover:bg-[#F3E6D0] dark:border-[#AC7D55] dark:text-[#DCC3A3] dark:hover:bg-[#302019]"
+                >
+                  <span>{brand.platformName}</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            {(brand.socialLinks ?? [])
+              .filter(
+                (soc) =>
+                  soc.showOnHome === true &&
+                  soc.visible !== false &&
+                  soc.label.trim().length > 0 &&
+                  Boolean(sanitizeCatalogUrl(soc.url))
+              )
+              .map((soc) => (
+                <a
+                  key={soc.id}
+                  href={sanitizeCatalogUrl(soc.url)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-[11px] font-semibold text-[#302019] transition-colors hover:border-[#713D16] hover:bg-[#F3E6D0] dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3] dark:hover:border-[#AC7D55]"
+                >
+                  <span>{soc.label.trim()}</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              ))}
           </div>
         </div>
       </div>

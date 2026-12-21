@@ -913,17 +913,44 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
               className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
             />
           </div>
-          <div>
-            <label className="block text-xs font-semibold">CRACK 대표 링크</label>
-            <input
-              type="url"
-              value={brandDraft.platformUrl}
-              onChange={(e) => {
-                setBrandDraft({...brandDraft, platformUrl: e.target.value});
-                onDirtyChange(true);
-              }}
-              className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
-            />
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-xs font-semibold">대표 바로가기 (CRACK)</label>
+              <label className="flex items-center gap-1.5 text-[11px] font-semibold text-[#713D16] dark:text-[#F5DFA4]">
+                <input
+                  type="checkbox"
+                  checked={brandDraft.showPlatformShortcut !== false}
+                  onChange={(e) => {
+                    setBrandDraft({...brandDraft, showPlatformShortcut: e.target.checked});
+                    onDirtyChange(true);
+                  }}
+                  className="accent-[#713D16]"
+                />
+                <span>홈·소개에 버튼 표시</span>
+              </label>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder="버튼 이름 (예: CRACK)"
+                value={brandDraft.platformName}
+                onChange={(e) => {
+                  setBrandDraft({...brandDraft, platformName: e.target.value});
+                  onDirtyChange(true);
+                }}
+                className="w-28 shrink-0 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+              />
+              <input
+                type="url"
+                placeholder="https://crack.wrtn.ai"
+                value={brandDraft.platformUrl}
+                onChange={(e) => {
+                  setBrandDraft({...brandDraft, platformUrl: e.target.value});
+                  onDirtyChange(true);
+                }}
+                className="min-w-0 flex-1 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+              />
+            </div>
           </div>
         </div>
 
@@ -940,16 +967,27 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
           />
         </div>
 
-        {/* Social Links Editor */}
+        {/* Social / External Shortcut Links Editor */}
         <div className="space-y-2 border-t border-[#DCC3A3] pt-3 dark:border-[#4A3226]">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold">외부 링크 · SNS 목록</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-semibold">외부 바로가기 · SNS 목록</span>
+              <p className="text-[11px] text-[#302019]/70 dark:text-[#DCC3A3]/70">
+                &quot;홈 표시&quot;를 켜면 메인 카페 하단에 바로가기 버튼으로 표시됩니다. (http:// 또는 https:// 주소만 노출)
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => {
                 const nextLinks = [
                   ...(brandDraft.socialLinks ?? []),
-                  {id: makeSafeDocId('soc'), label: '', url: 'https://'},
+                  {
+                    id: makeSafeDocId('soc'),
+                    label: '',
+                    url: 'https://',
+                    showOnHome: true,
+                    visible: true,
+                  },
                 ];
                 setBrandDraft({...brandDraft, socialLinks: nextLinks});
                 onDirtyChange(true);
@@ -961,10 +999,13 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
             </button>
           </div>
           {(brandDraft.socialLinks ?? []).map((soc, sIdx) => (
-            <div key={soc.id} className="flex flex-wrap items-center gap-2">
+            <div
+              key={soc.id}
+              className="flex flex-wrap items-center gap-2 rounded-xs border border-[#DCC3A3]/70 bg-[#FBF5EA]/60 p-2 dark:border-[#4A3226] dark:bg-[#241711]/60"
+            >
               <input
                 type="text"
-                placeholder="라벨 (예: X / CRACK)"
+                placeholder="버튼 이름 (예: X / 포스타입 / 유튜브)"
                 value={soc.label}
                 onChange={(e) => {
                   const next = [...(brandDraft.socialLinks ?? [])];
@@ -972,7 +1013,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
                   setBrandDraft({...brandDraft, socialLinks: next});
                   onDirtyChange(true);
                 }}
-                className="w-36 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1.5 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+                className="w-40 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1.5 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
               />
               <input
                 type="url"
@@ -986,6 +1027,34 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
                 }}
                 className="min-w-[180px] flex-1 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1.5 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
               />
+              <label className="flex items-center gap-1 whitespace-nowrap text-[11px] font-semibold">
+                <input
+                  type="checkbox"
+                  checked={soc.showOnHome === true}
+                  onChange={(e) => {
+                    const next = [...(brandDraft.socialLinks ?? [])];
+                    next[sIdx] = {...soc, showOnHome: e.target.checked};
+                    setBrandDraft({...brandDraft, socialLinks: next});
+                    onDirtyChange(true);
+                  }}
+                  className="accent-[#713D16]"
+                />
+                <span>홈 표시</span>
+              </label>
+              <label className="flex items-center gap-1 whitespace-nowrap text-[11px] font-semibold">
+                <input
+                  type="checkbox"
+                  checked={soc.visible !== false}
+                  onChange={(e) => {
+                    const next = [...(brandDraft.socialLinks ?? [])];
+                    next[sIdx] = {...soc, visible: e.target.checked};
+                    setBrandDraft({...brandDraft, socialLinks: next});
+                    onDirtyChange(true);
+                  }}
+                  className="accent-[#713D16]"
+                />
+                <span>소개 표시</span>
+              </label>
               <button
                 type="button"
                 onClick={() => {

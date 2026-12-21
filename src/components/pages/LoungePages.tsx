@@ -23,6 +23,7 @@ import type {
   RadioTrack,
   SiteBrandConfig,
 } from '../../types/cafe';
+import {sanitizeCatalogUrl} from '../../utils/workCatalog';
 import {BrandLogoEmblem} from '../common/BrandLogoEmblem';
 import {SafeImage} from '../common/SafeImage';
 import {
@@ -1146,26 +1147,35 @@ export const AboutUsPage: React.FC<AboutUsPageProps> = ({brand, faqs, assets}) =
           </p>
 
           <div className="mt-6 flex flex-wrap items-center gap-3">
-            <a
-              href={brand.platformUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 rounded-sm bg-[#713D16] px-5 py-2.5 text-xs font-semibold text-[#F8EEDD] transition-colors hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C]"
-            >
-              <span>{brand.platformName} 플랫폼 이동</span>
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
+            {brand.showPlatformShortcut !== false &&
+              brand.platformName.trim() &&
+              sanitizeCatalogUrl(brand.platformUrl) && (
+                <a
+                  href={sanitizeCatalogUrl(brand.platformUrl)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 rounded-sm bg-[#713D16] px-5 py-2.5 text-xs font-semibold text-[#F8EEDD] transition-colors hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C]"
+                >
+                  <span>{brand.platformName} 플랫폼 이동</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
             {(brand.socialLinks ?? [])
-              .filter((soc) => soc.label.trim() && soc.url.trim())
+              .filter(
+                (soc) =>
+                  soc.visible !== false &&
+                  soc.label.trim().length > 0 &&
+                  Boolean(sanitizeCatalogUrl(soc.url))
+              )
               .map((soc) => (
                 <a
                   key={soc.id}
-                  href={soc.url}
+                  href={sanitizeCatalogUrl(soc.url)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 rounded-sm border border-[#713D16] bg-[#F8EEDD] px-4 py-2.5 text-xs font-semibold text-[#713D16] transition-colors hover:bg-[#F3E6D0] dark:border-[#AC7D55] dark:bg-[#1B110C] dark:text-[#F5DFA4]"
                 >
-                  <span>{soc.label}</span>
+                  <span>{soc.label.trim()}</span>
                   <ExternalLink className="h-3.5 w-3.5" />
                 </a>
               ))}
