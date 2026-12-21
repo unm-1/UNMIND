@@ -3095,7 +3095,10 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                   type="text"
                   placeholder="장르"
                   value={editingRoast.genre}
-                  onChange={(e) => setEditingRoast({...editingRoast, genre: e.target.value})}
+                  onChange={(e) => {
+                    setEditingRoast({...editingRoast, genre: e.target.value});
+                    onDirtyChange(true);
+                  }}
                   className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
                 />
                 <input
@@ -3104,11 +3107,76 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                   max={100}
                   placeholder="진척도 %"
                   value={editingRoast.progress}
-                  onChange={(e) =>
-                    setEditingRoast({...editingRoast, progress: Number(e.target.value)})
-                  }
+                  onChange={(e) => {
+                    setEditingRoast({...editingRoast, progress: Number(e.target.value)});
+                    onDirtyChange(true);
+                  }}
                   className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 font-mono-tabular text-xs dark:border-[#4A3226] dark:bg-[#241711]"
                 />
+              </div>
+
+              {/* Target Open Date: Free-text input + Calendar Date Picker */}
+              <div className="space-y-1.5 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-3 dark:border-[#4A3226] dark:bg-[#241711]">
+                <label className="flex items-center gap-1.5 text-[11px] font-bold text-[#713D16] dark:text-[#F5DFA4]">
+                  <Calendar className="h-3.5 w-3.5 shrink-0" />
+                  <span>목표 오픈 날짜 (직접 입력 또는 달력 선택)</span>
+                </label>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto_auto]">
+                  <input
+                    type="text"
+                    maxLength={64}
+                    aria-label="목표 오픈 날짜 직접 입력"
+                    placeholder="예: 2027.01.15 또는 2027년 상반기 예정"
+                    value={editingRoast.targetRelease}
+                    onChange={(e) => {
+                      setEditingRoast({...editingRoast, targetRelease: e.target.value});
+                      onDirtyChange(true);
+                    }}
+                    className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#1B110C]"
+                  />
+                  <input
+                    type="date"
+                    aria-label="목표 오픈 날짜 달력 선택"
+                    value={(() => {
+                      const raw = editingRoast.targetRelease || '';
+                      const dotMatch = raw.match(/(\d{4})[.\-/]\s*(\d{1,2})[.\-/]\s*(\d{1,2})/);
+                      if (dotMatch) {
+                        const [, y, m, d] = dotMatch;
+                        return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+                      }
+                      const koMatch = raw.match(/(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일/);
+                      if (koMatch) {
+                        const [, y, m, d] = koMatch;
+                        return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+                      }
+                      return '';
+                    })()}
+                    onChange={(e) => {
+                      const nextDate = e.target.value;
+                      setEditingRoast({
+                        ...editingRoast,
+                        targetRelease: nextDate ? nextDate.replace(/-/g, '.') : '',
+                      });
+                      onDirtyChange(true);
+                    }}
+                    className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-2.5 py-2 font-mono-tabular text-xs dark:border-[#4A3226] dark:bg-[#1B110C]"
+                  />
+                  {editingRoast.targetRelease && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingRoast({...editingRoast, targetRelease: ''});
+                        onDirtyChange(true);
+                      }}
+                      className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-2.5 py-2 text-[11px] font-semibold text-[#713D16] hover:bg-[#EFE3CE] dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3]"
+                    >
+                      지우기
+                    </button>
+                  )}
+                </div>
+                <p className="text-[10px] text-[#302019]/70 dark:text-[#DCC3A3]/70">
+                  달력에서 날짜를 고르면 &quot;YYYY.MM.DD&quot; 형식으로 자동 입력되며, &quot;2027년 상반기 예정&quot;처럼 문구로 직접 적을 수도 있습니다. (최대 64자)
+                </p>
               </div>
               <textarea
                 rows={2}
@@ -3174,6 +3242,12 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                     )}
                   </div>
                   <p className="font-bold">{r.workingTitle}</p>
+                  {r.targetRelease && (
+                    <p className="mt-0.5 inline-flex items-center gap-1 font-mono-tabular text-[11px] text-[#713D16]/85 dark:text-[#DCC3A3]/80">
+                      <Calendar className="h-3 w-3 shrink-0" />
+                      <span>목표 오픈: {r.targetRelease}</span>
+                    </p>
+                  )}
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
