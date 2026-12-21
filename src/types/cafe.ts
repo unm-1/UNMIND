@@ -42,6 +42,12 @@ export type MouseExpressionKey =
   | 'worried'
   | 'tear';
 
+export interface BaristaDialogueEntry {
+  id: string;
+  expression: MouseExpressionKey;
+  line: string;
+}
+
 export interface NavDirectoryItem {
   id: PageId;
   enLabel: string;
@@ -459,6 +465,7 @@ export interface SiteSettingsConfig {
   guestDragEnabled?: boolean;
   activeEventTag?: string;
   spatialLayout?: CafeSpatialLayoutConfig;
+  baristaDialogues?: BaristaDialogueEntry[];
 }
 
 export interface LegacySecuritySyncStatus {

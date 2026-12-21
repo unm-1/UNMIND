@@ -521,6 +521,7 @@ export default function App() {
         spatialLayout={publicData.siteSettings.spatialLayout}
         activeEventTag={publicData.siteSettings.activeEventTag}
         guestDragEnabled={publicData.siteSettings.guestDragEnabled !== false}
+        baristaDialogues={publicData.siteSettings.baristaDialogues}
         activeTrack={activeTrack}
         isRadioPlaying={isRadioPlaying}
         weatherEffectsEnabled={publicData.environment.weatherEffectsEnabled}

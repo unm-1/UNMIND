@@ -14,6 +14,7 @@ import {
   Sun,
 } from 'lucide-react';
 import {resolveMouseExpressionSlot} from '../../data/assets';
+import {resolveBaristaDialogues} from '../../data/baristaDialogues';
 import {usePanZoomViewport} from '../../hooks/usePanZoomViewport';
 import {playCuteMouseSqueak, playCuteStepPop} from '../../services/soundEffects';
 import {
@@ -26,10 +27,10 @@ import {sanitizeCatalogUrl} from '../../utils/workCatalog';
 import type {
   AdminDefaultTimePreset,
   AssetSlot,
+  BaristaDialogueEntry,
   CafeDecorPlacement,
   CafeGuestCharacter,
   CafeSpatialLayoutConfig,
-  MouseExpressionKey,
   NavDirectoryItem,
   PageId,
   RadioTrack,
@@ -62,46 +63,6 @@ import {ObjectsLayer} from './layers/ObjectsLayer';
 import {UiDecorationLayer} from './layers/UiDecorationLayer';
 
 export type CafeScene = 'exterior' | 'interior';
-
-interface BaristaDialogueEntry {
-  expression: MouseExpressionKey;
-  line: string;
-}
-
-const BARISTA_DIALOGUES: BaristaDialogueEntry[] = [
-  {
-    expression: 'smile',
-    line: '“어서 오세요! 주문하시겠어요? 저를 드래그하면 원하는 자리로 옮겨드릴 수 있어요!”',
-  },
-  {
-    expression: 'blush',
-    line: '“찍찍! 오늘 시그니처 라떼 거품이 유난히 포근하게 올라갔어요… 헤헤.”',
-  },
-  {
-    expression: 'surprised',
-    line: '“앗, 깜짝이야! 방금 신작 블렌드 로스팅 타이머가 울렸어요!”',
-  },
-  {
-    expression: 'worried',
-    line: '“후다닥! 잠깐만요 손님, 에스프레소 샷 빼느라 손이 두 개론 모자라요!”',
-  },
-  {
-    expression: 'confused',
-    line: '“음…? 영수증 용지가 어디 갔지… 아, 카운터 서랍에 넣어뒀었죠!”',
-  },
-  {
-    expression: 'skeptical',
-    line: '“잠깐만요 손님! 설마 STAFF ONLY 문 안쪽을 훔쳐보려는 건 아니죠…?”',
-  },
-  {
-    expression: 'tear',
-    line: '“찍찍… 단골 손님이 카페에 다시 찾아와 주셔서 너무 감동이에요!”',
-  },
-  {
-    expression: 'smile',
-    line: '“우편함에 편지를 넣어주시면 카페 마감 후에 소중히 읽어볼게요!”',
-  },
-];
 
 const SEASON_BUTTONS: Array<{id: SeasonType; label: string}> = [
   {id: 'spring', label: '봄'},
@@ -136,6 +97,7 @@ interface CafeGameWorldProps {
   spatialLayout?: CafeSpatialLayoutConfig;
   activeEventTag?: string;
   guestDragEnabled?: boolean;
+  baristaDialogues?: BaristaDialogueEntry[];
   activeTrack?: RadioTrack;
   isRadioPlaying: boolean;
   weatherEffectsEnabled?: boolean;
@@ -163,6 +125,7 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   spatialLayout,
   activeEventTag,
   guestDragEnabled = true,
+  baristaDialogues,
   activeTrack,
   isRadioPlaying,
   weatherEffectsEnabled = true,
@@ -181,6 +144,11 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   const [hoveredTip, setHoveredTip] = useState<string | null>(null);
   const [speechPopupOpen, setSpeechPopupOpen] = useState(false);
   const [dialogueIndex, setDialogueIndex] = useState(0);
+
+  const activeBaristaDialogues = useMemo(
+    () => resolveBaristaDialogues(baristaDialogues),
+    [baristaDialogues]
+  );
 
   // P5 Exploration & Zoom state (client-local only, zero Firestore writes)
   const [isExploreMode, setIsExploreMode] = useState(false);
@@ -362,7 +330,9 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   const minimapBgSrc =
     scene === 'exterior' ? assets.cafeExterior?.src : assets.cafeInterior?.src;
 
-  const currentDialogue = BARISTA_DIALOGUES[dialogueIndex] ?? BARISTA_DIALOGUES[0];
+  const safeDialogueIndex =
+    activeBaristaDialogues.length > 0 ? dialogueIndex % activeBaristaDialogues.length : 0;
+  const currentDialogue = activeBaristaDialogues[safeDialogueIndex] ?? activeBaristaDialogues[0];
   const activeMascotSlot = resolveMouseExpressionSlot(assets, currentDialogue.expression);
 
   const visiblePageIds = React.useMemo(() => {
@@ -516,8 +486,8 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   };
 
   const advanceDialogue = useCallback(() => {
-    setDialogueIndex((prev) => (prev + 1) % BARISTA_DIALOGUES.length);
-  }, []);
+    setDialogueIndex((prev) => (prev + 1) % activeBaristaDialogues.length);
+  }, [activeBaristaDialogues.length]);
 
   const handleBaristaTap = useCallback(() => {
     advanceDialogue();

@@ -12,14 +12,24 @@ import {
   Upload,
 } from 'lucide-react';
 import {CAFE_ASSETS} from '../../data/assets';
+import {
+  BARISTA_DIALOGUE_MAX_LENGTH,
+  BARISTA_DIALOGUES_MAX_COUNT,
+  cloneDefaultBaristaDialogues,
+  MOUSE_EXPRESSION_OPTIONS,
+  resolveBaristaDialogues,
+  sanitizeBaristaDialogues,
+} from '../../data/baristaDialogues';
 import {firestoreService, makeSafeDocId} from '../../services/firestoreService';
 import type {
   AdminDefaultTimePreset,
+  BaristaDialogueEntry,
   BaristaNote,
   CafeDecorPlacement,
   CafeEnvironmentConfig,
   ContentBackupBundle,
   LettersBackupBundle,
+  MouseExpressionKey,
   NoticeItem,
   PixelCollectionItem,
   RadioTrack,
@@ -678,11 +688,38 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
     onDirtyChange(true);
   };
 
+  const hasCustomBaristaDialogues =
+    Array.isArray(settingsDraft.baristaDialogues) && settingsDraft.baristaDialogues.length > 0;
+  const displayedBaristaDialogues: BaristaDialogueEntry[] = hasCustomBaristaDialogues
+    ? settingsDraft.baristaDialogues!
+    : resolveBaristaDialogues(settingsDraft.baristaDialogues);
+
+  const updateBaristaDialogues = (nextList: BaristaDialogueEntry[]) => {
+    setSettingsDraft({...settingsDraft, baristaDialogues: nextList});
+    onDirtyChange(true);
+  };
+
+  const handleMoveBaristaDialogue = (index: number, delta: -1 | 1) => {
+    const targetIdx = index + delta;
+    if (targetIdx < 0 || targetIdx >= displayedBaristaDialogues.length) return;
+    const swapped = [...displayedBaristaDialogues];
+    const tmp = swapped[index];
+    swapped[index] = swapped[targetIdx];
+    swapped[targetIdx] = tmp;
+    updateBaristaDialogues(swapped);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      await onSaveAllSettings(brandDraft, envDraft, settingsDraft);
+      const nextSettings: SiteSettingsConfig = Array.isArray(settingsDraft.baristaDialogues)
+        ? {
+            ...settingsDraft,
+            baristaDialogues: sanitizeBaristaDialogues(settingsDraft.baristaDialogues),
+          }
+        : settingsDraft;
+      await onSaveAllSettings(brandDraft, envDraft, nextSettings);
       onDirtyChange(false);
       onToast('success', '카페 기본 환경 및 사이트 설정이 저장되었습니다.');
     } catch (err) {
@@ -1271,6 +1308,136 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
             </div>
           ))}
         </div>
+      </section>
+
+      {/* Section D: Owner Mouse Barista Dialogues */}
+      <section className="space-y-4 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-5 dark:border-[#4A3226] dark:bg-[#1B110C]">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-[#302019] dark:text-[#F8EEDD]">
+              4. 오너 쥐 바리스타 대사 설정
+            </h3>
+            <p className="mt-1 text-[11px] text-[#302019]/75 dark:text-[#DCC3A3]/75">
+              바리스타 쥐를 클릭하거나 &quot;말 걸기&quot; 버튼을 눌렀을 때 순서대로 나오는 표정과 대사를 편집할 수 있습니다.
+              {!hasCustomBaristaDialogues && ' (현재 기본 대사 사용 중)'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono-tabular text-[11px] font-semibold text-[#713D16] dark:text-[#F5DFA4]">
+              {displayedBaristaDialogues.length} / {BARISTA_DIALOGUES_MAX_COUNT}
+            </span>
+            <button
+              type="button"
+              onClick={() => updateBaristaDialogues(cloneDefaultBaristaDialogues())}
+              className="inline-flex items-center gap-1 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1 text-[11px] font-semibold text-[#302019] hover:border-[#713D16] dark:border-[#4A3226] dark:bg-[#241711] dark:text-[#DCC3A3]"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>기본 대사 복원</span>
+            </button>
+            <button
+              type="button"
+              disabled={displayedBaristaDialogues.length >= BARISTA_DIALOGUES_MAX_COUNT}
+              onClick={() =>
+                updateBaristaDialogues([
+                  ...displayedBaristaDialogues,
+                  {
+                    id: makeSafeDocId('barista'),
+                    expression: 'smile',
+                    line: '',
+                  },
+                ])
+              }
+              className="inline-flex items-center gap-1 rounded-xs border border-[#713D16] px-2.5 py-1 text-[11px] font-semibold text-[#713D16] disabled:opacity-45 dark:border-[#AC7D55] dark:text-[#F5DFA4]"
+            >
+              <Plus className="h-3 w-3" />
+              <span>대사 추가</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          {displayedBaristaDialogues.map((entry, dIdx) => (
+            <div
+              key={entry.id}
+              className="flex flex-wrap items-start gap-2 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] p-2.5 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+            >
+              <div className="flex items-center gap-1.5">
+                <span className="w-6 shrink-0 text-center font-mono-tabular text-[11px] font-bold text-[#713D16] dark:text-[#AC7D55]">
+                  #{dIdx + 1}
+                </span>
+                <select
+                  aria-label={`바리스타 대사 ${dIdx + 1} 표정`}
+                  value={entry.expression}
+                  onChange={(e) => {
+                    const next = [...displayedBaristaDialogues];
+                    next[dIdx] = {
+                      ...entry,
+                      expression: e.target.value as MouseExpressionKey,
+                    };
+                    updateBaristaDialogues(next);
+                  }}
+                  className="rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-1.5 text-xs font-semibold dark:border-[#4A3226] dark:bg-[#1B110C]"
+                >
+                  {MOUSE_EXPRESSION_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <input
+                type="text"
+                maxLength={BARISTA_DIALOGUE_MAX_LENGTH}
+                placeholder="예: “어서 오세요! 오늘도 향긋한 커피 준비해 드릴게요!”"
+                value={entry.line}
+                onChange={(e) => {
+                  const next = [...displayedBaristaDialogues];
+                  next[dIdx] = {...entry, line: e.target.value};
+                  updateBaristaDialogues(next);
+                }}
+                className="min-w-[200px] flex-1 rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2.5 py-1.5 text-xs dark:border-[#4A3226] dark:bg-[#1B110C]"
+              />
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={dIdx === 0}
+                  onClick={() => handleMoveBaristaDialogue(dIdx, -1)}
+                  className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
+                  title="위로"
+                  aria-label="대사 위로 이동"
+                >
+                  <ArrowUp className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  disabled={dIdx === displayedBaristaDialogues.length - 1}
+                  onClick={() => handleMoveBaristaDialogue(dIdx, 1)}
+                  className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
+                  title="아래로"
+                  aria-label="대사 아래로 이동"
+                >
+                  <ArrowDown className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateBaristaDialogues(
+                      displayedBaristaDialogues.filter((item) => item.id !== entry.id)
+                    )
+                  }
+                  className="rounded-xs border border-[#8C2B22]/50 p-1.5 text-[#8C2B22]"
+                  title="대사 삭제"
+                  aria-label="대사 삭제"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+        <p className="text-[11px] text-[#302019]/70 dark:text-[#DCC3A3]/70">
+          빈 대사는 저장 시 자동 제외되며, 모든 대사를 비워두면 기본 대사가 표시됩니다. 대사당 최대 {BARISTA_DIALOGUE_MAX_LENGTH}자, 최대 {BARISTA_DIALOGUES_MAX_COUNT}개까지 등록할 수 있습니다.
+        </p>
       </section>
     </form>
   );
