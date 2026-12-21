@@ -67,6 +67,7 @@ export const MascotLayer: React.FC<MascotLayerProps> = ({
   onHoverTip,
 }) => {
   const [stationIndex, setStationIndex] = useState(0);
+  const stationIndexRef = useRef(0);
   const [isHovered, setIsHovered] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -104,12 +105,11 @@ export const MascotLayer: React.FC<MascotLayerProps> = ({
 
     const moveTimer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-      setStationIndex((prev) => {
-        const nextIdx = (prev + 1) % BARISTA_STATIONS.length;
-        const nextStation = BARISTA_STATIONS[nextIdx];
-        onMovePosition({x: nextStation.x, y: nextStation.y}, nextStation.facing, false);
-        return nextIdx;
-      });
+      const nextIdx = (stationIndexRef.current + 1) % BARISTA_STATIONS.length;
+      const nextStation = BARISTA_STATIONS[nextIdx];
+      stationIndexRef.current = nextIdx;
+      setStationIndex(nextIdx);
+      onMovePosition({x: nextStation.x, y: nextStation.y}, nextStation.facing, false);
     }, 3600);
 
     return () => {
