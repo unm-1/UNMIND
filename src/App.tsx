@@ -36,6 +36,10 @@ import type {
   TimeOfDay,
   WorkItem,
 } from './types/cafe';
+import {
+  getAutoSyncedEnvironment,
+  timePresetToTimeOfDay,
+} from './utils/cafeClock';
 
 const VISITOR_ENV_STORAGE_KEY = 'unmind_visitor_env_v1';
 
@@ -91,6 +95,7 @@ function isAdminPath(pathname: string): boolean {
 export default function App() {
   const initialLocalSnapshot = useMemo(() => contentService.getSnapshot(), []);
   const initialVisitorPref = useMemo(() => readVisitorEnvPreference(), []);
+  const initialAutoEnv = useMemo(() => getAutoSyncedEnvironment(), []);
 
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
     typeof window !== 'undefined' ? isAdminPath(window.location.pathname) : false
@@ -119,20 +124,22 @@ export default function App() {
   const [menuTab, setMenuTab] = useState<MenuBoardTab>('all');
   const [selectedWork, setSelectedWork] = useState<WorkItem | null>(null);
 
-  // Visitor Environment State (Admin defaults unless visitor overrides locally)
+  // Visitor Environment State (auto-synced to current date & time unless visitor overrides locally)
+  const initialResolvedPreset: AdminDefaultTimePreset =
+    initialVisitorPref.timePreset ??
+    (initialVisitorPref.timeOfDay
+      ? initialVisitorPref.timeOfDay === 'evening'
+        ? 'night'
+        : 'day'
+      : initialAutoEnv.timePreset);
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>(
-    initialVisitorPref.timeOfDay ?? DEFAULT_ENVIRONMENT_CONFIG.defaultTimeOfDay
+    initialVisitorPref.timeOfDay ?? timePresetToTimeOfDay(initialResolvedPreset)
   );
   const [timePreset, setTimePreset] = useState<AdminDefaultTimePreset>(
-    initialVisitorPref.timePreset ??
-      (initialVisitorPref.timeOfDay
-        ? initialVisitorPref.timeOfDay === 'evening'
-          ? 'night'
-          : 'day'
-        : DEFAULT_ENVIRONMENT_CONFIG.defaultTimePreset)
+    initialResolvedPreset
   );
   const [season, setSeason] = useState<SeasonType>(
-    initialVisitorPref.season ?? initialLocalSnapshot.brand.seasonalMood
+    initialVisitorPref.season ?? initialAutoEnv.season
   );
 
   // Café Radio state (zero preload / zero autoplay)
@@ -209,20 +216,48 @@ export default function App() {
       setIsRadioPlaying(false);
     }
 
-    // Apply Admin's default environment ONLY if visitor has not set local preference
+    // Keep live clock/season sync unless visitor has set manual overrides in localStorage
     const visitorPref = readVisitorEnvPreference();
+    const liveEnv = getAutoSyncedEnvironment();
     if (!visitorPref.timePreset && !visitorPref.timeOfDay) {
-      setTimeOfDay(remote.environment.defaultTimeOfDay);
-      setTimePreset(remote.environment.defaultTimePreset);
+      setTimeOfDay(liveEnv.timeOfDay);
+      setTimePreset(liveEnv.timePreset);
     }
     if (!visitorPref.season) {
-      setSeason(remote.environment.defaultSeason);
+      setSeason(liveEnv.season);
     }
   }, []);
 
   useEffect(() => {
     void syncPublicData(false);
   }, [syncPublicData]);
+
+  // Periodically sync un-overridden time preset & season with current local clock/date
+  useEffect(() => {
+    const syncLiveClock = () => {
+      const visitorPref = readVisitorEnvPreference();
+      const liveEnv = getAutoSyncedEnvironment();
+      if (!visitorPref.timePreset && !visitorPref.timeOfDay) {
+        setTimePreset((prev) => (prev === liveEnv.timePreset ? prev : liveEnv.timePreset));
+        setTimeOfDay((prev) => (prev === liveEnv.timeOfDay ? prev : liveEnv.timeOfDay));
+      }
+      if (!visitorPref.season) {
+        setSeason((prev) => (prev === liveEnv.season ? prev : liveEnv.season));
+      }
+    };
+
+    const intervalId = window.setInterval(syncLiveClock, 60_000);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncLiveClock();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
 
   // Sync dark mode class
   useEffect(() => {
@@ -305,8 +340,7 @@ export default function App() {
   };
 
   const handleVisitorChangeTimePreset = (nextPreset: AdminDefaultTimePreset) => {
-    const nextTime: TimeOfDay =
-      nextPreset === 'dusk' || nextPreset === 'night' ? 'evening' : 'morning';
+    const nextTime: TimeOfDay = timePresetToTimeOfDay(nextPreset);
     setTimePreset(nextPreset);
     setTimeOfDay(nextTime);
     const current = readVisitorEnvPreference();

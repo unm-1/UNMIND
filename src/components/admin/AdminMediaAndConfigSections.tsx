@@ -761,7 +761,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
             1. 카페 기본 시간대 · 계절 · 효과 (신규 방문자 기본값)
           </h3>
           <p className="mt-0.5 text-xs text-[#302019]/75 dark:text-[#DCC3A3]/75">
-            방문자가 하단 버튼으로 바꾼 개인 상태는 각 브라우저(localStorage)에만 저장되며, 이 기본값과 분리됩니다.
+            방문자 기본 화면은 현재 날짜의 계절과 시간(아침 05~09 · 낮 10~16 · 저녁 17~19 · 밤 20~04시)에 맞춰 자동 동기화되며, 직접 선택한 값은 브라우저(localStorage)에 유지됩니다.
           </p>
         </div>
 
