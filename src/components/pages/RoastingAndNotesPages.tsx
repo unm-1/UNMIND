@@ -26,6 +26,7 @@ import {
   sortReceiptsByWorkUpdate,
   sortWorksByMode,
 } from '../../utils/workCatalog';
+import {CollapsibleMarkdownPreview} from '../common/CollapsibleMarkdownPreview';
 import {SafeMarkdown} from '../common/SafeMarkdown';
 import {BrandLogoEmblem} from '../common/BrandLogoEmblem';
 import {FlavorBeanDots, RoastBeanVisual} from '../common/RoastingPairingVisuals';
@@ -498,11 +499,11 @@ export const RoastingRoomPage: React.FC<RoastingPageProps> = ({
 
       {/* TAB 3: ROASTING QUEUE CARDS (UPCOMING) */}
       {subTab === 'upcoming' && (
-        <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-3">
+        <div className="mt-6 grid grid-cols-1 items-start gap-5 sm:mt-8 sm:gap-6 md:grid-cols-2">
           {roasting.map((item) => (
             <article
               key={item.id}
-              className="flex flex-col justify-between rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-6 dark:border-[#4A3226] dark:bg-[#241711]"
+              className="flex flex-col justify-between rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-5 sm:p-6 lg:p-7 dark:border-[#4A3226] dark:bg-[#241711]"
             >
               <div>
                 <div className="flex items-center justify-between gap-2 text-xs text-[#713D16] dark:text-[#AC7D55]">
@@ -515,8 +516,15 @@ export const RoastingRoomPage: React.FC<RoastingPageProps> = ({
                 <p className="mt-1 text-xs font-medium text-[#566B50] dark:text-[#96B78B]">
                   {item.genre} · {item.beanOrigin}
                 </p>
-                <div className="mt-4 text-sm leading-relaxed text-[#302019]/85 dark:text-[#DCC3A3]">
-                  <SafeMarkdown content={item.previewNote} />
+                <div className="mt-4">
+                  <CollapsibleMarkdownPreview
+                    content={item.previewNote}
+                    controlsId={`roasting-note-${item.id}`}
+                    className="text-sm leading-relaxed text-[#302019]/85 dark:text-[#DCC3A3]"
+                    fadeClassName="from-[#FBF5EA] via-[#FBF5EA]/85 dark:from-[#241711] dark:via-[#241711]/85"
+                    collapsedMaxHeightClassName="max-h-[120px]"
+                    overflowThresholdPx={132}
+                  />
                 </div>
               </div>
 

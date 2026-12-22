@@ -36,7 +36,7 @@ export const GameOverlayModal: React.FC<GameOverlayModalProps> = ({
       aria-label={`${enTitle} ${koTitle}`}
     >
       <div
-        className="flex max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-sm border-2 border-[#713D16] bg-[#F8EEDD] text-[#302019] shadow-2xl sm:rounded-sm dark:border-[#AC7D55] dark:bg-[#1E130E] dark:text-[#F8EEDD]"
+        className="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-sm border-2 border-[#713D16] bg-[#F8EEDD] text-[#302019] shadow-2xl sm:max-h-[90dvh] sm:max-w-[min(96vw,80rem)] sm:rounded-sm dark:border-[#AC7D55] dark:bg-[#1E130E] dark:text-[#F8EEDD]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Wooden Title Bar */}

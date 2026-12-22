@@ -21,7 +21,7 @@ import {
 import {resolveWorkRoast} from '../../utils/roastingPairing';
 import {RoastBeanVisual} from '../common/RoastingPairingVisuals';
 import {SafeImage} from '../common/SafeImage';
-import {SafeMarkdown} from '../common/SafeMarkdown';
+import {CollapsibleMarkdownPreview} from '../common/CollapsibleMarkdownPreview';
 import {PixelCoffeeBeans, PixelMenuBoard, PixelSteamingCup} from '../pixel/PixelSprites';
 
 export type MenuBoardTab = 'all' | 'signature' | 'seasonal' | 'barista_pick' | 'upcoming';
@@ -468,11 +468,11 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
             {roasting.map((item) => (
               <div
                 key={item.id}
-                className="flex flex-col justify-between rounded-sm border border-dashed border-[#AC7D55] bg-[#F3E6D0] p-4 dark:border-[#6A4835] dark:bg-[#1B110C]"
+                className="flex flex-col justify-between rounded-sm border border-dashed border-[#AC7D55] bg-[#F3E6D0] p-4 sm:p-5 dark:border-[#6A4835] dark:bg-[#1B110C]"
               >
                 <div>
                   <div className="flex items-center justify-between font-mono-tabular text-[11px] text-[#713D16] dark:text-[#AC7D55]">
@@ -485,8 +485,15 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
                   <p className="mt-0.5 text-[11px] text-[#566B50] dark:text-[#96B78B]">
                     {item.genre}
                   </p>
-                  <div className="mt-2 text-xs leading-relaxed text-[#302019]/80 dark:text-[#DCC3A3]/80">
-                    <SafeMarkdown content={item.previewNote} />
+                  <div className="mt-2.5">
+                    <CollapsibleMarkdownPreview
+                      content={item.previewNote}
+                      controlsId={`menu-roasting-note-${item.id}`}
+                      className="text-xs leading-relaxed text-[#302019]/80 dark:text-[#DCC3A3]/80"
+                      fadeClassName="from-[#F3E6D0] via-[#F3E6D0]/85 dark:from-[#1B110C] dark:via-[#1B110C]/85"
+                      collapsedMaxHeightClassName="max-h-[104px]"
+                      overflowThresholdPx={116}
+                    />
                   </div>
                 </div>
                 <div className="mt-3 border-t border-[#DCC3A3] pt-2 dark:border-[#4A3226]">
