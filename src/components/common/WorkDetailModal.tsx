@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {ChevronDown, ChevronUp, ExternalLink, MessageSquareQuote, X} from 'lucide-react';
 import type {AssetSlot, PairingMenuItem, WorkItem} from '../../types/cafe';
 import {
@@ -29,10 +29,33 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
   onNavigateReceipt,
 }) => {
   const [isSummaryOpen, setIsSummaryOpen] = useState(false);
+  const [isSummaryOverflowing, setIsSummaryOverflowing] = useState(false);
+  const summaryContentRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setIsSummaryOpen(false);
+    setIsSummaryOverflowing(false);
   }, [work?.id]);
+
+  useEffect(() => {
+    if (!work || !work.summary.trim()) {
+      setIsSummaryOverflowing(false);
+      return;
+    }
+    const el = summaryContentRef.current;
+    if (!el) return;
+
+    const checkOverflow = () => {
+      // ~5 lines of text-[15px] leading-relaxed (~24.4px/line => ~122px)
+      setIsSummaryOverflowing(el.scrollHeight > 138);
+    };
+
+    checkOverflow();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(checkOverflow);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [work?.id, work?.summary]);
 
   useEffect(() => {
     if (!work) return;
@@ -178,32 +201,47 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
 
               {work.summary.trim() && (
                 <div className="mt-5 overflow-hidden rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] dark:border-[#4A3226] dark:bg-[#1D120E]">
-                  <button
-                    type="button"
-                    onClick={() => setIsSummaryOpen((prev) => !prev)}
-                    aria-expanded={isSummaryOpen}
-                    aria-controls="work-summary-panel"
-                    className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-[#EFE3CE]/70 focus-visible:outline-2 focus-visible:outline-[#713D16] dark:hover:bg-[#302019]/70"
-                  >
-                    <span className="text-xs font-semibold text-[#713D16] dark:text-[#DCC3A3]">
-                      작품 소개
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-xs font-medium text-[#713D16]/85 dark:text-[#AC7D55]">
+                  <div className="px-4 pt-3 text-xs font-semibold text-[#713D16] dark:text-[#DCC3A3]">
+                    작품 소개
+                  </div>
+                  <div className="relative px-4 pt-2 pb-3">
+                    <div
+                      id="work-summary-panel"
+                      className={
+                        !isSummaryOpen && isSummaryOverflowing
+                          ? 'max-h-[126px] overflow-hidden'
+                          : ''
+                      }
+                    >
+                      <div
+                        ref={summaryContentRef}
+                        className="text-[15px] leading-relaxed text-[#302019] dark:text-[#F8EEDD]/90"
+                      >
+                        <SafeMarkdown content={work.summary} />
+                      </div>
+                    </div>
+                    {!isSummaryOpen && isSummaryOverflowing && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[#FBF5EA] via-[#FBF5EA]/85 to-transparent dark:from-[#1D120E] dark:via-[#1D120E]/85"
+                      />
+                    )}
+                  </div>
+                  {isSummaryOverflowing && (
+                    <button
+                      type="button"
+                      onClick={() => setIsSummaryOpen((prev) => !prev)}
+                      aria-expanded={isSummaryOpen}
+                      aria-controls="work-summary-panel"
+                      className="flex w-full items-center justify-center gap-1 border-t border-[#DCC3A3]/80 py-2.5 text-xs font-semibold text-[#713D16] transition-colors hover:bg-[#EFE3CE]/70 focus-visible:outline-2 focus-visible:outline-[#713D16] dark:border-[#4A3226] dark:text-[#AC7D55] dark:hover:bg-[#302019]/70"
+                    >
                       <span>{isSummaryOpen ? '접기' : '펼쳐보기'}</span>
                       {isSummaryOpen ? (
                         <ChevronUp className="h-4 w-4" />
                       ) : (
                         <ChevronDown className="h-4 w-4" />
                       )}
-                    </span>
-                  </button>
-                  {isSummaryOpen && (
-                    <div
-                      id="work-summary-panel"
-                      className="border-t border-[#DCC3A3] px-4 py-4 text-[15px] leading-relaxed text-[#302019] dark:border-[#4A3226] dark:text-[#F8EEDD]/90"
-                    >
-                      <SafeMarkdown content={work.summary} />
-                    </div>
+                    </button>
                   )}
                 </div>
               )}
