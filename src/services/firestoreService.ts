@@ -3127,6 +3127,34 @@ export const firestoreService = {
     }
   },
 
+  async reorderRoasting(
+    orderedItems: RoastingProject[],
+    auditLabel = '로스팅 예정작 순서 변경'
+  ): Promise<void> {
+    if (orderedItems.length === 0) return;
+    try {
+      const batch = writeBatch(db);
+      let changedCount = 0;
+      orderedItems.forEach((item, idx) => {
+        const nextOrder = idx + 1;
+        if (item.sortOrder === nextOrder) return;
+        const id = item.id.replace(/[^a-zA-Z0-9_-]/g, '');
+        if (!id) return;
+        batch.update(doc(db, 'roasting', id), {
+          sortOrder: nextOrder,
+          updatedAt: serverTimestamp(),
+        });
+        changedCount += 1;
+      });
+      if (changedCount === 0) return;
+      await batch.commit();
+      invalidatePublicCache();
+      await this.appendAuditLog('REORDER_ROASTING', 'roasting', `${auditLabel} (${changedCount}건)`);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'roasting');
+    }
+  },
+
   async deleteRoasting(id: string, title: string): Promise<void> {
     try {
       await deleteDoc(doc(db, 'roasting', id));

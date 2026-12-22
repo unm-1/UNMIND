@@ -34,6 +34,7 @@ import type {
   PairingSelectionMode,
   ReceiptEntry,
   RoastLevelCode,
+  RoastStage,
   RoastingProject,
   SiteSettingsConfig,
   WorkExternalLink,
@@ -68,6 +69,7 @@ import {
   sortWorksByMode,
   WORK_SORT_MODE_LABELS,
 } from '../../utils/workCatalog';
+import {getRoastStageForProgress, ROAST_STAGE_OPTIONS} from '../../utils/roastingStage';
 import {
   CoffeeBeanSvg,
   FlavorBeanDots,
@@ -174,6 +176,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
   // Secondary sub-editors
   const [editingRoast, setEditingRoast] = useState<RoastingProject | null>(null);
   const [isNewRoast, setIsNewRoast] = useState(false);
+  const [roastStageManual, setRoastStageManual] = useState(false);
   const [editingNote, setEditingNote] = useState<BaristaNote | null>(null);
   const [isNewNote, setIsNewNote] = useState(false);
   const [noteBodyText, setNoteBodyText] = useState('');
@@ -3047,14 +3050,16 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
             <button
               type="button"
               onClick={() => {
+                const defaultProgress = 40;
                 setIsNewRoast(true);
+                setRoastStageManual(false);
                 setEditingRoast({
                   id: makeSafeDocId('roast'),
                   code: `RST-${String(roasting.length + 1).padStart(2, '0')}`,
                   workingTitle: '',
                   genre: '스토리챗',
-                  stage: '로스팅 중',
-                  progress: 40,
+                  stage: getRoastStageForProgress(defaultProgress),
+                  progress: defaultProgress,
                   targetRelease: '2026 예정',
                   beanOrigin: '하우스 블렌드',
                   previewNote: '',
@@ -3079,6 +3084,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                   await firestoreService.saveRoasting(editingRoast, isNewRoast);
                   onDirtyChange(false);
                   setEditingRoast(null);
+                  setRoastStageManual(false);
                   await onReload();
                   onToast('success', '로스팅 예정작이 저장되었습니다.');
                 } catch (err) {
@@ -3118,11 +3124,72 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                   placeholder="진척도 %"
                   value={editingRoast.progress}
                   onChange={(e) => {
-                    setEditingRoast({...editingRoast, progress: Number(e.target.value)});
+                    const raw = Number(e.target.value);
+                    const nextProgress = Math.max(
+                      0,
+                      Math.min(100, Number.isFinite(raw) ? raw : 0)
+                    );
+                    setEditingRoast({
+                      ...editingRoast,
+                      progress: nextProgress,
+                      stage: roastStageManual
+                        ? editingRoast.stage
+                        : getRoastStageForProgress(nextProgress),
+                    });
                     onDirtyChange(true);
                   }}
                   className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 font-mono-tabular text-xs dark:border-[#4A3226] dark:bg-[#241711]"
                 />
+              </div>
+
+              {/* Stage selector: auto by percentage (default) or manual override */}
+              <div className="space-y-1.5 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-3 dark:border-[#4A3226] dark:bg-[#241711]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="roast-stage-select"
+                    className="text-[11px] font-bold text-[#713D16] dark:text-[#F5DFA4]"
+                  >
+                    진행 단계 (기본: 진척도 % 자동 연동 · 직접 선택 가능)
+                  </label>
+                  <span className="rounded-xs bg-[#EFE3CE] px-1.5 py-0.5 text-[10px] font-semibold text-[#713D16] dark:bg-[#302019] dark:text-[#DCC3A3]">
+                    {roastStageManual ? '수동 지정 중' : '자동 연동 중'}
+                  </span>
+                </div>
+                <select
+                  id="roast-stage-select"
+                  value={roastStageManual ? editingRoast.stage : '__auto__'}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    if (nextVal === '__auto__') {
+                      setRoastStageManual(false);
+                      setEditingRoast({
+                        ...editingRoast,
+                        stage: getRoastStageForProgress(editingRoast.progress),
+                      });
+                    } else {
+                      setRoastStageManual(true);
+                      setEditingRoast({
+                        ...editingRoast,
+                        stage: nextVal as RoastStage,
+                      });
+                    }
+                    onDirtyChange(true);
+                  }}
+                  className="w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs font-medium dark:border-[#4A3226] dark:bg-[#1B110C]"
+                >
+                  <option value="__auto__">
+                    자동 (현재 {editingRoast.progress}% →{' '}
+                    {getRoastStageForProgress(editingRoast.progress)})
+                  </option>
+                  {ROAST_STAGE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      직접 선택: {opt.value} ({opt.rangeLabel})
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-[#302019]/70 dark:text-[#DCC3A3]/70">
+                  기본 기준: 0~24% 생두 선별 · 25~49% 1차 크랙 · 50~74% 로스팅 중 · 75~100% 테이스팅 점검
+                </p>
               </div>
 
               {/* Target Open Date: Free-text input + Calendar Date Picker */}
@@ -3217,6 +3284,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                     type="button"
                     onClick={() => {
                       setEditingRoast(null);
+                      setRoastStageManual(false);
                       onDirtyChange(false);
                     }}
                     className="rounded-xs border border-[#DCC3A3] px-3 py-1.5 text-xs"
@@ -3236,15 +3304,21 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
           )}
 
           <div className="space-y-2">
-            {roasting.map((r) => (
+            {roasting.map((r, idx) => (
               <div
                 key={r.id}
                 className="flex items-center justify-between gap-3 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3.5 text-xs dark:border-[#4A3226] dark:bg-[#1B110C]"
               >
-                <div>
+                <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono-tabular text-[10px] font-semibold text-[#302019]/60 dark:text-[#DCC3A3]/60">
+                      #{idx + 1}
+                    </span>
                     <span className="font-mono-tabular font-semibold text-[#713D16] dark:text-[#AC7D55]">
                       {r.code} · {r.progress}%
+                    </span>
+                    <span className="rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-1.5 py-0.5 text-[10px] font-semibold text-[#713D16] dark:border-[#4A3226] dark:bg-[#241711] dark:text-[#F5DFA4]">
+                      {r.stage}
                     </span>
                     {r.isPublic === false && (
                       <span className="rounded-xs bg-[#8C2B22] px-1.5 py-0.5 text-[10px] font-semibold text-[#F8EEDD]">
@@ -3260,7 +3334,61 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                     </p>
                   )}
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={saving || idx === 0}
+                    onClick={async () => {
+                      const reordered = [...roasting];
+                      const [moved] = reordered.splice(idx, 1);
+                      reordered.splice(idx - 1, 0, moved);
+                      setSaving(true);
+                      try {
+                        await firestoreService.reorderRoasting(
+                          reordered,
+                          `예정작 위로 이동: ${moved.workingTitle}`
+                        );
+                        await onReload();
+                        onToast('success', `"${moved.workingTitle}" 순서를 위로 올렸습니다.`);
+                      } catch (err) {
+                        onToast('error', `순서 변경 실패: ${formatSafeErrorMessage(err)}`);
+                      } finally {
+                        setSaving(false);
+                      }
+                    }}
+                    title="위로 이동"
+                    aria-label={`${r.workingTitle} 위로 이동`}
+                    className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving || idx === roasting.length - 1}
+                    onClick={async () => {
+                      const reordered = [...roasting];
+                      const [moved] = reordered.splice(idx, 1);
+                      reordered.splice(idx + 1, 0, moved);
+                      setSaving(true);
+                      try {
+                        await firestoreService.reorderRoasting(
+                          reordered,
+                          `예정작 아래로 이동: ${moved.workingTitle}`
+                        );
+                        await onReload();
+                        onToast('success', `"${moved.workingTitle}" 순서를 아래로 내렸습니다.`);
+                      } catch (err) {
+                        onToast('error', `순서 변경 실패: ${formatSafeErrorMessage(err)}`);
+                      } finally {
+                        setSaving(false);
+                      }
+                    }}
+                    title="아래로 이동"
+                    aria-label={`${r.workingTitle} 아래로 이동`}
+                    className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={async () => {
@@ -3288,6 +3416,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                     type="button"
                     onClick={() => {
                       setIsNewRoast(false);
+                      setRoastStageManual(r.stage !== getRoastStageForProgress(r.progress));
                       setEditingRoast({...r});
                       onDirtyChange(false);
                     }}
