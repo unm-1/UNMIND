@@ -1,5 +1,5 @@
-import React, {useEffect} from 'react';
-import {ExternalLink, MessageSquareQuote, X} from 'lucide-react';
+import React, {useEffect, useState} from 'react';
+import {ChevronDown, ChevronUp, ExternalLink, MessageSquareQuote, X} from 'lucide-react';
 import type {AssetSlot, PairingMenuItem, WorkItem} from '../../types/cafe';
 import {
   ROAST_DISCLAIMER_TEXT,
@@ -28,6 +28,12 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
   onClose,
   onNavigateReceipt,
 }) => {
+  const [isSummaryOpen, setIsSummaryOpen] = useState(false);
+
+  useEffect(() => {
+    setIsSummaryOpen(false);
+  }, [work?.id]);
+
   useEffect(() => {
     if (!work) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -170,9 +176,37 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
                 </p>
               )}
 
-              <div className="mt-5 text-[15px] leading-relaxed text-[#302019] dark:text-[#F8EEDD]/90">
-                <SafeMarkdown content={work.summary} />
-              </div>
+              {work.summary.trim() && (
+                <div className="mt-5 overflow-hidden rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] dark:border-[#4A3226] dark:bg-[#1D120E]">
+                  <button
+                    type="button"
+                    onClick={() => setIsSummaryOpen((prev) => !prev)}
+                    aria-expanded={isSummaryOpen}
+                    aria-controls="work-summary-panel"
+                    className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-[#EFE3CE]/70 focus-visible:outline-2 focus-visible:outline-[#713D16] dark:hover:bg-[#302019]/70"
+                  >
+                    <span className="text-xs font-semibold text-[#713D16] dark:text-[#DCC3A3]">
+                      작품 소개
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-[#713D16]/85 dark:text-[#AC7D55]">
+                      <span>{isSummaryOpen ? '접기' : '펼쳐보기'}</span>
+                      {isSummaryOpen ? (
+                        <ChevronUp className="h-4 w-4" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4" />
+                      )}
+                    </span>
+                  </button>
+                  {isSummaryOpen && (
+                    <div
+                      id="work-summary-panel"
+                      className="border-t border-[#DCC3A3] px-4 py-4 text-[15px] leading-relaxed text-[#302019] dark:border-[#4A3226] dark:text-[#F8EEDD]/90"
+                    >
+                      <SafeMarkdown content={work.summary} />
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Roast atmosphere note & explicit non-quality disclaimer (only when configured) */}
               {roastMeta && (

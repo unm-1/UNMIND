@@ -80,13 +80,13 @@ function parseInlineMarkdown(
       const safeSrc = allowImages ? isSafeMarkdownUrl(imgMatch[2]) : '';
       if (safeSrc) {
         nodes.push(
-          <span key={`${keyPrefix}-img-${tokenIdx++}`} className="my-2 block">
+          <span key={`${keyPrefix}-img-${tokenIdx++}`} className="my-2 block w-full">
             <SafeImage
               src={safeSrc}
               alt={alt || '첨부 이미지'}
               fallbackTitle={alt || '이미지'}
               loading="lazy"
-              className="max-h-[460px] w-auto max-w-full rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] object-contain dark:border-[#4A3226] dark:bg-[#1B110C]"
+              className="block h-auto w-full rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] dark:border-[#4A3226] dark:bg-[#1B110C]"
             />
             {alt && (
               <span className="mt-1 block text-xs text-[#713D16]/75 dark:text-[#DCC3A3]/75">
@@ -358,13 +358,13 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
       const safeSrc = allowImages ? isSafeMarkdownUrl(standaloneImgMatch[2]) : '';
       if (safeSrc) {
         blocks.push(
-          <figure key={`md-fig-${blockKey++}`} className="my-2">
+          <figure key={`md-fig-${blockKey++}`} className="my-2 w-full">
             <SafeImage
               src={safeSrc}
               alt={alt || '첨부 이미지'}
               fallbackTitle={alt || '이미지'}
               loading="lazy"
-              className="max-h-[480px] w-auto max-w-full rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] object-contain dark:border-[#4A3226] dark:bg-[#1B110C]"
+              className="block h-auto w-full rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] dark:border-[#4A3226] dark:bg-[#1B110C]"
             />
             {alt && (
               <figcaption className="mt-1.5 text-xs text-[#713D16]/75 dark:text-[#DCC3A3]/75">
