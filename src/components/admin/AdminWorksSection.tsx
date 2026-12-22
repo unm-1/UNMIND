@@ -70,12 +70,14 @@ import {
   RoastBeanVisual,
 } from '../common/RoastingPairingVisuals';
 import {SafeImage} from '../common/SafeImage';
+import {SafeMarkdown, splitMarkdownIntoParagraphs} from '../common/SafeMarkdown';
 import {
   formatSafeErrorMessage,
   type ConfirmDialogState,
   type ToastKind,
 } from './AdminHelpers';
 import {AdminPairingMenuTab} from './AdminPairingMenuTab';
+import {MarkdownEditorField} from './MarkdownEditorField';
 
 interface AdminWorksSectionProps {
   works: WorkItem[];
@@ -1943,21 +1945,19 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                     </div>
                   </div>
 
-                  {/* Summary with multi-line preservation */}
-                  <div>
-                    <label className="block text-xs font-semibold">
-                      작품 소개 (줄바꿈 그대로 반영됨)
-                    </label>
-                    <textarea
-                      rows={4}
-                      value={editingWork.summary}
-                      onChange={(e) => {
-                        setEditingWork({...editingWork, summary: e.target.value});
-                        onDirtyChange(true);
-                      }}
-                      className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-2.5 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
-                    />
-                  </div>
+                  {/* Summary with Markdown editor & preview */}
+                  <MarkdownEditorField
+                    label="작품 소개 (마크다운 지원 · 줄바꿈 유지)"
+                    value={editingWork.summary}
+                    onChange={(nextVal) => {
+                      setEditingWork({...editingWork, summary: nextVal});
+                      onDirtyChange(true);
+                    }}
+                    rows={6}
+                    maxLength={2000}
+                    placeholder="예: # 작품 소제목&#10;*기울인 대사*와 **강조 문장**, ![](https://이미지주소), ```코드블록```을 사용할 수 있습니다."
+                    helperText="지원: # 제목(크기 조절), **굵게**, *기울기*, ~~취소선~~, `코드`, ```블록코드```, - 목록, [링크](주소), ![](이미지주소)"
+                  />
 
                   {/* P2: ROAST LEVEL */}
                   <div className="space-y-2.5 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-3.5 text-xs dark:border-[#4A3226] dark:bg-[#241711]">
@@ -2864,11 +2864,17 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
 
                     <div className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3 text-xs dark:border-[#4A3226] dark:bg-[#1B110C]">
                       <p className="mb-1.5 font-semibold text-[#713D16] dark:text-[#AC7D55]">
-                        소개글 줄바꿈 미리보기
+                        소개글 마크다운 미리보기
                       </p>
-                      <p className="whitespace-pre-line leading-relaxed opacity-90">
-                        {editingWork.summary || '작품 소개 미리보기가 여기에 표시됩니다.'}
-                      </p>
+                      {editingWork.summary.trim() ? (
+                        <div className="text-[13px] leading-relaxed opacity-95">
+                          <SafeMarkdown content={editingWork.summary} />
+                        </div>
+                      ) : (
+                        <p className="leading-relaxed opacity-65">
+                          작품 소개 미리보기가 여기에 표시됩니다.
+                        </p>
+                      )}
                       {editingWork.showExternalLinks !== false && (
                         <div className="mt-3 flex flex-wrap gap-1.5 border-t border-dashed border-[#DCC3A3] pt-2.5 dark:border-[#4A3226]">
                           {(editingWork.externalLinks ?? [])
@@ -3178,15 +3184,16 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                   달력에서 날짜를 고르면 &quot;YYYY.MM.DD&quot; 형식으로 자동 입력되며, &quot;2027년 상반기 예정&quot;처럼 문구로 직접 적을 수도 있습니다. (최대 64자)
                 </p>
               </div>
-              <textarea
-                rows={2}
-                placeholder="티저 메모"
+              <MarkdownEditorField
+                label="티저 메모 (마크다운 지원)"
                 value={editingRoast.previewNote}
-                onChange={(e) => {
-                  setEditingRoast({...editingRoast, previewNote: e.target.value});
+                onChange={(nextVal) => {
+                  setEditingRoast({...editingRoast, previewNote: nextVal});
                   onDirtyChange(true);
                 }}
-                className="w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-2.5 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+                rows={4}
+                maxLength={1500}
+                placeholder="티저 메모를 입력하세요. # 제목, *기울기*, ![](이미지주소), ```블록코드``` 사용 가능"
               />
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="flex items-center gap-2 text-xs font-semibold">
@@ -3346,10 +3353,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                 e.preventDefault();
                 setSaving(true);
                 try {
-                  const paragraphs = noteBodyText
-                    .split(/\n{2,}/)
-                    .map((p) => p.trim())
-                    .filter(Boolean);
+                  const paragraphs = splitMarkdownIntoParagraphs(noteBodyText);
                   await firestoreService.saveNote({...editingNote, paragraphs}, isNewNote);
                   onDirtyChange(false);
                   setEditingNote(null);
@@ -3380,15 +3384,18 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                   className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
                 />
               </div>
-              <textarea
-                rows={4}
-                placeholder="본문 (빈 줄로 문단 구분)"
+              <MarkdownEditorField
+                label="노트 본문 (마크다운 지원 · 빈 줄로 문단 구분, 코드 블록 내 빈 줄 유지)"
                 value={noteBodyText}
-                onChange={(e) => {
-                  setNoteBodyText(e.target.value);
+                onChange={(nextVal) => {
+                  setNoteBodyText(nextVal);
                   onDirtyChange(true);
                 }}
-                className="w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-2.5 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+                rows={9}
+                defaultMode="split"
+                allowBlockquote
+                placeholder="본문을 입력하세요.&#10;&#10;# 큰 제목&#10;*기울인 말* / **굵은 말**&#10;![](https://이미지주소)&#10;```&#10;블록코드&#10;```"
+                helperText="지원: # ~ #### 제목, **굵게**, *기울기*, ~~취소선~~, `인라인 코드`, ```블록코드```, > 인용, - 목록, [링크](주소), ![](이미지주소) · 문단당 최대 3000자 / 최대 40문단"
               />
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="flex items-center gap-2 text-xs font-semibold">

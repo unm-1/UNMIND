@@ -26,6 +26,7 @@ import {
   sortReceiptsByWorkUpdate,
   sortWorksByMode,
 } from '../../utils/workCatalog';
+import {SafeMarkdown} from '../common/SafeMarkdown';
 import {BrandLogoEmblem} from '../common/BrandLogoEmblem';
 import {FlavorBeanDots, RoastBeanVisual} from '../common/RoastingPairingVisuals';
 import {SafeImage} from '../common/SafeImage';
@@ -514,9 +515,9 @@ export const RoastingRoomPage: React.FC<RoastingPageProps> = ({
                 <p className="mt-1 text-xs font-medium text-[#566B50] dark:text-[#96B78B]">
                   {item.genre} · {item.beanOrigin}
                 </p>
-                <p className="mt-4 text-sm leading-relaxed text-[#302019]/85 dark:text-[#DCC3A3]">
-                  {item.previewNote}
-                </p>
+                <div className="mt-4 text-sm leading-relaxed text-[#302019]/85 dark:text-[#DCC3A3]">
+                  <SafeMarkdown content={item.previewNote} />
+                </div>
               </div>
 
               <div className="mt-6 border-t border-[#DCC3A3] pt-4 dark:border-[#4A3226]">
@@ -651,10 +652,8 @@ export const BaristaNotePage: React.FC<BaristaNotePageProps> = ({notes}) => {
             <h2 className="mt-5 text-2xl font-bold leading-snug text-[#302019] dark:text-[#F8EEDD]">
               {activeNote.title}
             </h2>
-            <div className="mt-6 space-y-4 text-[15px] leading-relaxed text-[#302019]/90 dark:text-[#F8EEDD]/90">
-              {activeNote.paragraphs.map((p, idx) => (
-                <p key={idx}>{p}</p>
-              ))}
+            <div className="mt-6 text-[15px] leading-relaxed text-[#302019]/90 dark:text-[#F8EEDD]/90">
+              <SafeMarkdown content={activeNote.paragraphs.join('\n\n')} />
             </div>
           </article>
         )}

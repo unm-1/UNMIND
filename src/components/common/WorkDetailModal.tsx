@@ -11,6 +11,7 @@ import {getVisibleWorkLinks} from '../../utils/workCatalog';
 import {PixelDessertCase, PixelSteamingCup} from '../pixel/PixelSprites';
 import {FlavorBeanDots, RoastBeanVisual} from './RoastingPairingVisuals';
 import {SafeImage} from './SafeImage';
+import {SafeMarkdown} from './SafeMarkdown';
 
 interface WorkDetailModalProps {
   work: WorkItem | null;
@@ -169,9 +170,9 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
                 </p>
               )}
 
-              <p className="mt-5 whitespace-pre-line text-[15px] leading-relaxed text-[#302019] dark:text-[#F8EEDD]/90">
-                {work.summary}
-              </p>
+              <div className="mt-5 text-[15px] leading-relaxed text-[#302019] dark:text-[#F8EEDD]/90">
+                <SafeMarkdown content={work.summary} />
+              </div>
 
               {/* Roast atmosphere note & explicit non-quality disclaimer (only when configured) */}
               {roastMeta && (

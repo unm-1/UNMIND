@@ -21,6 +21,7 @@ import {
 import {resolveWorkRoast} from '../../utils/roastingPairing';
 import {RoastBeanVisual} from '../common/RoastingPairingVisuals';
 import {SafeImage} from '../common/SafeImage';
+import {SafeMarkdown} from '../common/SafeMarkdown';
 import {PixelCoffeeBeans, PixelMenuBoard, PixelSteamingCup} from '../pixel/PixelSprites';
 
 export type MenuBoardTab = 'all' | 'signature' | 'seasonal' | 'barista_pick' | 'upcoming';
@@ -484,9 +485,9 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
                   <p className="mt-0.5 text-[11px] text-[#566B50] dark:text-[#96B78B]">
                     {item.genre}
                   </p>
-                  <p className="mt-2 text-xs leading-relaxed text-[#302019]/80 dark:text-[#DCC3A3]/80">
-                    {item.previewNote}
-                  </p>
+                  <div className="mt-2 text-xs leading-relaxed text-[#302019]/80 dark:text-[#DCC3A3]/80">
+                    <SafeMarkdown content={item.previewNote} />
+                  </div>
                 </div>
                 <div className="mt-3 border-t border-[#DCC3A3] pt-2 dark:border-[#4A3226]">
                   <div className="flex items-center justify-between text-[11px]">

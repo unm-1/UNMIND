@@ -18,6 +18,7 @@ import {
   type ConfirmDialogState,
   type ToastKind,
 } from './AdminHelpers';
+import {MarkdownEditorField} from './MarkdownEditorField';
 export {AdminWorksSection} from './AdminWorksSection';
 
 interface AdminNoticesSectionProps {
@@ -215,16 +216,17 @@ export const AdminNoticesSection: React.FC<AdminNoticesSectionProps> = ({
             </div>
           </div>
 
-          <textarea
-            rows={4}
+          <MarkdownEditorField
+            label="공지사항 내용 (마크다운 지원)"
             required
-            placeholder="공지사항 내용을 입력하세요"
+            rows={6}
+            placeholder="공지사항 내용을 입력하세요. # 제목, **굵게**, *기울기*, ![](이미지주소), ```블록코드``` 사용 가능"
             value={editing.content}
-            onChange={(e) => {
-              setEditing({...editing, content: e.target.value});
+            onChange={(nextVal) => {
+              setEditing({...editing, content: nextVal});
               onDirtyChange(true);
             }}
-            className="w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+            helperText="지원: # 제목, **굵게**, *기울기*, ~~취소선~~, `코드`, ```블록코드```, - 목록, [링크](주소), ![](이미지주소)"
           />
 
           <div className="flex flex-wrap items-center justify-between gap-3">

@@ -23,6 +23,7 @@ import type {
   RadioTrack,
   SiteBrandConfig,
 } from '../../types/cafe';
+import {SafeMarkdown} from '../common/SafeMarkdown';
 import {sanitizeCatalogUrl} from '../../utils/workCatalog';
 import {BrandLogoEmblem} from '../common/BrandLogoEmblem';
 import {SafeImage} from '../common/SafeImage';
@@ -136,9 +137,12 @@ export const NoticeBoardPage: React.FC<NoticeBoardPageProps> = ({
               <h2 className="mt-2 text-lg font-bold text-[#302019] dark:text-[#F8EEDD]">
                 {notice.title}
               </h2>
-              <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-[#302019]/85 dark:text-[#DCC3A3]">
-                {notice.content}
-              </p>
+              <div className="mt-3 text-sm leading-relaxed text-[#302019]/85 dark:text-[#DCC3A3]">
+                <SafeMarkdown
+                  content={notice.content}
+                  allowImages={!notice.isVisitorPost}
+                />
+              </div>
             </article>
           ))
         )}
