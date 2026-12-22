@@ -318,7 +318,46 @@ function mapRoastingFromDoc(data: DocumentData): RoastingProject {
   };
 }
 
+function parseNotePublishedDateMs(raw: string | undefined): number {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .replace(/[./]/g, '-');
+  if (!cleaned) return 0;
+  const match = cleaned.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (!match) return 0;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const ts = Date.UTC(year, month, day);
+  return Number.isFinite(ts) ? ts : 0;
+}
+
+export function compareNotesRecentFirst(a: BaristaNote, b: BaristaNote): number {
+  const dateDiff = parseNotePublishedDateMs(b.publishedAt) - parseNotePublishedDateMs(a.publishedAt);
+  if (dateDiff !== 0) return dateDiff;
+  const createdDiff = (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0);
+  if (createdDiff !== 0) return createdDiff;
+  const numDiff = String(b.number ?? '').localeCompare(String(a.number ?? ''), 'ko', {
+    numeric: true,
+  });
+  if (numDiff !== 0) return numDiff;
+  return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+}
+
+export function sortNotesForDisplay(notes: BaristaNote[]): BaristaNote[] {
+  return [...notes].sort((a, b) => {
+    const orderDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+    if (orderDiff !== 0) return orderDiff;
+    return compareNotesRecentFirst(a, b);
+  });
+}
+
 function mapNoteFromDoc(data: DocumentData): BaristaNote {
+  const rawCreatedAt = data.createdAt;
+  const createdAtMs =
+    rawCreatedAt && typeof rawCreatedAt.toMillis === 'function'
+      ? Number(rawCreatedAt.toMillis())
+      : 0;
   return {
     id: String(data.id),
     number: String(data.number ?? ''),
@@ -331,6 +370,7 @@ function mapNoteFromDoc(data: DocumentData): BaristaNote {
     paragraphs: Array.isArray(data.paragraphs) ? data.paragraphs.map(String) : [],
     isPublic: data.isPublic !== false,
     sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 0,
+    createdAtMs: Number.isFinite(createdAtMs) ? createdAtMs : 0,
   };
 }
 
@@ -1144,10 +1184,11 @@ export const firestoreService = {
         .map((d) => mapRoastingFromDoc(d.data()))
         .filter((r) => r.isPublic !== false)
         .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-      const notes = notesSnap.docs
-        .map((d) => mapNoteFromDoc(d.data()))
-        .filter((n) => n.isPublic !== false)
-        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+      const notes = sortNotesForDisplay(
+        notesSnap.docs
+          .map((d) => mapNoteFromDoc(d.data()))
+          .filter((n) => n.isPublic !== false)
+      );
       const receipts = receiptsSnap.docs
         .map((d) => mapReceiptFromDoc(d.data()))
         .filter((r) => r.isPublic !== false)
@@ -1626,7 +1667,7 @@ export const firestoreService = {
           mapWorkFromDoc(d.data(), resolvedWorkMetaMap, resolvedSeriesCatalog)
         ),
         roasting: roastingSnap.docs.map((d) => mapRoastingFromDoc(d.data())),
-        notes: notesSnap.docs.map((d) => mapNoteFromDoc(d.data())),
+        notes: sortNotesForDisplay(notesSnap.docs.map((d) => mapNoteFromDoc(d.data()))),
         receipts: receiptsSnap.docs.map((d) => mapReceiptFromDoc(d.data())),
         notices: noticesSnap.docs
           .map((d) => mapNoticeFromDoc(d.data()))
@@ -3115,6 +3156,34 @@ export const firestoreService = {
       );
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `notes/${id}`);
+    }
+  },
+
+  async reorderNotes(
+    orderedNotes: BaristaNote[],
+    auditLabel = '노트 순서 변경'
+  ): Promise<void> {
+    if (orderedNotes.length === 0) return;
+    try {
+      const batch = writeBatch(db);
+      let changedCount = 0;
+      orderedNotes.forEach((note, idx) => {
+        const nextOrder = idx + 1;
+        if (note.sortOrder === nextOrder) return;
+        const id = note.id.replace(/[^a-zA-Z0-9_-]/g, '');
+        if (!id) return;
+        batch.update(doc(db, 'notes', id), {
+          sortOrder: nextOrder,
+          updatedAt: serverTimestamp(),
+        });
+        changedCount += 1;
+      });
+      if (changedCount === 0) return;
+      await batch.commit();
+      invalidatePublicCache();
+      await this.appendAuditLog('REORDER_NOTES', 'notes', `${auditLabel} (${changedCount}건)`);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'notes');
     }
   },
 

@@ -254,6 +254,7 @@ export interface BaristaNote {
   paragraphs: string[];
   isPublic?: boolean;
   sortOrder?: number;
+  createdAtMs?: number;
 }
 
 export interface ReceiptLineItem {

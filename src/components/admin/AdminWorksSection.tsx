@@ -19,7 +19,11 @@ import {
   Star,
   Trash2,
 } from 'lucide-react';
-import {firestoreService, makeSafeDocId} from '../../services/firestoreService';
+import {
+  compareNotesRecentFirst,
+  firestoreService,
+  makeSafeDocId,
+} from '../../services/firestoreService';
 import type {
   AssetSlot,
   BaristaNote,
@@ -3320,31 +3324,67 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
       {/* BARISTA NOTES TAB */}
       {subTab === 'notes' && (
         <div className="space-y-4">
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => {
-                setIsNewNote(true);
-                setEditingNote({
-                  id: makeSafeDocId('note'),
-                  number: `NOTE #${String(notes.length + 1).padStart(2, '0')}`,
-                  title: '',
-                  category: '제작 일지',
-                  publishedAt: getKstTodayDotDate(),
-                  readTime: '3 min',
-                  excerpt: '',
-                  paragraphs: [],
-                  isPublic: true,
-                  sortOrder: notes.length + 1,
-                });
-                setNoteBodyText('');
-                onDirtyChange(true);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-sm bg-[#713D16] px-4 py-2 text-xs font-semibold text-[#F8EEDD] dark:bg-[#AC7D55] dark:text-[#1A100C]"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>새 바리스타 노트</span>
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] text-[#302019]/75 dark:text-[#DCC3A3]/75">
+              새 노트는 기본으로 맨 위에 추가됩니다. 화살표(↑/↓)로 순서를 직접 바꾸거나 &quot;최신순 정렬&quot;로 날짜 기준 정렬할 수 있습니다.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {notes.length > 1 && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={async () => {
+                    setSaving(true);
+                    try {
+                      const sorted = [...notes].sort(compareNotesRecentFirst);
+                      await firestoreService.reorderNotes(sorted, '노트 최신순 정렬');
+                      await onReload();
+                      onToast('success', '최근 작성한 노트가 맨 위로 오도록 정렬했습니다.');
+                    } catch (err) {
+                      onToast('error', `정렬 실패: ${formatSafeErrorMessage(err)}`);
+                    } finally {
+                      setSaving(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-sm border border-[#713D16] bg-[#F8EEDD] px-3 py-2 text-xs font-semibold text-[#713D16] hover:bg-[#EFE3CE] disabled:opacity-45 dark:border-[#AC7D55] dark:bg-[#1B110C] dark:text-[#F5DFA4]"
+                >
+                  <Calendar className="h-3.5 w-3.5" />
+                  <span>최신순 정렬</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const minSort =
+                    notes.length > 0
+                      ? Math.min(
+                          ...notes.map((item) =>
+                            typeof item.sortOrder === 'number' ? item.sortOrder : 0
+                          )
+                        )
+                      : 1;
+                  setIsNewNote(true);
+                  setEditingNote({
+                    id: makeSafeDocId('note'),
+                    number: `NOTE #${String(notes.length + 1).padStart(2, '0')}`,
+                    title: '',
+                    category: '제작 일지',
+                    publishedAt: getKstTodayDotDate(),
+                    readTime: '3 min',
+                    excerpt: '',
+                    paragraphs: [],
+                    isPublic: true,
+                    sortOrder: minSort - 1,
+                  });
+                  setNoteBodyText('');
+                  onDirtyChange(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-sm bg-[#713D16] px-4 py-2 text-xs font-semibold text-[#F8EEDD] dark:bg-[#AC7D55] dark:text-[#1A100C]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>새 바리스타 노트</span>
+              </button>
+            </div>
           </div>
 
           {editingNote && (
@@ -3367,20 +3407,93 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
               }}
               className="space-y-3 rounded-sm border-2 border-[#713D16] bg-[#F3E6D0] p-4 dark:border-[#AC7D55] dark:bg-[#1B110C]"
             >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="block text-[11px] font-semibold">노트 번호</label>
+                  <input
+                    type="text"
+                    placeholder="예: NOTE #04"
+                    value={editingNote.number}
+                    onChange={(e) => {
+                      setEditingNote({...editingNote, number: e.target.value});
+                      onDirtyChange(true);
+                    }}
+                    className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 font-mono-tabular text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold">분류</label>
+                  <select
+                    value={editingNote.category}
+                    onChange={(e) => {
+                      setEditingNote({
+                        ...editingNote,
+                        category: e.target.value as BaristaNote['category'],
+                      });
+                      onDirtyChange(true);
+                    }}
+                    className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+                  >
+                    <option value="제작 일지">제작 일지</option>
+                    <option value="캐릭터 비하인드">캐릭터 비하인드</option>
+                    <option value="카페 운영기">카페 운영기</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold">작성 날짜</label>
+                  <div className="mt-1 flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      placeholder="YYYY.MM.DD"
+                      value={editingNote.publishedAt}
+                      onChange={(e) => {
+                        setEditingNote({...editingNote, publishedAt: e.target.value});
+                        onDirtyChange(true);
+                      }}
+                      className="min-w-0 flex-1 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 font-mono-tabular text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+                    />
+                    <input
+                      type="date"
+                      aria-label="노트 작성 날짜 달력 선택"
+                      value={
+                        /^\d{4}[.\-/]\d{2}[.\-/]\d{2}$/.test(editingNote.publishedAt.trim())
+                          ? editingNote.publishedAt.trim().replace(/[./]/g, '-')
+                          : ''
+                      }
+                      onChange={(e) => {
+                        if (!e.target.value) return;
+                        setEditingNote({
+                          ...editingNote,
+                          publishedAt: e.target.value.replace(/-/g, '.'),
+                        });
+                        onDirtyChange(true);
+                      }}
+                      className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-2 text-[11px] dark:border-[#4A3226] dark:bg-[#241711]"
+                    />
+                  </div>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <input
                   type="text"
                   required
                   placeholder="노트 제목"
                   value={editingNote.title}
-                  onChange={(e) => setEditingNote({...editingNote, title: e.target.value})}
+                  onChange={(e) => {
+                    setEditingNote({...editingNote, title: e.target.value});
+                    onDirtyChange(true);
+                  }}
                   className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
                 />
                 <input
                   type="text"
                   placeholder="요약"
                   value={editingNote.excerpt}
-                  onChange={(e) => setEditingNote({...editingNote, excerpt: e.target.value})}
+                  onChange={(e) => {
+                    setEditingNote({...editingNote, excerpt: e.target.value});
+                    onDirtyChange(true);
+                  }}
                   className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
                 />
               </div>
@@ -3434,25 +3547,78 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
           )}
 
           <div className="space-y-2">
-            {notes.map((n) => (
+            {notes.map((n, idx) => (
               <div
                 key={n.id}
-                className="flex items-center justify-between gap-3 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3.5 text-xs dark:border-[#4A3226] dark:bg-[#1B110C]"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3.5 text-xs dark:border-[#4A3226] dark:bg-[#1B110C]"
               >
-                <div>
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono-tabular text-[#713D16] dark:text-[#AC7D55]">
-                      {n.number} · {n.category}
+                    <span className="font-mono-tabular font-semibold text-[#713D16] dark:text-[#AC7D55]">
+                      #{idx + 1} · {n.number} · {n.category}
                     </span>
+                    {n.publishedAt && (
+                      <span className="font-mono-tabular text-[11px] opacity-70">
+                        · {n.publishedAt}
+                      </span>
+                    )}
                     {n.isPublic === false && (
                       <span className="rounded-xs bg-[#8C2B22] px-1.5 py-0.5 text-[10px] font-semibold text-[#F8EEDD]">
                         비공개
                       </span>
                     )}
                   </div>
-                  <p className="font-bold">{n.title}</p>
+                  <p className="mt-0.5 font-bold">{n.title}</p>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={saving || idx === 0}
+                    onClick={async () => {
+                      const reordered = [...notes];
+                      const [moved] = reordered.splice(idx, 1);
+                      reordered.splice(idx - 1, 0, moved);
+                      setSaving(true);
+                      try {
+                        await firestoreService.reorderNotes(reordered, `노트 위로 이동: ${moved.title}`);
+                        await onReload();
+                        onToast('success', `"${moved.title}" 순서를 위로 올렸습니다.`);
+                      } catch (err) {
+                        onToast('error', `순서 변경 실패: ${formatSafeErrorMessage(err)}`);
+                      } finally {
+                        setSaving(false);
+                      }
+                    }}
+                    title="위로 이동"
+                    aria-label={`${n.title} 위로 이동`}
+                    className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving || idx === notes.length - 1}
+                    onClick={async () => {
+                      const reordered = [...notes];
+                      const [moved] = reordered.splice(idx, 1);
+                      reordered.splice(idx + 1, 0, moved);
+                      setSaving(true);
+                      try {
+                        await firestoreService.reorderNotes(reordered, `노트 아래로 이동: ${moved.title}`);
+                        await onReload();
+                        onToast('success', `"${moved.title}" 순서를 아래로 내렸습니다.`);
+                      } catch (err) {
+                        onToast('error', `순서 변경 실패: ${formatSafeErrorMessage(err)}`);
+                      } finally {
+                        setSaving(false);
+                      }
+                    }}
+                    title="아래로 이동"
+                    aria-label={`${n.title} 아래로 이동`}
+                    className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={async () => {
