@@ -8,10 +8,15 @@ import type {
 } from '../../../types/cafe';
 import {
   clampGuestCoordinates,
+  doesGuestMatchScene,
   doesGuestMatchTimeSlot,
   evaluateGuestRandomSpawn,
   GUEST_COORD_BOUNDS,
 } from '../../../utils/cafeGuests';
+
+function getVisitorPosKey(guestId: string, scene: 'exterior' | 'interior'): string {
+  return scene === 'exterior' ? `ext:${guestId}` : guestId;
+}
 
 const VISITOR_GUEST_POS_STORAGE_KEY = 'unmind_visitor_guest_pos_v1';
 
@@ -128,6 +133,7 @@ export const CafeGuestsLayer: React.FC<CafeGuestsLayerProps> = ({
   const dragMetaRef = useRef<{
     active: boolean;
     guest: CafeGuestCharacter;
+    posKey: string;
     pointerId: number;
     startClientX: number;
     startClientY: number;
@@ -142,11 +148,12 @@ export const CafeGuestsLayer: React.FC<CafeGuestsLayerProps> = ({
     return guests
       .filter((g) => {
         if (g.isVisible === false || !g.imageUrl) return false;
+        if (!doesGuestMatchScene(g.scene, scene)) return false;
         if (!doesGuestMatchTimeSlot(g.timeSlot, timePreset, timeOfDay)) return false;
         return evaluateGuestRandomSpawn(g, resolvedRolls);
       })
       .sort((a, b) => a.layerOrder - b.layerOrder || a.sortOrder - b.sortOrder);
-  }, [guests, timePreset, timeOfDay, resolvedRolls]);
+  }, [guests, scene, timePreset, timeOfDay, resolvedRolls]);
 
   // Close speech bubble if active guest disappears (e.g. time slot changed)
   useEffect(() => {
@@ -167,7 +174,7 @@ export const CafeGuestsLayer: React.FC<CafeGuestsLayerProps> = ({
 
   // Gentle bounded autonomous patrol for movementEnabled guests
   useEffect(() => {
-    if (scene !== 'interior' || !animationsEnabled) return;
+    if (!animationsEnabled) return;
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -182,17 +189,18 @@ export const CafeGuestsLayer: React.FC<CafeGuestsLayerProps> = ({
         let changed = false;
 
         for (const g of movingGuests) {
+          const posKey = getVisitorPosKey(g.id, scene);
           // Pause patrol for guest currently hovered, dragged, spoken to, or manually relocated
           if (
             hoveredGuestId === g.id ||
             draggingGuestId === g.id ||
             activeBubble?.guestId === g.id ||
-            visitorPositions[g.id]
+            visitorPositions[posKey]
           ) {
             continue;
           }
 
-          const current = prev[g.id] ?? {
+          const current = prev[posKey] ?? {
             x: g.defaultX,
             y: g.defaultY,
             facing: g.flipX ? 'left' : 'right',
@@ -220,7 +228,7 @@ export const CafeGuestsLayer: React.FC<CafeGuestsLayerProps> = ({
           const facing: 'left' | 'right' =
             Math.abs(dx) > 0.4 ? (dx < 0 ? 'left' : 'right') : current.facing;
 
-          next[g.id] = {x: targetX, y: targetY, facing};
+          next[posKey] = {x: targetX, y: targetY, facing};
           changed = true;
         }
 
@@ -287,7 +295,7 @@ export const CafeGuestsLayer: React.FC<CafeGuestsLayerProps> = ({
 
         setVisitorPositions((prev) => ({
           ...prev,
-          [meta.guest.id]: {
+          [meta.posKey]: {
             x: clamped.x,
             y: clamped.y,
             facing: nextFacing,
@@ -335,15 +343,16 @@ export const CafeGuestsLayer: React.FC<CafeGuestsLayerProps> = ({
     };
   });
 
-  if (scene !== 'interior' || visibleGuests.length === 0) {
+  if (visibleGuests.length === 0) {
     return null;
   }
 
   return (
     <div className="pointer-events-none absolute inset-0 z-23 overflow-hidden">
       {visibleGuests.map((guest) => {
-        const visitorPos = visitorPositions[guest.id];
-        const patrolPos = patrolPositions[guest.id];
+        const posKey = getVisitorPosKey(guest.id, scene);
+        const visitorPos = visitorPositions[posKey];
+        const patrolPos = patrolPositions[posKey];
         const activeX = visitorPos?.x ?? patrolPos?.x ?? guest.defaultX;
         const activeY = visitorPos?.y ?? patrolPos?.y ?? guest.defaultY;
         const baseFacing: 'left' | 'right' = guest.flipX ? 'left' : 'right';
@@ -413,6 +422,7 @@ export const CafeGuestsLayer: React.FC<CafeGuestsLayerProps> = ({
                 dragMetaRef.current = {
                   active: true,
                   guest,
+                  posKey,
                   pointerId: e.pointerId,
                   startClientX: e.clientX,
                   startClientY: e.clientY,

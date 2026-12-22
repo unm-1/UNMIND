@@ -406,6 +406,7 @@
         "defaultX": { "type": "number", "minimum": 5, "maximum": 95 },
         "defaultY": { "type": "number", "minimum": 35, "maximum": 95 },
         "isVisible": { "type": "boolean" },
+        "scene": { "type": "string", "enum": ["interior", "exterior", "both"] },
         "timeSlot": { "type": "string", "enum": ["all", "morning", "day", "evening", "night"] },
         "isRandomSpawn": { "type": "boolean" },
         "spawnProbability": { "type": "number", "minimum": 0, "maximum": 100 },

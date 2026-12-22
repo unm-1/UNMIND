@@ -63,6 +63,7 @@ import type {
 } from '../types/cafe';
 import {
   isDataOrBase64ImageUrl,
+  normalizeGuestScene,
   sanitizeCafeGuests,
   stripPrivateGuests,
 } from '../utils/cafeGuests';
@@ -716,6 +717,7 @@ function areCafeGuestsEqual(a: CafeGuestCharacter, b: CafeGuestCharacter): boole
     a.defaultX !== b.defaultX ||
     a.defaultY !== b.defaultY ||
     a.isVisible !== b.isVisible ||
+    normalizeGuestScene(a.scene) !== normalizeGuestScene(b.scene) ||
     a.timeSlot !== b.timeSlot ||
     a.isRandomSpawn !== b.isRandomSpawn ||
     a.spawnProbability !== b.spawnProbability ||
@@ -756,6 +758,7 @@ function buildCafeGuestDocPayload(guest: CafeGuestCharacter, id: string) {
     defaultX: clean.defaultX,
     defaultY: clean.defaultY,
     isVisible: clean.isVisible,
+    scene: normalizeGuestScene(clean.scene),
     timeSlot: clean.timeSlot,
     isRandomSpawn: clean.isRandomSpawn,
     spawnProbability: clean.spawnProbability,
@@ -777,6 +780,7 @@ function makeGuestDedupSignature(
     | 'workId'
     | 'defaultX'
     | 'defaultY'
+    | 'scene'
     | 'timeSlot'
     | 'isVisible'
     | 'isRandomSpawn'
@@ -786,7 +790,7 @@ function makeGuestDedupSignature(
   const normUrl = normalizeUrlForDuplicateCheck(guest.imageUrl);
   const normName = guest.name.trim().toLowerCase();
   const normWork = (guest.workId ?? '').trim();
-  const spawnKey = `${guest.defaultX},${guest.defaultY},${guest.timeSlot},${guest.isVisible},${guest.isRandomSpawn},${guest.spawnProbability}`;
+  const spawnKey = `${guest.defaultX},${guest.defaultY},${normalizeGuestScene(guest.scene)},${guest.timeSlot},${guest.isVisible},${guest.isRandomSpawn},${guest.spawnProbability}`;
   if (normName && normUrl) {
     return `nu:${normName}||${normUrl}||${normWork}||${spawnKey}`;
   }

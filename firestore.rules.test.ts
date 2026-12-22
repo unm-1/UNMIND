@@ -26,7 +26,11 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import {normalizeGuestTimeSlot, sanitizeCafeGuests} from './src/utils/cafeGuests';
+import {
+  normalizeGuestScene,
+  normalizeGuestTimeSlot,
+  sanitizeCafeGuests,
+} from './src/utils/cafeGuests';
 
 export interface RuleTestCase {
   id: string;
@@ -955,11 +959,16 @@ export async function runFirestoreEmulatorSuite(): Promise<void> {
       async () => {
         assert.equal(normalizeGuestTimeSlot('dusk'), 'evening');
         assert.equal(normalizeGuestTimeSlot('dawn'), 'morning');
+        assert.equal(normalizeGuestScene(undefined), 'interior');
+        assert.equal(normalizeGuestScene('exterior'), 'exterior');
+        assert.equal(normalizeGuestScene('both'), 'both');
+        assert.equal(normalizeGuestScene('rooftop'), 'interior');
         const [normalized] = sanitizeCafeGuests([
           {
             id: 'g_norm',
             name: '정규화 테스트',
             imageUrl: 'https://cdn.example.com/norm.png',
+            scene: 'exterior',
             timeSlot: 'dusk' as unknown as 'evening',
             defaultX: 2,
             defaultY: 12,
@@ -970,6 +979,7 @@ export async function runFirestoreEmulatorSuite(): Promise<void> {
           },
         ]);
         assert.ok(normalized);
+        assert.equal(normalized.scene, 'exterior');
         assert.equal(normalized.timeSlot, 'evening');
         assert.equal(normalized.defaultX, 5);
         assert.equal(normalized.defaultY, 35);
@@ -980,6 +990,24 @@ export async function runFirestoreEmulatorSuite(): Promise<void> {
         await assertSucceeds(
           setDoc(doc(adminDb, 'cafe_guests', 'g_norm'), {
             ...normalized,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+        await assertSucceeds(
+          setDoc(doc(adminDb, 'cafe_guests', 'g_both'), {
+            ...normalized,
+            id: 'g_both',
+            scene: 'both',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+        await assertFails(
+          setDoc(doc(adminDb, 'cafe_guests', 'g_bad_scene'), {
+            ...normalized,
+            id: 'g_bad_scene',
+            scene: 'rooftop',
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           })

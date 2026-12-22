@@ -1,6 +1,7 @@
 import type {
   AdminDefaultTimePreset,
   CafeGuestCharacter,
+  GuestSceneType,
   GuestTimeSlot,
   TimeOfDay,
 } from '../types/cafe';
@@ -20,6 +21,16 @@ export const GUEST_TIME_SLOT_OPTIONS: Array<{
   {value: 'day', label: '낮 (Day)', shortLabel: '낮'},
   {value: 'evening', label: '저녁 (Dusk)', shortLabel: '저녁'},
   {value: 'night', label: '밤 (Night)', shortLabel: '밤'},
+];
+
+export const GUEST_SCENE_OPTIONS: Array<{
+  value: GuestSceneType;
+  label: string;
+  shortLabel: string;
+}> = [
+  {value: 'interior', label: '실내 (카페 내부)', shortLabel: '실내'},
+  {value: 'exterior', label: '실외 (카페 외부)', shortLabel: '실외'},
+  {value: 'both', label: '실내·실외 모두', shortLabel: '실내·외'},
 ];
 
 export const GUEST_COORD_BOUNDS = {
@@ -94,6 +105,23 @@ export function normalizeGuestTimeSlot(raw: unknown): GuestTimeSlot {
   return 'all';
 }
 
+export function normalizeGuestScene(raw: unknown): GuestSceneType {
+  const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (val === 'exterior' || val === 'both' || val === 'interior') {
+    return val;
+  }
+  return 'interior';
+}
+
+export function doesGuestMatchScene(
+  guestScene: GuestSceneType | undefined,
+  activeScene: 'interior' | 'exterior'
+): boolean {
+  const normalized = normalizeGuestScene(guestScene);
+  if (normalized === 'both') return true;
+  return normalized === activeScene;
+}
+
 export function makeGuestId(seed?: string): string {
   const cleanSeed = (seed ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
   if (cleanSeed) return cleanSeed;
@@ -154,6 +182,7 @@ export function sanitizeCafeGuests(rawList?: unknown): CafeGuestCharacter[] {
       defaultX: coords.x,
       defaultY: coords.y,
       isVisible: raw.isVisible !== false,
+      scene: normalizeGuestScene(raw.scene),
       timeSlot: normalizeGuestTimeSlot(raw.timeSlot),
       isRandomSpawn: Boolean(raw.isRandomSpawn),
       spawnProbability,

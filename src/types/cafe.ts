@@ -346,6 +346,7 @@ export interface CafeEnvironmentConfig {
 }
 
 export type GuestTimeSlot = 'all' | 'morning' | 'day' | 'evening' | 'night';
+export type GuestSceneType = 'interior' | 'exterior' | 'both';
 
 export type PixelCollectionCategory =
   | 'character'
@@ -436,6 +437,7 @@ export interface CafeGuestCharacter {
   defaultX: number;
   defaultY: number;
   isVisible: boolean;
+  scene?: GuestSceneType;
   timeSlot: GuestTimeSlot;
   isRandomSpawn: boolean;
   spawnProbability: number;

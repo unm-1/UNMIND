@@ -511,7 +511,7 @@ service cloud.firestore {
           ]) &&
           data.keys().hasOnly([
             'id', 'name', 'workId', 'imageUrl', 'scale', 'flipX', 'layerOrder',
-            'defaultX', 'defaultY', 'isVisible', 'timeSlot', 'isRandomSpawn',
+            'defaultX', 'defaultY', 'isVisible', 'scene', 'timeSlot', 'isRandomSpawn',
             'spawnProbability', 'movementEnabled', 'moveRange', 'dialogueEnabled',
             'dialogues', 'sortOrder', 'createdAt', 'updatedAt'
           ]) &&
@@ -526,6 +526,7 @@ service cloud.firestore {
           data.defaultX is number && data.defaultX >= 5 && data.defaultX <= 95 &&
           data.defaultY is number && data.defaultY >= 35 && data.defaultY <= 95 &&
           data.isVisible is bool &&
+          (!('scene' in data) || data.scene in ['interior', 'exterior', 'both']) &&
           data.timeSlot in ['all', 'morning', 'day', 'evening', 'night'] &&
           data.isRandomSpawn is bool &&
           data.spawnProbability is number && data.spawnProbability >= 0 && data.spawnProbability <= 100 &&

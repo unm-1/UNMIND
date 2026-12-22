@@ -30,6 +30,7 @@ import type {
   AssetSlot,
   CafeEnvironmentConfig,
   CafeGuestCharacter,
+  GuestSceneType,
   GuestTimeSlot,
   PixelCollectionItem,
   SiteBrandConfig,
@@ -41,13 +42,16 @@ import {
   clampGuestCoordinates,
   clampGuestScale,
   cloneGuestAsHiddenDuplicate,
+  doesGuestMatchScene,
   doesGuestMatchTimeSlot,
   GUEST_COORD_BOUNDS,
   GUEST_DIALOGUE_MAX_LENGTH,
   GUEST_DIALOGUES_MAX_COUNT,
   GUEST_SCALE_BOUNDS,
+  GUEST_SCENE_OPTIONS,
   GUEST_TIME_SLOT_OPTIONS,
   isDataOrBase64ImageUrl,
+  normalizeGuestScene,
   parseGuestDialoguesBulk,
   sanitizeGuestDialogues,
   sanitizeGuestImageUrl,
@@ -84,7 +88,10 @@ function presetToTimeOfDay(preset: AdminDefaultTimePreset): TimeOfDay {
   return preset === 'dusk' || preset === 'night' ? 'evening' : 'morning';
 }
 
-function createBlankGuest(nextIndex: number): CafeGuestCharacter {
+function createBlankGuest(
+  nextIndex: number,
+  defaultScene: 'interior' | 'exterior' = 'interior'
+): CafeGuestCharacter {
   return {
     id: makeSafeDocId('guest'),
     name: '',
@@ -96,6 +103,7 @@ function createBlankGuest(nextIndex: number): CafeGuestCharacter {
     defaultX: Math.min(82, 22 + ((nextIndex - 1) % 5) * 14),
     defaultY: 84,
     isVisible: true,
+    scene: defaultScene,
     timeSlot: 'all',
     isRandomSpawn: false,
     spawnProbability: 100,
@@ -133,7 +141,8 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
   );
   const [hasStageDraftChanges, setHasStageDraftChanges] = useState(false);
 
-  // Preview time filter in Placement Editor
+  // Preview scene & time filter in Placement Editor
+  const [previewScene, setPreviewScene] = useState<'interior' | 'exterior'>('interior');
   const [previewPreset, setPreviewPreset] = useState<AdminDefaultTimePreset>(
     environment.defaultTimePreset ?? 'day'
   );
@@ -150,11 +159,12 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
   const [pixelPickerOpen, setPixelPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Guest list search, visibility filter & grouping
+  // Guest list search, visibility/scene filter & grouping
   const [guestSearchQuery, setGuestSearchQuery] = useState('');
   const [guestVisibilityFilter, setGuestVisibilityFilter] = useState<'all' | 'visible' | 'hidden'>(
     'all'
   );
+  const [guestSceneFilter, setGuestSceneFilter] = useState<'all' | GuestSceneType>('all');
   const [guestGroupMode, setGuestGroupMode] = useState<'all' | 'work' | 'series'>('all');
   const [collapsedGuestGroups, setCollapsedGuestGroups] = useState<Record<string, boolean>>({});
 
@@ -337,7 +347,10 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
   };
 
   const canReorderGuests =
-    guestGroupMode === 'all' && !guestSearchQuery.trim() && guestVisibilityFilter === 'all';
+    guestGroupMode === 'all' &&
+    !guestSearchQuery.trim() &&
+    guestVisibilityFilter === 'all' &&
+    guestSceneFilter === 'all';
 
   const handleMoveSortOrderById = async (guestId: string, delta: -1 | 1) => {
     if (!canReorderGuests) return;
@@ -369,16 +382,28 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
 
   const startNewGuest = () => {
     setIsNewGuest(true);
-    setEditingGuest(createBlankGuest(guestsDraft.length + 1));
+    setEditingGuest(createBlankGuest(guestsDraft.length + 1, previewScene));
     setNewDialogueText('');
     resetBulkDialogueForm();
   };
 
   const startEditGuest = (guest: CafeGuestCharacter) => {
     setIsNewGuest(false);
-    setEditingGuest({...guest, dialogues: [...guest.dialogues]});
+    setEditingGuest({
+      ...guest,
+      scene: normalizeGuestScene(guest.scene),
+      dialogues: [...guest.dialogues],
+    });
     setNewDialogueText('');
     resetBulkDialogueForm();
+  };
+
+  const focusGuestOnStage = (guest: CafeGuestCharacter) => {
+    setSelectedGuestId(guest.id);
+    const guestScene = normalizeGuestScene(guest.scene);
+    if (!doesGuestMatchScene(guestScene, previewScene)) {
+      setPreviewScene(guestScene === 'exterior' ? 'exterior' : 'interior');
+    }
   };
 
   const handleDuplicateGuest = async (guest: CafeGuestCharacter) => {
@@ -483,6 +508,7 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
       layerOrder: Math.max(1, Math.min(99, Math.round(editingGuest.layerOrder || 1))),
       defaultX: coords.x,
       defaultY: coords.y,
+      scene: normalizeGuestScene(editingGuest.scene),
       spawnProbability: Math.max(
         0,
         Math.min(100, Math.round(Number(editingGuest.spawnProbability) || 0))
@@ -508,6 +534,9 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
     );
     if (ok) {
       setSelectedGuestId(cleanedGuest.id);
+      if (!doesGuestMatchScene(cleanedGuest.scene, previewScene)) {
+        setPreviewScene(cleanedGuest.scene === 'exterior' ? 'exterior' : 'interior');
+      }
       setEditingGuest(null);
     }
   };
@@ -571,10 +600,11 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
     return [...guestsDraft]
       .filter((g) => {
         if (!showHiddenInEditor && !g.isVisible) return false;
+        if (!doesGuestMatchScene(g.scene, previewScene)) return false;
         return doesGuestMatchTimeSlot(g.timeSlot, previewPreset, previewTimeOfDay);
       })
       .sort((a, b) => a.layerOrder - b.layerOrder || a.sortOrder - b.sortOrder);
-  }, [guestsDraft, showHiddenInEditor, previewPreset, previewTimeOfDay]);
+  }, [guestsDraft, showHiddenInEditor, previewScene, previewPreset, previewTimeOfDay]);
 
   const workById = useMemo(() => {
     const map = new Map<string, WorkItem>();
@@ -598,10 +628,13 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
     return guestsDraft.filter((g) => {
       if (guestVisibilityFilter === 'visible' && !g.isVisible) return false;
       if (guestVisibilityFilter === 'hidden' && g.isVisible) return false;
+      if (guestSceneFilter !== 'all' && normalizeGuestScene(g.scene) !== guestSceneFilter) {
+        return false;
+      }
       if (q && !g.name.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [guestsDraft, guestVisibilityFilter, guestSearchQuery]);
+  }, [guestsDraft, guestVisibilityFilter, guestSceneFilter, guestSearchQuery]);
 
   const groupedGuestSections = useMemo(() => {
     if (guestGroupMode === 'all') {
@@ -746,6 +779,35 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div
+              role="group"
+              aria-label="배치 편집기 공간 선택"
+              className="inline-flex overflow-hidden rounded-xs border border-[#713D16] dark:border-[#AC7D55]"
+            >
+              <button
+                type="button"
+                onClick={() => setPreviewScene('interior')}
+                className={`px-2.5 py-1.5 text-[11px] font-bold transition-colors ${
+                  previewScene === 'interior'
+                    ? 'bg-[#713D16] text-[#F8EEDD] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                    : 'bg-[#FBF5EA] text-[#302019] hover:bg-[#F3E6D0] dark:bg-[#241711] dark:text-[#F8EEDD]'
+                }`}
+              >
+                실내
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewScene('exterior')}
+                className={`border-l border-[#713D16] px-2.5 py-1.5 text-[11px] font-bold transition-colors dark:border-[#AC7D55] ${
+                  previewScene === 'exterior'
+                    ? 'bg-[#713D16] text-[#F8EEDD] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                    : 'bg-[#FBF5EA] text-[#302019] hover:bg-[#F3E6D0] dark:bg-[#241711] dark:text-[#F8EEDD]'
+                }`}
+              >
+                실외
+              </button>
+            </div>
+
             <select
               value={previewPreset}
               onChange={(e) => setPreviewPreset(e.target.value as AdminDefaultTimePreset)}
@@ -822,7 +884,7 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
             className="cafe-stage-nodrag relative overflow-hidden select-none"
           >
           <BackgroundLayer
-            scene="interior"
+            scene={previewScene}
             timeOfDay={previewTimeOfDay}
             season={environment.defaultSeason}
             brand={brand}
@@ -832,7 +894,7 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
           />
           <div className="pointer-events-none absolute inset-0">
             <ObjectsLayer
-              scene="interior"
+              scene={previewScene}
               timeOfDay={previewTimeOfDay}
               season={environment.defaultSeason}
               brand={brand}
@@ -846,7 +908,7 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
           </div>
 
           {/* Reference Mouse Barista marker so admin avoids overlap */}
-          {assets.mascotSmile?.src && (
+          {previewScene === 'interior' && assets.mascotSmile?.src && (
             <div
               style={{left: '38%', top: '84.5%', width: '7.6%'}}
               className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-full opacity-55"
@@ -955,7 +1017,7 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
           {previewVisibleGuests.length === 0 && (
             <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
               <p className="rounded-sm border border-[#AC7D55] bg-[#1A100C]/85 px-4 py-2 text-xs text-[#F5DFA4]">
-                현재 시간대에 등장하는 손님 캐릭터가 없습니다.
+                현재 공간({previewScene === 'exterior' ? '실외' : '실내'})·시간대에 등장하는 손님 캐릭터가 없습니다.
               </p>
             </div>
           )}
@@ -971,20 +1033,54 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
               </label>
               <select
                 value={selectedGuestId}
-                onChange={(e) => setSelectedGuestId(e.target.value)}
+                onChange={(e) => {
+                  const target = guestsDraft.find((g) => g.id === e.target.value);
+                  if (target) focusGuestOnStage(target);
+                  else setSelectedGuestId(e.target.value);
+                }}
                 className="w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2.5 py-2 font-semibold dark:border-[#4A3226] dark:bg-[#1B110C]"
               >
-                {guestsDraft.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name} ({g.isVisible ? '등장 ON' : '등장 OFF'})
-                  </option>
-                ))}
+                {guestsDraft.map((g) => {
+                  const scLabel =
+                    GUEST_SCENE_OPTIONS.find((opt) => opt.value === normalizeGuestScene(g.scene))
+                      ?.shortLabel ?? '실내';
+                  return (
+                    <option key={g.id} value={g.id}>
+                      {g.name} [{scLabel}] ({g.isVisible ? 'ON' : 'OFF'})
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
             {selectedGuest && (
+              <div className="space-y-1.5 lg:col-span-2">
+                <label className="block font-bold text-[#713D16] dark:text-[#AC7D55]">
+                  배치 공간
+                </label>
+                <select
+                  value={normalizeGuestScene(selectedGuest.scene)}
+                  onChange={(e) => {
+                    const nextScene = e.target.value as GuestSceneType;
+                    updateSelectedGuestDraft({scene: nextScene});
+                    if (nextScene === 'interior' || nextScene === 'exterior') {
+                      setPreviewScene(nextScene);
+                    }
+                  }}
+                  className="w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-2 font-semibold dark:border-[#4A3226] dark:bg-[#1B110C]"
+                >
+                  {GUEST_SCENE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.shortLabel}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {selectedGuest && (
               <>
-                <div className="grid grid-cols-2 gap-2 lg:col-span-3">
+                <div className="grid grid-cols-2 gap-2 lg:col-span-2">
                   <div>
                     <label className="block font-semibold">X 좌표 (%)</label>
                     <input
@@ -1000,7 +1096,7 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
                         );
                         updateSelectedGuestDraft({defaultX: c.x});
                       }}
-                      className="mt-1 w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2.5 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#1B110C]"
+                      className="mt-1 w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#1B110C]"
                     />
                   </div>
                   <div>
@@ -1018,12 +1114,12 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
                         );
                         updateSelectedGuestDraft({defaultY: c.y});
                       }}
-                      className="mt-1 w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2.5 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#1B110C]"
+                      className="mt-1 w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#1B110C]"
                     />
                   </div>
                 </div>
 
-                <div className="space-y-1.5 lg:col-span-3">
+                <div className="space-y-1.5 lg:col-span-2">
                   <div className="flex items-center justify-between font-semibold">
                     <span>크기 배율</span>
                     <span className="font-mono-tabular">{selectedGuest.scale.toFixed(2)}x</span>
@@ -1150,7 +1246,7 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <label className="block font-semibold">캐릭터 이름 *</label>
               <input
@@ -1181,6 +1277,31 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div>
+              <label className="block font-semibold">배치 공간</label>
+              <select
+                value={normalizeGuestScene(editingGuest.scene)}
+                onChange={(e) =>
+                  setEditingGuest({
+                    ...editingGuest,
+                    scene: e.target.value as GuestSceneType,
+                  })
+                }
+                className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
+              >
+                {GUEST_SCENE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              {normalizeGuestScene(editingGuest.scene) === 'both' && (
+                <p className="mt-1 text-[10px] text-[#713D16] dark:text-[#F5DFA4]">
+                  실내·실외에서 같은 X/Y 좌표와 배율을 공유합니다.
+                </p>
+              )}
             </div>
 
             <div>
@@ -1694,7 +1815,7 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
       {guestsDraft.length > 0 && (
         <div className="space-y-2.5 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3.5 text-xs dark:border-[#4A3226] dark:bg-[#1B110C]">
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
-            <div className="relative md:col-span-5">
+            <div className="relative md:col-span-4">
               <Search className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 opacity-60" />
               <input
                 type="text"
@@ -1715,21 +1836,37 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
               )}
             </div>
 
-            <div className="md:col-span-3">
+            <div className="md:col-span-2">
+              <select
+                value={guestSceneFilter}
+                onChange={(e) =>
+                  setGuestSceneFilter(e.target.value as 'all' | GuestSceneType)
+                }
+                aria-label="캐릭터 배치 공간 필터"
+                className="w-full rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2 py-1.5 font-semibold dark:border-[#4A3226] dark:bg-[#241711]"
+              >
+                <option value="all">공간 전체</option>
+                <option value="interior">실내만</option>
+                <option value="exterior">실외만</option>
+                <option value="both">실내·외 모두</option>
+              </select>
+            </div>
+
+            <div className="md:col-span-2">
               <select
                 value={guestVisibilityFilter}
                 onChange={(e) =>
                   setGuestVisibilityFilter(e.target.value as 'all' | 'visible' | 'hidden')
                 }
                 aria-label="캐릭터 공개 상태 필터"
-                className="w-full rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1.5 font-semibold dark:border-[#4A3226] dark:bg-[#241711]"
+                className="w-full rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2 py-1.5 font-semibold dark:border-[#4A3226] dark:bg-[#241711]"
               >
-                <option value="all">공개 상태 전체 ({guestsDraft.length}명)</option>
+                <option value="all">공개 전체 ({guestsDraft.length})</option>
                 <option value="visible">
-                  공개 중만 ({guestsDraft.filter((g) => g.isVisible).length}명)
+                  공개 ({guestsDraft.filter((g) => g.isVisible).length})
                 </option>
                 <option value="hidden">
-                  비공개만 ({guestsDraft.filter((g) => !g.isVisible).length}명)
+                  비공개 ({guestsDraft.filter((g) => !g.isVisible).length})
                 </option>
               </select>
             </div>
@@ -1795,6 +1932,7 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
               onClick={() => {
                 setGuestSearchQuery('');
                 setGuestVisibilityFilter('all');
+                setGuestSceneFilter('all');
               }}
               className="mt-2 rounded-xs border border-[#713D16] px-3 py-1 text-[11px] font-semibold text-[#713D16] dark:border-[#AC7D55] dark:text-[#F5DFA4]"
             >
@@ -1840,6 +1978,10 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
                       const slotMeta =
                         GUEST_TIME_SLOT_OPTIONS.find((opt) => opt.value === g.timeSlot) ??
                         GUEST_TIME_SLOT_OPTIONS[0];
+                      const normalizedScene = normalizeGuestScene(g.scene);
+                      const sceneMeta =
+                        GUEST_SCENE_OPTIONS.find((opt) => opt.value === normalizedScene) ??
+                        GUEST_SCENE_OPTIONS[0];
                       return (
                         <div
                           key={g.id}
@@ -1851,7 +1993,7 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
                         >
                           <button
                             type="button"
-                            onClick={() => setSelectedGuestId(g.id)}
+                            onClick={() => focusGuestOnStage(g)}
                             className="flex min-w-0 flex-1 items-center gap-3 text-left"
                           >
                             <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] dark:border-[#4A3226] dark:bg-[#1B110C]">
@@ -1881,6 +2023,17 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
                                     비공개
                                   </span>
                                 )}
+                                <span
+                                  className={`rounded-xs border px-1.5 py-0.5 text-[10px] font-semibold ${
+                                    normalizedScene === 'exterior'
+                                      ? 'border-[#3D6B8E]/70 bg-[#3D6B8E]/12 text-[#274B68] dark:border-[#7BB0D6]/60 dark:text-[#A8D1EE]'
+                                      : normalizedScene === 'both'
+                                        ? 'border-[#713D16]/70 bg-[#713D16]/12 text-[#713D16] dark:border-[#AC7D55]/70 dark:text-[#F5DFA4]'
+                                        : 'border-[#DCC3A3] dark:border-[#4A3226]'
+                                  }`}
+                                >
+                                  {sceneMeta.shortLabel}
+                                </span>
                                 <span className="rounded-xs border border-[#DCC3A3] px-1.5 py-0.5 text-[10px] dark:border-[#4A3226]">
                                   {slotMeta.shortLabel}
                                 </span>
