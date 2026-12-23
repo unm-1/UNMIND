@@ -867,7 +867,7 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
 
       {/* Bottom UI Decoration Dialogue Box & Time/Season Controls */}
       <div
-        className="relative mx-auto w-full max-w-[1220px] overflow-hidden rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-3 sm:px-4 sm:py-3 dark:border-[#4A3226] dark:bg-[#241711]"
+        className="relative z-30 mx-auto w-full max-w-[1220px] rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-3 sm:px-4 sm:py-3 dark:border-[#4A3226] dark:bg-[#241711]"
         style={
           dialogueFrameSrc
             ? {
