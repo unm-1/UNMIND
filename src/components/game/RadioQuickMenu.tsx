@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {ChevronDown, ChevronUp, Pause, Play, X} from 'lucide-react';
+import {ChevronDown, ChevronUp, FileText, Pause, Play, X} from 'lucide-react';
 import type {RadioTrack, WorkItem} from '../../types/cafe';
 
 interface RadioQuickMenuProps {
@@ -10,6 +10,7 @@ interface RadioQuickMenuProps {
   variant?: 'bar' | 'hud';
   onToggleRadio: () => void;
   onSelectTrack: (trackId: string) => void;
+  onOpenRadioModal?: () => void;
 }
 
 /**
@@ -24,6 +25,7 @@ export const RadioQuickMenu: React.FC<RadioQuickMenuProps> = ({
   variant = 'bar',
   onToggleRadio,
   onSelectTrack,
+  onOpenRadioModal,
 }) => {
   const [open, setOpen] = useState(false);
   const [alignLeft, setAlignLeft] = useState(false);
@@ -222,6 +224,22 @@ export const RadioQuickMenu: React.FC<RadioQuickMenuProps> = ({
               })}
             </div>
           )}
+
+            {onOpenRadioModal && (
+              <div className="shrink-0 border-t border-[#DCC3A3] bg-[#F3E6D0] p-2 dark:border-[#4A3226] dark:bg-[#1B110C]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    onOpenRadioModal();
+                  }}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xs bg-[#713D16] px-3 py-2 text-xs font-semibold text-[#F8EEDD] transition-colors hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C] dark:hover:bg-[#BE8F67]"
+                >
+                  <FileText className="h-3.5 w-3.5 shrink-0" />
+                  <span>가사 · 전체 OST 보기</span>
+                </button>
+              </div>
+            )}
           </div>
         </>
       )}

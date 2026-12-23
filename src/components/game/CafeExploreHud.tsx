@@ -126,6 +126,7 @@ export const CafeExploreHud: React.FC<CafeExploreHudProps> = ({
   radioTracks = [],
   works = [],
   quickMenuItems,
+  navMenuItems,
   onZoomIn,
   onZoomOut,
   onResetView,
@@ -324,6 +325,11 @@ export const CafeExploreHud: React.FC<CafeExploreHudProps> = ({
               variant="hud"
               onToggleRadio={onToggleRadio}
               onSelectTrack={(trackId) => onSelectTrack?.(trackId)}
+              onOpenRadioModal={
+                !navMenuItems || navMenuItems.some((m) => m.id === 'radio' && m.visible !== false)
+                  ? () => onOpenModal('radio')
+                  : undefined
+              }
             />
 
             {/* Quick Menu Drawer Toggle */}

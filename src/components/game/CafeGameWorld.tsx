@@ -1012,6 +1012,11 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               variant="bar"
               onToggleRadio={onToggleRadio}
               onSelectTrack={(trackId) => onSelectTrack?.(trackId)}
+              onOpenRadioModal={
+                !navMenuItems || navMenuItems.some((m) => m.id === 'radio' && m.visible !== false)
+                  ? () => onOpenModal('radio')
+                  : undefined
+              }
             />
 
             {/* Primary Platform (CRACK) & External Shortcut Links */}
