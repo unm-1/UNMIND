@@ -215,8 +215,28 @@
 .animate-window-glow {
   animation: window-glow-pulse 4s ease-in-out infinite;
 }
+@keyframes dialogue-ticker-scroll {
+  0%,
+  12% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
 .animate-firefly {
   animation: firefly-float 3.6s ease-in-out infinite;
+}
+.animate-dialogue-ticker {
+  animation: dialogue-ticker-scroll 14s linear infinite;
+}
+.animate-dialogue-ticker-slow {
+  animation: dialogue-ticker-scroll 20s linear infinite;
+}
+.animate-dialogue-ticker:hover,
+.animate-dialogue-ticker-slow:hover {
+  animation-play-state: paused;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -230,7 +250,9 @@
   .animate-season-a,
   .animate-season-b,
   .animate-window-glow,
-  .animate-firefly {
+  .animate-firefly,
+  .animate-dialogue-ticker,
+  .animate-dialogue-ticker-slow {
     animation: none !important;
   }
 }

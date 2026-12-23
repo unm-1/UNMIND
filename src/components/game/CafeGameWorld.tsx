@@ -64,6 +64,59 @@ import {UiDecorationLayer} from './layers/UiDecorationLayer';
 
 export type CafeScene = 'exterior' | 'interior';
 
+const DialogueTicker: React.FC<{text: string}> = ({text}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const measureRef = useRef<HTMLSpanElement | null>(null);
+  const [shouldScroll, setShouldScroll] = useState(false);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    const measure = measureRef.current;
+    if (!container || !measure) return;
+
+    const checkOverflow = () => {
+      setShouldScroll(measure.scrollWidth > container.clientWidth + 2);
+    };
+
+    checkOverflow();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(checkOverflow);
+    observer.observe(container);
+    observer.observe(measure);
+    return () => observer.disconnect();
+  }, [text]);
+
+  const speedClass =
+    text.length > 55 ? 'animate-dialogue-ticker-slow' : 'animate-dialogue-ticker';
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative mt-0.5 flex h-5 items-center overflow-hidden text-xs font-medium text-[#302019] sm:h-6 sm:text-sm dark:text-[#F8EEDD]"
+    >
+      {/* Hidden single-line width probe for overflow detection */}
+      <span
+        ref={measureRef}
+        aria-hidden="true"
+        className="pointer-events-none invisible absolute left-0 top-0 whitespace-nowrap"
+      >
+        {text}
+      </span>
+
+      {shouldScroll ? (
+        <div key={text} className={`flex w-max items-center ${speedClass}`}>
+          <span className="shrink-0 whitespace-nowrap pr-12">{text}</span>
+          <span aria-hidden="true" className="shrink-0 whitespace-nowrap pr-12">
+            {text}
+          </span>
+        </div>
+      ) : (
+        <span className="truncate whitespace-nowrap">{text}</span>
+      )}
+    </div>
+  );
+};
+
 const SEASON_BUTTONS: Array<{id: SeasonType; label: string}> = [
   {id: 'spring', label: '봄'},
   {id: 'summer', label: '여름'},
@@ -908,9 +961,7 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
                 <span aria-hidden="true">·</span>
                 <span className="truncate font-pixel">{brand.slogan}</span>
               </div>
-              <p className="mt-0.5 text-xs font-medium leading-snug text-[#302019] sm:text-sm dark:text-[#F8EEDD]">
-                {activeDialogue}
-              </p>
+              <DialogueTicker text={activeDialogue} />
             </div>
           </div>
 
