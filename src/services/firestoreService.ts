@@ -3275,6 +3275,38 @@ export const firestoreService = {
     }
   },
 
+  async reorderRadioTracks(
+    orderedTracks: RadioTrack[],
+    auditLabel = 'OST 재생 순서 변경'
+  ): Promise<void> {
+    if (orderedTracks.length === 0) return;
+    try {
+      const batch = writeBatch(db);
+      let changedCount = 0;
+      orderedTracks.forEach((track, idx) => {
+        const nextOrder = idx + 1;
+        if (track.sortOrder === nextOrder) return;
+        const id = track.id.replace(/[^a-zA-Z0-9_-]/g, '');
+        if (!id) return;
+        batch.update(doc(db, 'radio_tracks', id), {
+          sortOrder: nextOrder,
+          updatedAt: serverTimestamp(),
+        });
+        changedCount += 1;
+      });
+      if (changedCount === 0) return;
+      await batch.commit();
+      invalidatePublicCache();
+      await this.appendAuditLog(
+        'REORDER_TRACKS',
+        'radio_tracks',
+        `${auditLabel} (${changedCount}곡)`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'radio_tracks');
+    }
+  },
+
   async deleteRadioTrack(id: string, title: string): Promise<void> {
     try {
       await deleteDoc(doc(db, 'radio_tracks', id));

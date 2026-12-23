@@ -82,6 +82,14 @@ export const AdminRadioSection: React.FC<AdminRadioSectionProps> = ({
   );
 
   const startNewTrack = () => {
+    const maxSort =
+      sorted.length > 0
+        ? Math.max(
+            ...sorted.map((item, idx) =>
+              typeof item.sortOrder === 'number' ? item.sortOrder : idx + 1
+            )
+          )
+        : 0;
     setIsNew(true);
     setEditing({
       id: makeSafeDocId('ost'),
@@ -97,7 +105,7 @@ export const AdminRadioSection: React.FC<AdminRadioSectionProps> = ({
       koreanLyrics: '',
       lyrics: [],
       isPublic: true,
-      sortOrder: tracks.length + 1,
+      sortOrder: maxSort + 1,
     });
     setSyncedText('');
     onDirtyChange(true);
@@ -129,19 +137,24 @@ export const AdminRadioSection: React.FC<AdminRadioSectionProps> = ({
   };
 
   const handleMove = async (index: number, delta: -1 | 1) => {
+    if (saving) return;
     const targetIdx = index + delta;
     if (targetIdx < 0 || targetIdx >= sorted.length) return;
-    const curr = sorted[index];
-    const other = sorted[targetIdx];
-    const aOrder = curr.sortOrder ?? index + 1;
-    const bOrder = other.sortOrder ?? targetIdx + 1;
+    const reordered = [...sorted];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(targetIdx, 0, moved);
+    setSaving(true);
     try {
-      await firestoreService.saveRadioTrack({...curr, sortOrder: bOrder}, false);
-      await firestoreService.saveRadioTrack({...other, sortOrder: aOrder}, false);
+      await firestoreService.reorderRadioTracks(
+        reordered,
+        `트랙 ${delta < 0 ? '위로' : '아래로'} 이동: ${moved.title}`
+      );
       await onReload();
-      onToast('info', '재생 순서를 변경했습니다.');
+      onToast('success', `"${moved.title}" 재생 순서를 변경했습니다.`);
     } catch (err) {
       onToast('error', `순서 변경 실패: ${formatSafeErrorMessage(err)}`);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -369,7 +382,7 @@ export const AdminRadioSection: React.FC<AdminRadioSectionProps> = ({
               </div>
               <div className="min-w-0">
                 <p className="font-mono-tabular text-[11px] text-[#713D16] dark:text-[#AC7D55]">
-                  {trk.trackNo} · {trk.project} · {trk.artist || trk.character}
+                  #{idx + 1} · {trk.trackNo} · {trk.project} · {trk.artist || trk.character}
                   {trk.isPublic === false ? ' · [비공개]' : ''}
                 </p>
                 <p className="truncate text-sm font-bold text-[#302019] dark:text-[#F8EEDD]">
@@ -384,17 +397,21 @@ export const AdminRadioSection: React.FC<AdminRadioSectionProps> = ({
               </span>
               <button
                 type="button"
+                disabled={saving || idx === 0}
                 onClick={() => handleMove(idx, -1)}
-                className="rounded-xs border border-[#DCC3A3] p-1.5 dark:border-[#4A3226]"
+                className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
                 title="위로"
+                aria-label={`${trk.title} 위로 이동`}
               >
                 <ArrowUp className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
+                disabled={saving || idx === sorted.length - 1}
                 onClick={() => handleMove(idx, 1)}
-                className="rounded-xs border border-[#DCC3A3] p-1.5 dark:border-[#4A3226]"
+                className="rounded-xs border border-[#DCC3A3] p-1.5 disabled:opacity-35 dark:border-[#4A3226]"
                 title="아래로"
+                aria-label={`${trk.title} 아래로 이동`}
               >
                 <ArrowDown className="h-3.5 w-3.5" />
               </button>
