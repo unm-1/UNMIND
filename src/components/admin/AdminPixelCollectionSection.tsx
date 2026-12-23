@@ -37,6 +37,7 @@ import type {
   DecorSceneType,
   DecorSeasonSlot,
   GuestTimeSlot,
+  MenuZoneLabelAnchor,
   MenuZoneOverride,
   PixelCollectionCategory,
   PixelCollectionItem,
@@ -54,8 +55,10 @@ import {
   DEFAULT_FURNITURE_DEFINITIONS,
   DEFAULT_INTERIOR_ZONES,
   DEFAULT_SPATIAL_LAYOUT,
+  getDefaultZoneLabelAnchor,
   resolveFurnitureLayouts,
   resolveMenuZoneLayouts,
+  resolveZoneLabelCoords,
   sanitizeSpatialLayout,
 } from '../../utils/cafeLayout';
 import {
@@ -498,13 +501,15 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
     startY: number;
   } | null>(null);
   const spatialDragMetaRef = useRef<{
-    kind: 'furniture' | 'zone';
+    kind: 'furniture' | 'zone' | 'zone-resize' | 'zone-label';
     id: string;
     pointerId: number;
     startClientX: number;
     startClientY: number;
     startX: number;
     startY: number;
+    startW?: number;
+    startH?: number;
   } | null>(null);
 
   useEffect(() => {
@@ -584,6 +589,64 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
               },
             };
           });
+        } else if (spMeta.kind === 'zone-resize') {
+          const nextW =
+            Math.round(Math.max(2, Math.min(60, (spMeta.startW ?? 10) + dxPct)) * 10) / 10;
+          const nextH =
+            Math.round(Math.max(3, Math.min(60, (spMeta.startH ?? 10) + dyPct)) * 10) / 10;
+          setSpatialDraft((prev) => {
+            const resolved = resolveMenuZoneLayouts(spatialScene, prev).find(
+              (z) => z.id === spMeta.id
+            );
+            if (!resolved) return prev;
+            const currentOv: MenuZoneOverride = {
+              id: resolved.id,
+              leftPct: resolved.leftPct,
+              topPct: resolved.topPct,
+              widthPct: nextW,
+              heightPct: nextH,
+              isVisible: resolved.isVisible,
+              labelAnchor: resolved.labelAnchor,
+              labelOffsetX: resolved.labelOffsetX,
+              labelOffsetY: resolved.labelOffsetY,
+              showLabel: resolved.showLabel,
+            };
+            return {
+              ...prev,
+              zoneOverrides: {
+                ...prev.zoneOverrides,
+                [spMeta.id]: currentOv,
+              },
+            };
+          });
+        } else if (spMeta.kind === 'zone-label') {
+          const nextOffX = Math.round(Math.max(-80, Math.min(80, spMeta.startX + dxPct)) * 10) / 10;
+          const nextOffY = Math.round(Math.max(-80, Math.min(80, spMeta.startY + dyPct)) * 10) / 10;
+          setSpatialDraft((prev) => {
+            const resolved = resolveMenuZoneLayouts(spatialScene, prev).find(
+              (z) => z.id === spMeta.id
+            );
+            if (!resolved) return prev;
+            const currentOv: MenuZoneOverride = {
+              id: resolved.id,
+              leftPct: resolved.leftPct,
+              topPct: resolved.topPct,
+              widthPct: resolved.widthPct,
+              heightPct: resolved.heightPct,
+              isVisible: resolved.isVisible,
+              labelAnchor: resolved.labelAnchor,
+              labelOffsetX: nextOffX,
+              labelOffsetY: nextOffY,
+              showLabel: resolved.showLabel,
+            };
+            return {
+              ...prev,
+              zoneOverrides: {
+                ...prev.zoneOverrides,
+                [spMeta.id]: currentOv,
+              },
+            };
+          });
         } else {
           setSpatialDraft((prev) => {
             const resolved = resolveMenuZoneLayouts(spatialScene, prev).find(
@@ -597,6 +660,10 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
               widthPct: resolved.widthPct,
               heightPct: resolved.heightPct,
               isVisible: resolved.isVisible,
+              labelAnchor: resolved.labelAnchor,
+              labelOffsetX: resolved.labelOffsetX,
+              labelOffsetY: resolved.labelOffsetY,
+              showLabel: resolved.showLabel,
             };
             return {
               ...prev,
@@ -1074,6 +1141,12 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
         widthPct: patch.widthPct ?? current.widthPct,
         heightPct: patch.heightPct ?? current.heightPct,
         isVisible: patch.isVisible !== undefined ? patch.isVisible : current.isVisible,
+        labelAnchor: patch.labelAnchor ?? current.labelAnchor,
+        labelOffsetX:
+          patch.labelOffsetX !== undefined ? patch.labelOffsetX : current.labelOffsetX,
+        labelOffsetY:
+          patch.labelOffsetY !== undefined ? patch.labelOffsetY : current.labelOffsetY,
+        showLabel: patch.showLabel !== undefined ? patch.showLabel : current.showLabel,
       };
       return {
         ...prev,
@@ -2955,52 +3028,125 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
                   );
                 })}
 
-              {/* Menu Hitbox Zone Drag Handles */}
+              {/* Menu Hitbox Zone Drag Handles + Live Floating Sign Badge Handles */}
               {spatialEditTarget === 'zone' &&
                 resolvedSpatialZones.map((zone) => {
                   const isSelected = zone.id === selectedZoneId;
+                  const isMenuBoard = zone.id === 'zone-menu' || zone.id === 'zone-ext-menu';
                   const isDragging = draggingSpatialId === zone.id;
+                  const isDraggingLabel = draggingSpatialId === `label:${zone.id}`;
+                  const labelPos = resolveZoneLabelCoords(zone);
                   return (
-                    <button
-                      key={`zone-handle-${zone.id}`}
-                      type="button"
-                      onPointerDown={(e) => {
-                        if (e.button !== 0 && e.pointerType === 'mouse') return;
-                        e.stopPropagation();
-                        setSelectedZoneId(zone.id);
-                        setDraggingSpatialId(zone.id);
-                        spatialDragMetaRef.current = {
-                          kind: 'zone',
-                          id: zone.id,
-                          pointerId: e.pointerId,
-                          startClientX: e.clientX,
-                          startClientY: e.clientY,
-                          startX: zone.leftPct,
-                          startY: zone.topPct,
-                        };
-                      }}
-                      style={{
-                        left: `${zone.leftPct}%`,
-                        top: `${zone.topPct}%`,
-                        width: `${zone.widthPct}%`,
-                        height: `${zone.heightPct}%`,
-                        zIndex: isSelected ? 60 : 45,
-                      }}
-                      className={`absolute flex flex-col items-start justify-start overflow-hidden rounded-xs border-2 border-dashed p-1 text-left touch-none focus:outline-none ${
-                        isDragging ? 'cursor-grabbing' : 'cursor-grab'
-                      } ${
-                        isSelected
-                          ? 'border-[#F5DFA4] bg-[#F5DFA4]/25'
-                          : zone.isVisible
-                            ? 'border-[#D97706]/80 bg-[#D97706]/10 hover:bg-[#D97706]/20'
-                            : 'border-[#8C2B22]/70 bg-[#8C2B22]/15 opacity-60'
-                      }`}
-                    >
-                      <span className="rounded-xs bg-[#1A100C]/90 px-1 py-0.5 font-pixel text-[9px] font-bold text-[#F5DFA4]">
-                        {zone.label}
-                        {!zone.isVisible ? ' (OFF)' : ''}
-                      </span>
-                    </button>
+                    <React.Fragment key={`zone-handle-${zone.id}`}>
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onPointerDown={(e) => {
+                          if (e.button !== 0 && e.pointerType === 'mouse') return;
+                          e.stopPropagation();
+                          setSelectedZoneId(zone.id);
+                          setDraggingSpatialId(zone.id);
+                          spatialDragMetaRef.current = {
+                            kind: 'zone',
+                            id: zone.id,
+                            pointerId: e.pointerId,
+                            startClientX: e.clientX,
+                            startClientY: e.clientY,
+                            startX: zone.leftPct,
+                            startY: zone.topPct,
+                          };
+                        }}
+                        style={{
+                          left: `${zone.leftPct}%`,
+                          top: `${zone.topPct}%`,
+                          width: `${zone.widthPct}%`,
+                          height: `${zone.heightPct}%`,
+                          zIndex: isSelected ? 55 : 42,
+                        }}
+                        className={`absolute flex flex-col items-start justify-start rounded-xs border-2 border-dashed p-1 text-left touch-none focus:outline-none ${
+                          isDragging ? 'cursor-grabbing' : 'cursor-grab'
+                        } ${
+                          isSelected
+                            ? 'border-[#F5DFA4] bg-[#F5DFA4]/25'
+                            : zone.isVisible
+                              ? 'border-[#D97706]/80 bg-[#D97706]/10 hover:bg-[#D97706]/20'
+                              : 'border-[#8C2B22]/70 bg-[#8C2B22]/15 opacity-60'
+                        }`}
+                        aria-label={`${zone.label} 클릭 영역 드래그 이동`}
+                      >
+                        <span className="pointer-events-none rounded-xs bg-[#1A100C]/85 px-1 py-0.5 font-mono-tabular text-[8px] font-bold text-[#DCC3A3]">
+                          영역{!zone.isVisible ? ' OFF' : ''}
+                        </span>
+                        {isSelected && (
+                          <div
+                            role="slider"
+                            aria-label={`${zone.label} 클릭 영역 크기 조절 핸들`}
+                            aria-valuemin={2}
+                            aria-valuemax={60}
+                            aria-valuenow={zone.widthPct}
+                            onPointerDown={(e) => {
+                              if (e.button !== 0 && e.pointerType === 'mouse') return;
+                              e.stopPropagation();
+                              setSelectedZoneId(zone.id);
+                              setDraggingSpatialId(`resize:${zone.id}`);
+                              spatialDragMetaRef.current = {
+                                kind: 'zone-resize',
+                                id: zone.id,
+                                pointerId: e.pointerId,
+                                startClientX: e.clientX,
+                                startClientY: e.clientY,
+                                startX: zone.leftPct,
+                                startY: zone.topPct,
+                                startW: zone.widthPct,
+                                startH: zone.heightPct,
+                              };
+                            }}
+                            className="absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-xs border border-[#1A100C] bg-[#F5DFA4] shadow"
+                            title="드래그하여 클릭 영역 크기 조절"
+                          />
+                        )}
+                      </div>
+
+                      {/* Real-position Draggable Floating Sign / Menu Board Badge */}
+                      {zone.showLabel !== false && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => {
+                            if (e.button !== 0 && e.pointerType === 'mouse') return;
+                            e.stopPropagation();
+                            setSelectedZoneId(zone.id);
+                            setDraggingSpatialId(`label:${zone.id}`);
+                            spatialDragMetaRef.current = {
+                              kind: 'zone-label',
+                              id: zone.id,
+                              pointerId: e.pointerId,
+                              startClientX: e.clientX,
+                              startClientY: e.clientY,
+                              startX: zone.labelOffsetX,
+                              startY: zone.labelOffsetY,
+                            };
+                          }}
+                          style={{
+                            left: `${labelPos.xPct}%`,
+                            top: `${labelPos.yPct}%`,
+                            transform: labelPos.transform,
+                            zIndex: isSelected ? 65 : isMenuBoard ? 58 : 50,
+                          }}
+                          className={`absolute inline-flex w-max whitespace-nowrap rounded-xs font-pixel leading-none tracking-wide shadow-md touch-none focus:outline-none ${
+                            isDraggingLabel ? 'cursor-grabbing' : 'cursor-move'
+                          } ${
+                            isMenuBoard
+                              ? 'border-2 border-[#D4AA56] bg-[#24160F]/96 px-2.5 py-1 text-[10px] font-bold text-[#F5DFA4]'
+                              : 'border border-[#AC7D55] bg-[#2B1B14]/94 px-2 py-0.5 text-[9px] font-semibold text-[#F8EEDD]'
+                          } ${
+                            isSelected ? 'ring-2 ring-[#F5DFA4] ring-offset-1 ring-offset-[#1A100C]' : ''
+                          } ${!zone.isVisible ? 'opacity-50' : ''}`}
+                          title="드래그하여 메뉴판·간판 이름표 위치 이동"
+                        >
+                          {zone.label}
+                        </button>
+                      )}
+                    </React.Fragment>
                   );
                 })}
               </div>
@@ -3230,99 +3376,230 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
                       <button
                         type="button"
                         onClick={() => resetSingleZone(selectedZone.id)}
-                        className="rounded-xs border border-[#DCC3A3] px-2 py-1 text-[10px] font-semibold dark:border-[#4A3226]"
+                        className="shrink-0 rounded-xs border border-[#DCC3A3] px-2 py-1 text-[10px] font-semibold dark:border-[#4A3226]"
                       >
-                        연동 자동 위치 복원
+                        전체 기본값 복원
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block font-semibold">Left X (%)</label>
-                        <input
-                          type="number"
-                          step={0.5}
-                          min={0}
-                          max={96}
-                          value={selectedZone.leftPct}
-                          onChange={(e) =>
-                            updateZoneOverride(selectedZone.id, {
-                              leftPct: Number(e.target.value) || 0,
-                            })
-                          }
-                          className="mt-1 w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#1B110C]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-semibold">Top Y (%)</label>
-                        <input
-                          type="number"
-                          step={0.5}
-                          min={0}
-                          max={96}
-                          value={selectedZone.topPct}
-                          onChange={(e) =>
-                            updateZoneOverride(selectedZone.id, {
-                              topPct: Number(e.target.value) || 0,
-                            })
-                          }
-                          className="mt-1 w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#1B110C]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-semibold">Width (%)</label>
-                        <input
-                          type="number"
-                          step={0.5}
-                          min={2}
-                          max={60}
-                          value={selectedZone.widthPct}
-                          onChange={(e) =>
-                            updateZoneOverride(selectedZone.id, {
-                              widthPct: Number(e.target.value) || 4,
-                            })
-                          }
-                          className="mt-1 w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#1B110C]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-semibold">Height (%)</label>
-                        <input
-                          type="number"
-                          step={0.5}
-                          min={3}
-                          max={60}
-                          value={selectedZone.heightPct}
-                          onChange={(e) =>
-                            updateZoneOverride(selectedZone.id, {
-                              heightPct: Number(e.target.value) || 6,
-                            })
-                          }
-                          className="mt-1 w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#1B110C]"
-                        />
+                    <p className="rounded-xs border border-[#DCC3A3]/70 bg-[#F3E6D0]/70 px-2.5 py-1.5 text-[10px] leading-relaxed text-[#5C3A21] dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3]">
+                      점선 박스를 드래그하면 클릭 영역이, 우측 하단 노란 핸들로 크기가, 이름표(간판)를 드래그하면 메뉴판 표시 위치가 따로 조절됩니다.
+                    </p>
+
+                    <div className="space-y-2">
+                      <span className="block text-[11px] font-bold text-[#713D16] dark:text-[#AC7D55]">
+                        1. 클릭 영역 위치 · 크기 (%)
+                      </span>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block font-semibold">Left X (%)</label>
+                          <input
+                            type="number"
+                            step={0.5}
+                            min={0}
+                            max={96}
+                            value={selectedZone.leftPct}
+                            onChange={(e) =>
+                              updateZoneOverride(selectedZone.id, {
+                                leftPct: Math.max(0, Math.min(96, Number(e.target.value) || 0)),
+                              })
+                            }
+                            className="mt-1 w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#1B110C]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold">Top Y (%)</label>
+                          <input
+                            type="number"
+                            step={0.5}
+                            min={0}
+                            max={96}
+                            value={selectedZone.topPct}
+                            onChange={(e) =>
+                              updateZoneOverride(selectedZone.id, {
+                                topPct: Math.max(0, Math.min(96, Number(e.target.value) || 0)),
+                              })
+                            }
+                            className="mt-1 w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#1B110C]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold">Width (%)</label>
+                          <input
+                            type="number"
+                            step={0.5}
+                            min={2}
+                            max={60}
+                            value={selectedZone.widthPct}
+                            onChange={(e) =>
+                              updateZoneOverride(selectedZone.id, {
+                                widthPct: Math.max(2, Math.min(60, Number(e.target.value) || 4)),
+                              })
+                            }
+                            className="mt-1 w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#1B110C]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold">Height (%)</label>
+                          <input
+                            type="number"
+                            step={0.5}
+                            min={3}
+                            max={60}
+                            value={selectedZone.heightPct}
+                            onChange={(e) =>
+                              updateZoneOverride(selectedZone.id, {
+                                heightPct: Math.max(3, Math.min(60, Number(e.target.value) || 6)),
+                              })
+                            }
+                            className="mt-1 w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#1B110C]"
+                          />
+                        </div>
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateZoneOverride(selectedZone.id, {
-                          isVisible: !selectedZone.isVisible,
-                        })
-                      }
-                      className={`inline-flex items-center gap-1 rounded-xs border px-2.5 py-1.5 font-semibold ${
-                        selectedZone.isVisible
-                          ? 'border-[#566B50] bg-[#566B50] text-[#F8EEDD]'
-                          : 'border-[#8C2B22]/60 bg-[#F8EEDD] text-[#8C2B22] dark:bg-[#1B110C] dark:text-[#F4ACA4]'
-                      }`}
-                    >
-                      {selectedZone.isVisible ? (
-                        <Eye className="h-3.5 w-3.5" />
-                      ) : (
-                        <EyeOff className="h-3.5 w-3.5" />
-                      )}
-                      <span>{selectedZone.isVisible ? '클릭 영역 ON' : '클릭 영역 OFF'}</span>
-                    </button>
+                    <div className="space-y-2 border-t border-[#DCC3A3] pt-2.5 dark:border-[#4A3226]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-[#713D16] dark:text-[#AC7D55]">
+                          2. 메뉴판 · 간판 이름표 위치
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateZoneOverride(selectedZone.id, {
+                              labelAnchor: getDefaultZoneLabelAnchor(selectedZone.id),
+                              labelOffsetX: 0,
+                              labelOffsetY: 0,
+                              showLabel: true,
+                            })
+                          }
+                          className="rounded-xs border border-[#DCC3A3] px-2 py-0.5 text-[10px] font-semibold dark:border-[#4A3226]"
+                        >
+                          이름표 초기화
+                        </button>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-[10px] font-semibold opacity-80">
+                          기준 방향
+                        </label>
+                        <div className="grid grid-cols-5 gap-1">
+                          {(
+                            [
+                              {id: 'top', label: '위'},
+                              {id: 'bottom', label: '아래'},
+                              {id: 'left', label: '왼쪽'},
+                              {id: 'right', label: '오른쪽'},
+                              {id: 'center', label: '가운데'},
+                            ] as Array<{id: MenuZoneLabelAnchor; label: string}>
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() =>
+                                updateZoneOverride(selectedZone.id, {
+                                  labelAnchor: opt.id,
+                                  labelOffsetX: 0,
+                                  labelOffsetY: 0,
+                                })
+                              }
+                              className={`rounded-xs border px-1 py-1 text-[10px] font-bold transition-colors ${
+                                selectedZone.labelAnchor === opt.id
+                                  ? 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                                  : 'border-[#DCC3A3] bg-[#F8EEDD] dark:border-[#4A3226] dark:bg-[#1B110C]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block font-semibold">이름표 X 오프셋 (%)</label>
+                          <input
+                            type="number"
+                            step={0.5}
+                            min={-80}
+                            max={80}
+                            value={selectedZone.labelOffsetX}
+                            onChange={(e) =>
+                              updateZoneOverride(selectedZone.id, {
+                                labelOffsetX: Math.max(
+                                  -80,
+                                  Math.min(80, Number(e.target.value) || 0)
+                                ),
+                              })
+                            }
+                            className="mt-1 w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#1B110C]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold">이름표 Y 오프셋 (%)</label>
+                          <input
+                            type="number"
+                            step={0.5}
+                            min={-80}
+                            max={80}
+                            value={selectedZone.labelOffsetY}
+                            onChange={(e) =>
+                              updateZoneOverride(selectedZone.id, {
+                                labelOffsetY: Math.max(
+                                  -80,
+                                  Math.min(80, Number(e.target.value) || 0)
+                                ),
+                              })
+                            }
+                            className="mt-1 w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-1.5 font-mono-tabular dark:border-[#4A3226] dark:bg-[#1B110C]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateZoneOverride(selectedZone.id, {
+                            isVisible: !selectedZone.isVisible,
+                          })
+                        }
+                        className={`inline-flex items-center gap-1 rounded-xs border px-2.5 py-1.5 font-semibold ${
+                          selectedZone.isVisible
+                            ? 'border-[#566B50] bg-[#566B50] text-[#F8EEDD]'
+                            : 'border-[#8C2B22]/60 bg-[#F8EEDD] text-[#8C2B22] dark:bg-[#1B110C] dark:text-[#F4ACA4]'
+                        }`}
+                      >
+                        {selectedZone.isVisible ? (
+                          <Eye className="h-3.5 w-3.5" />
+                        ) : (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        )}
+                        <span>{selectedZone.isVisible ? '클릭 영역 ON' : '클릭 영역 OFF'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateZoneOverride(selectedZone.id, {
+                            showLabel: selectedZone.showLabel === false,
+                          })
+                        }
+                        className={`inline-flex items-center gap-1 rounded-xs border px-2.5 py-1.5 font-semibold ${
+                          selectedZone.showLabel !== false
+                            ? 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                            : 'border-[#8C2B22]/60 bg-[#F8EEDD] text-[#8C2B22] dark:bg-[#1B110C] dark:text-[#F4ACA4]'
+                        }`}
+                      >
+                        {selectedZone.showLabel !== false ? (
+                          <Eye className="h-3.5 w-3.5" />
+                        ) : (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        )}
+                        <span>{selectedZone.showLabel !== false ? '이름표 ON' : '이름표 OFF'}</span>
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -3334,6 +3611,11 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
                   <div className="grid max-h-64 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2">
                     {resolvedSpatialZones.map((zone) => {
                       const hasManualOverride = Boolean(spatialDraft.zoneOverrides[zone.id]);
+                      const hasCustomLabel =
+                        zone.labelAnchor !== getDefaultZoneLabelAnchor(zone.id) ||
+                        zone.labelOffsetX !== 0 ||
+                        zone.labelOffsetY !== 0 ||
+                        zone.showLabel === false;
                       return (
                         <div
                           key={zone.id}
@@ -3353,7 +3635,8 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
                               {hasManualOverride ? ' · 수동' : ''}
                             </p>
                             <p className="font-mono-tabular text-[10px] opacity-70">
-                              ({zone.leftPct}%, {zone.topPct}%) · {zone.widthPct}×{zone.heightPct}%
+                              영역 ({zone.leftPct}%, {zone.topPct}%) · {zone.widthPct}×{zone.heightPct}%
+                              {hasCustomLabel ? ' · 이름표 조정됨' : ''}
                             </p>
                           </button>
                           <button

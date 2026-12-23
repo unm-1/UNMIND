@@ -2,6 +2,7 @@ import type {
   BuiltInFurnitureOverride,
   CafeSpatialLayoutConfig,
   DecorSceneType,
+  MenuZoneLabelAnchor,
   MenuZoneOverride,
   PageId,
 } from '../types/cafe';
@@ -562,6 +563,85 @@ function clampNumber(val: unknown, min: number, max: number, fallback: number): 
   return Math.round(Math.max(min, Math.min(max, num)) * 10) / 10;
 }
 
+const VALID_LABEL_ANCHORS: ReadonlySet<MenuZoneLabelAnchor> = new Set([
+  'top',
+  'bottom',
+  'left',
+  'right',
+  'center',
+]);
+
+export function getDefaultZoneLabelAnchor(zoneId: string): MenuZoneLabelAnchor {
+  if (zoneId === 'zone-ext-door') return 'center';
+  if (zoneId === 'zone-ext-menu' || zoneId === 'zone-letter' || zoneId === 'zone-receipt') {
+    return 'bottom';
+  }
+  return 'top';
+}
+
+export interface ResolvedMenuZoneLayout extends DefaultMenuZoneDefinition {
+  isVisible: boolean;
+  labelAnchor: MenuZoneLabelAnchor;
+  labelOffsetX: number;
+  labelOffsetY: number;
+  showLabel: boolean;
+}
+
+export function resolveZoneLabelCoords(zone: {
+  id: string;
+  leftPct: number;
+  topPct: number;
+  widthPct: number;
+  heightPct: number;
+  labelAnchor?: MenuZoneLabelAnchor;
+  labelOffsetX?: number;
+  labelOffsetY?: number;
+}): {xPct: number; yPct: number; transform: string} {
+  const anchor = zone.labelAnchor ?? getDefaultZoneLabelAnchor(zone.id);
+  const offsetX = Number.isFinite(zone.labelOffsetX) ? (zone.labelOffsetX as number) : 0;
+  const offsetY = Number.isFinite(zone.labelOffsetY) ? (zone.labelOffsetY as number) : 0;
+
+  let baseX = zone.leftPct + zone.widthPct / 2;
+  let baseY = zone.topPct;
+  let transform = 'translate(-50%, calc(-100% - 10px))';
+
+  switch (anchor) {
+    case 'bottom':
+      baseX = zone.leftPct + zone.widthPct / 2;
+      baseY = zone.topPct + zone.heightPct;
+      transform =
+        zone.id === 'zone-ext-menu' ? 'translate(-50%, calc(-100% - 6px))' : 'translate(-50%, 5px)';
+      break;
+    case 'left':
+      baseX = zone.leftPct;
+      baseY = zone.topPct + zone.heightPct / 2;
+      transform = 'translate(calc(-100% - 8px), -50%)';
+      break;
+    case 'right':
+      baseX = zone.leftPct + zone.widthPct;
+      baseY = zone.topPct + zone.heightPct / 2;
+      transform = 'translate(8px, -50%)';
+      break;
+    case 'center':
+      baseX = zone.leftPct + zone.widthPct / 2;
+      baseY = zone.topPct + zone.heightPct / 2;
+      transform = 'translate(-50%, -50%)';
+      break;
+    case 'top':
+    default:
+      baseX = zone.leftPct + zone.widthPct / 2;
+      baseY = zone.topPct;
+      transform = 'translate(-50%, calc(-100% - 10px))';
+      break;
+  }
+
+  return {
+    xPct: Math.round(Math.max(0, Math.min(100, baseX + offsetX)) * 10) / 10,
+    yPct: Math.round(Math.max(0, Math.min(100, baseY + offsetY)) * 10) / 10,
+    transform,
+  };
+}
+
 export function sanitizeSpatialLayout(raw?: unknown): CafeSpatialLayoutConfig {
   if (!raw || typeof raw !== 'object') {
     return {
@@ -601,7 +681,9 @@ export function sanitizeSpatialLayout(raw?: unknown): CafeSpatialLayoutConfig {
     allZoneDefs.forEach((def) => {
       const ov = src.zoneOverrides?.[def.id];
       if (!ov || typeof ov !== 'object') return;
-      zoneOverrides[def.id] = {
+      const defaultAnchor = getDefaultZoneLabelAnchor(def.id);
+      const rawAnchor = ov.labelAnchor as MenuZoneLabelAnchor | undefined;
+      const nextOv: MenuZoneOverride = {
         id: def.id,
         leftPct: clampNumber(ov.leftPct, 0, 96, def.leftPct),
         topPct: clampNumber(ov.topPct, 0, 96, def.topPct),
@@ -609,6 +691,19 @@ export function sanitizeSpatialLayout(raw?: unknown): CafeSpatialLayoutConfig {
         heightPct: clampNumber(ov.heightPct, 3, 60, def.heightPct),
         isVisible: ov.isVisible !== false,
       };
+      if (rawAnchor && VALID_LABEL_ANCHORS.has(rawAnchor)) {
+        nextOv.labelAnchor = rawAnchor;
+      }
+      if (ov.labelOffsetX !== undefined) {
+        nextOv.labelOffsetX = clampNumber(ov.labelOffsetX, -80, 80, 0);
+      }
+      if (ov.labelOffsetY !== undefined) {
+        nextOv.labelOffsetY = clampNumber(ov.labelOffsetY, -80, 80, 0);
+      }
+      if (ov.showLabel !== undefined) {
+        nextOv.showLabel = ov.showLabel !== false;
+      }
+      zoneOverrides[def.id] = nextOv;
     });
   }
 
@@ -649,12 +744,13 @@ export function resolveFurnitureLayouts(
 export function resolveMenuZoneLayouts(
   scene: DecorSceneType,
   spatialLayout?: CafeSpatialLayoutConfig
-): Array<DefaultMenuZoneDefinition & {isVisible: boolean}> {
+): ResolvedMenuZoneLayout[] {
   const clean = sanitizeSpatialLayout(spatialLayout);
   const defs = scene === 'exterior' ? DEFAULT_EXTERIOR_ZONES : DEFAULT_INTERIOR_ZONES;
   const furnById = new Map(DEFAULT_FURNITURE_DEFINITIONS.map((d) => [d.id, d]));
 
   return defs.map((def) => {
+    const defaultAnchor = getDefaultZoneLabelAnchor(def.id);
     const explicitZone = clean.zoneOverrides[def.id];
     if (explicitZone) {
       return {
@@ -664,6 +760,10 @@ export function resolveMenuZoneLayouts(
         widthPct: explicitZone.widthPct,
         heightPct: explicitZone.heightPct,
         isVisible: explicitZone.isVisible !== false,
+        labelAnchor: explicitZone.labelAnchor ?? defaultAnchor,
+        labelOffsetX: explicitZone.labelOffsetX ?? 0,
+        labelOffsetY: explicitZone.labelOffsetY ?? 0,
+        showLabel: explicitZone.showLabel !== false,
       };
     }
 
@@ -684,6 +784,10 @@ export function resolveMenuZoneLayouts(
           widthPct: clampNumber(def.widthPct * scaleRatio, 2, 60, def.widthPct),
           heightPct: clampNumber(def.heightPct * scaleRatio, 3, 60, def.heightPct),
           isVisible: true,
+          labelAnchor: defaultAnchor,
+          labelOffsetX: 0,
+          labelOffsetY: 0,
+          showLabel: true,
         };
       }
     }
@@ -691,6 +795,10 @@ export function resolveMenuZoneLayouts(
     return {
       ...def,
       isVisible: true,
+      labelAnchor: defaultAnchor,
+      labelOffsetX: 0,
+      labelOffsetY: 0,
+      showLabel: true,
     };
   });
 }

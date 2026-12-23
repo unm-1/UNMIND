@@ -9,7 +9,11 @@ import type {
   SiteBrandConfig,
   TimeOfDay,
 } from '../../../types/cafe';
-import {resolveFurnitureLayouts, resolveMenuZoneLayouts} from '../../../utils/cafeLayout';
+import {
+  resolveFurnitureLayouts,
+  resolveMenuZoneLayouts,
+  resolveZoneLabelCoords,
+} from '../../../utils/cafeLayout';
 import {BrandLogoEmblem} from '../../common/BrandLogoEmblem';
 import {
   PixelCoffeeBeans,
@@ -183,50 +187,90 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
         )}
 
         {/* Clickable Double Entrance Doors */}
-        {!hideZones && extDoorZone && extDoorZone.isVisible !== false && (
-          <button
-            type="button"
-            onClick={onEnterCafe}
-            onMouseEnter={() =>
-              onHoverTip(`어서 오세요! 출입문을 클릭해 ${brand.brandName} 안으로 입장하세요.`)
-            }
-            onMouseLeave={() => onHoverTip(null)}
-            style={{
-              left: `${extDoorZone.leftPct}%`,
-              top: `${extDoorZone.topPct}%`,
-              width: `${extDoorZone.widthPct}%`,
-              height: `${extDoorZone.heightPct}%`,
-            }}
-            className="pointer-events-auto group absolute flex flex-col items-center justify-center rounded-xs border-2 border-transparent transition-all duration-150 hover:border-[#F5DFA4] hover:bg-[#FFF3CC]/12 focus-visible:border-[#F5DFA4] focus-visible:outline-none"
-            aria-label="출입문을 클릭하여 카페 내부로 입장하기"
-          >
-            <span className="w-max whitespace-nowrap rounded-xs border-2 border-[#D4AA56] bg-[#24160F]/95 px-3 py-1 font-pixel text-[11px] font-bold tracking-wider text-[#F8EEDD] shadow-lg transition-transform duration-150 group-hover:-translate-y-1 sm:px-3.5 sm:text-xs">
-              {extDoorZone.label}
-            </span>
-          </button>
-        )}
+        {!hideZones && extDoorZone && extDoorZone.isVisible !== false && (() => {
+          const labelPos = resolveZoneLabelCoords(extDoorZone);
+          return (
+            <>
+              <button
+                type="button"
+                onClick={onEnterCafe}
+                onMouseEnter={() =>
+                  onHoverTip(`어서 오세요! 출입문을 클릭해 ${brand.brandName} 안으로 입장하세요.`)
+                }
+                onMouseLeave={() => onHoverTip(null)}
+                style={{
+                  left: `${extDoorZone.leftPct}%`,
+                  top: `${extDoorZone.topPct}%`,
+                  width: `${extDoorZone.widthPct}%`,
+                  height: `${extDoorZone.heightPct}%`,
+                }}
+                className="pointer-events-auto group absolute rounded-xs border-2 border-transparent transition-all duration-150 hover:border-[#F5DFA4] hover:bg-[#FFF3CC]/12 focus-visible:border-[#F5DFA4] focus-visible:outline-none"
+                aria-label="출입문을 클릭하여 카페 내부로 입장하기"
+              />
+              {extDoorZone.showLabel !== false && (
+                <button
+                  type="button"
+                  onClick={onEnterCafe}
+                  onMouseEnter={() =>
+                    onHoverTip(`어서 오세요! 출입문을 클릭해 ${brand.brandName} 안으로 입장하세요.`)
+                  }
+                  onMouseLeave={() => onHoverTip(null)}
+                  style={{
+                    left: `${labelPos.xPct}%`,
+                    top: `${labelPos.yPct}%`,
+                    transform: labelPos.transform,
+                    zIndex: 111,
+                  }}
+                  className="pointer-events-auto absolute w-max whitespace-nowrap rounded-xs border-2 border-[#D4AA56] bg-[#24160F]/95 px-3 py-1 font-pixel text-[11px] font-bold tracking-wider text-[#F8EEDD] shadow-lg transition-transform duration-150 hover:-translate-y-0.5 hover:bg-[#713D16] focus-visible:outline-none sm:px-3.5 sm:text-xs"
+                  aria-label="출입문을 클릭하여 카페 내부로 입장하기"
+                >
+                  {extDoorZone.label}
+                </button>
+              )}
+            </>
+          );
+        })()}
 
         {/* Clickable Sidewalk A-Frame MENU Chalkboard */}
-        {!hideZones && showExtMenu && extMenuZone && (
-          <button
-            type="button"
-            onClick={() => onOpenModal('menu')}
-            onMouseEnter={() => onHoverTip(extMenuZone.baristaLine)}
-            onMouseLeave={() => onHoverTip(null)}
-            style={{
-              left: `${extMenuZone.leftPct}%`,
-              top: `${extMenuZone.topPct}%`,
-              width: `${extMenuZone.widthPct}%`,
-              height: `${extMenuZone.heightPct}%`,
-            }}
-            className="pointer-events-auto group absolute flex items-end justify-center rounded-xs border-2 border-transparent pb-1.5 transition-all duration-150 hover:border-[#F5DFA4] hover:bg-[#FFF3CC]/12 focus-visible:border-[#F5DFA4] focus-visible:outline-none"
-            aria-label="메뉴 입간판을 클릭하여 작품 목록 보기"
-          >
-            <span className="w-max whitespace-nowrap rounded-xs border-2 border-[#D4AA56] bg-[#24160F]/96 px-3.5 py-1 font-pixel text-xs font-bold tracking-wider text-[#F5DFA4] shadow-lg transition-transform duration-150 group-hover:-translate-y-0.5 sm:px-4 sm:py-1.5 sm:text-sm">
-              {extMenuZone.label}
-            </span>
-          </button>
-        )}
+        {!hideZones && showExtMenu && extMenuZone && (() => {
+          const labelPos = resolveZoneLabelCoords(extMenuZone);
+          return (
+            <>
+              <button
+                type="button"
+                onClick={() => onOpenModal('menu')}
+                onMouseEnter={() => onHoverTip(extMenuZone.baristaLine)}
+                onMouseLeave={() => onHoverTip(null)}
+                style={{
+                  left: `${extMenuZone.leftPct}%`,
+                  top: `${extMenuZone.topPct}%`,
+                  width: `${extMenuZone.widthPct}%`,
+                  height: `${extMenuZone.heightPct}%`,
+                }}
+                className="pointer-events-auto group absolute rounded-xs border-2 border-transparent transition-all duration-150 hover:border-[#F5DFA4] hover:bg-[#FFF3CC]/12 focus-visible:border-[#F5DFA4] focus-visible:outline-none"
+                aria-label="메뉴 입간판을 클릭하여 작품 목록 보기"
+              />
+              {extMenuZone.showLabel !== false && (
+                <button
+                  type="button"
+                  onClick={() => onOpenModal('menu')}
+                  onMouseEnter={() => onHoverTip(extMenuZone.baristaLine)}
+                  onMouseLeave={() => onHoverTip(null)}
+                  style={{
+                    left: `${labelPos.xPct}%`,
+                    top: `${labelPos.yPct}%`,
+                    transform: labelPos.transform,
+                    zIndex: 112,
+                  }}
+                  className="pointer-events-auto absolute w-max whitespace-nowrap rounded-xs border-2 border-[#D4AA56] bg-[#24160F]/96 px-3.5 py-1 font-pixel text-xs font-bold tracking-wider text-[#F5DFA4] shadow-lg transition-transform duration-150 hover:-translate-y-0.5 hover:bg-[#713D16] hover:text-[#F8EEDD] focus-visible:outline-none sm:px-4 sm:py-1.5 sm:text-sm"
+                  aria-label="메뉴 입간판을 클릭하여 작품 목록 보기"
+                >
+                  {extMenuZone.label}
+                </button>
+              )}
+            </>
+          );
+        })()}
       </div>
     );
   }
@@ -366,7 +410,7 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
       {!hideZones &&
         resolvedInteriorZones.map((zone) => {
           const isMenuBoard = zone.id === 'zone-menu';
-          const placeBelow = zone.id === 'zone-letter' || zone.id === 'zone-receipt';
+          const labelPos = resolveZoneLabelCoords(zone);
           return (
             <React.Fragment key={zone.id}>
               <button
@@ -384,19 +428,33 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
                 className="pointer-events-auto group absolute rounded-xs border-2 border-transparent transition-colors duration-150 hover:border-[#F5DFA4]/85 hover:bg-[#FFF5D6]/10 focus-visible:border-[#F5DFA4] focus-visible:outline-none"
                 aria-label={`${zone.label} (${zone.subLabel}) 열기`}
               >
-                <span
+                {!showLabelsOnMobile && (
+                  <span className="flex h-5 w-5 items-center justify-center rounded-xs border border-[#F8EEDD] bg-[#713D16]/90 text-[10px] font-bold text-[#F8EEDD] shadow md:hidden">
+                    •
+                  </span>
+                )}
+              </button>
+
+              {zone.showLabel !== false && (
+                <button
+                  type="button"
+                  onClick={() => onOpenModal(zone.targetPage, zone.menuTab)}
+                  onMouseEnter={() => onHoverTip(zone.baristaLine)}
+                  onMouseLeave={() => onHoverTip(null)}
                   style={{
-                    left: '50%',
-                    top: placeBelow ? 'calc(100% + 5px)' : '-10px',
-                    transform: placeBelow ? 'translateX(-50%)' : 'translate(-50%, -100%)',
+                    left: `${labelPos.xPct}%`,
+                    top: `${labelPos.yPct}%`,
+                    transform: labelPos.transform,
+                    zIndex: isMenuBoard ? 113 : 111,
                   }}
-                  className={`pointer-events-none absolute w-max max-w-none shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xs shadow-md transition-transform duration-150 group-hover:-translate-y-0.5 ${
+                  className={`pointer-events-auto absolute w-max max-w-none shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xs shadow-md transition-transform duration-150 hover:-translate-y-0.5 focus-visible:outline-none ${
                     showLabelsOnMobile ? 'inline-flex' : 'hidden md:inline-flex'
                   } ${
                     isMenuBoard
-                      ? 'border-2 border-[#D4AA56] bg-[#24160F]/96 px-3.5 py-1.5 text-[#F5DFA4] group-hover:bg-[#713D16] group-hover:text-[#F8EEDD]'
-                      : 'border border-[#AC7D55] bg-[#2B1B14]/94 px-2.5 py-1 text-[#F8EEDD] group-hover:border-[#F5DFA4] group-hover:bg-[#713D16]'
+                      ? 'border-2 border-[#D4AA56] bg-[#24160F]/96 px-3.5 py-1.5 text-[#F5DFA4] hover:bg-[#713D16] hover:text-[#F8EEDD]'
+                      : 'border border-[#AC7D55] bg-[#2B1B14]/94 px-2.5 py-1 text-[#F8EEDD] hover:border-[#F5DFA4] hover:bg-[#713D16]'
                   }`}
+                  aria-label={`${zone.label} (${zone.subLabel}) 열기`}
                 >
                   <span className="shrink-0">{zoneIconById[zone.id]}</span>
                   <span
@@ -408,14 +466,8 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
                   >
                     {zone.label}
                   </span>
-                </span>
-
-                {!showLabelsOnMobile && (
-                  <span className="flex h-5 w-5 items-center justify-center rounded-xs border border-[#F8EEDD] bg-[#713D16]/90 text-[10px] font-bold text-[#F8EEDD] shadow md:hidden">
-                    •
-                  </span>
-                )}
-              </button>
+                </button>
+              )}
             </React.Fragment>
           );
         })}

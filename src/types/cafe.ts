@@ -411,6 +411,8 @@ export interface BuiltInFurnitureOverride {
   isVisible: boolean;
 }
 
+export type MenuZoneLabelAnchor = 'top' | 'bottom' | 'left' | 'right' | 'center';
+
 export interface MenuZoneOverride {
   id: string;
   leftPct: number;
@@ -418,6 +420,10 @@ export interface MenuZoneOverride {
   widthPct: number;
   heightPct: number;
   isVisible?: boolean;
+  labelAnchor?: MenuZoneLabelAnchor;
+  labelOffsetX?: number;
+  labelOffsetY?: number;
+  showLabel?: boolean;
 }
 
 export interface CafeSpatialLayoutConfig {
