@@ -1,10 +1,13 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
   ChevronDown,
+  Disc3,
   ExternalLink,
   FileText,
+  ListMusic,
   Pause,
   Play,
   Repeat,
@@ -22,8 +25,10 @@ import type {
   RadioRepeatMode,
   RadioTrack,
   SiteBrandConfig,
+  WorkItem,
 } from '../../types/cafe';
 import {SafeMarkdown} from '../common/SafeMarkdown';
+import {ALL_OST_PLAYLIST_KEY, buildOstPlaylistGroups} from '../../utils/ostPlaylists';
 import {sanitizeCatalogUrl} from '../../utils/workCatalog';
 import {BrandLogoEmblem} from '../common/BrandLogoEmblem';
 import {SafeImage} from '../common/SafeImage';
@@ -667,7 +672,10 @@ function formatAudioClock(sec: number): string {
 
 interface CafeRadioPageProps {
   tracks: RadioTrack[];
+  works?: WorkItem[];
+  assets?: Record<string, AssetSlot>;
   activeTrackId: string;
+  activePlaylistKey: string;
   isPlaying: boolean;
   repeatMode: RadioRepeatMode;
   currentTime: number;
@@ -676,17 +684,21 @@ interface CafeRadioPageProps {
   turntableSrc?: string;
   radioEnabled?: boolean;
   onTogglePlay: () => void;
-  onSelectTrack: (trackId: string) => void;
+  onSelectTrack: (trackId: string, playlistKey?: string) => void;
+  onPlayPlaylist: (playlistKey: string) => void;
   onPrevTrack: () => void;
   onNextTrack: () => void;
   onToggleRepeatMode: () => void;
-  onSeek: (seconds: number) => void;
+  onSeek: (seconds: number, autoPlay?: boolean) => void;
   onChangeVolume: (val: number) => void;
 }
 
 export const CafeRadioPage: React.FC<CafeRadioPageProps> = ({
   tracks,
+  works = [],
+  assets = {},
   activeTrackId,
+  activePlaylistKey,
   isPlaying,
   repeatMode,
   currentTime,
@@ -696,6 +708,7 @@ export const CafeRadioPage: React.FC<CafeRadioPageProps> = ({
   radioEnabled = true,
   onTogglePlay,
   onSelectTrack,
+  onPlayPlaylist,
   onPrevTrack,
   onNextTrack,
   onToggleRepeatMode,
@@ -703,20 +716,36 @@ export const CafeRadioPage: React.FC<CafeRadioPageProps> = ({
   onChangeVolume,
 }) => {
   const [showLyrics, setShowLyrics] = useState(true);
-  const [projectFilter, setProjectFilter] = useState<string>('ALL');
+  const [selectedPlaylistKey, setSelectedPlaylistKey] = useState<string | null>(() =>
+    activePlaylistKey && activePlaylistKey !== ALL_OST_PLAYLIST_KEY ? activePlaylistKey : null
+  );
   const activeLyricRef = useRef<HTMLButtonElement | null>(null);
 
   const activeTrack = tracks.find((t) => t.id === activeTrackId) || tracks[0];
 
-  const projects = useMemo(() => {
-    const names = Array.from(new Set(tracks.map((t) => t.project)));
-    return ['ALL', ...names];
-  }, [tracks]);
+  const playlistGroups = useMemo(
+    () => buildOstPlaylistGroups(tracks, works, assets),
+    [tracks, works, assets]
+  );
+
+  const activePlaylistGroup = useMemo(
+    () => playlistGroups.find((g) => g.key === activePlaylistKey) ?? null,
+    [playlistGroups, activePlaylistKey]
+  );
+
+  const viewedPlaylistGroup = useMemo(() => {
+    if (!selectedPlaylistKey || selectedPlaylistKey === ALL_OST_PLAYLIST_KEY) return null;
+    return playlistGroups.find((g) => g.key === selectedPlaylistKey) ?? null;
+  }, [playlistGroups, selectedPlaylistKey]);
 
   const filteredTracks = useMemo(() => {
-    if (projectFilter === 'ALL') return tracks;
-    return tracks.filter((t) => t.project === projectFilter);
-  }, [tracks, projectFilter]);
+    if (!selectedPlaylistKey || selectedPlaylistKey === ALL_OST_PLAYLIST_KEY) return tracks;
+    return viewedPlaylistGroup?.tracks ?? tracks;
+  }, [tracks, selectedPlaylistKey, viewedPlaylistGroup]);
+
+  const isViewingPlaylist = selectedPlaylistKey !== null;
+  const isPlayingViewedPlaylist =
+    selectedPlaylistKey !== null && activePlaylistKey === selectedPlaylistKey;
 
   const activeLyricIndex = useMemo(() => {
     if (!activeTrack?.lyrics.length) return -1;
@@ -786,8 +815,12 @@ export const CafeRadioPage: React.FC<CafeRadioPageProps> = ({
             <p className="mt-3 font-mono-tabular text-[11px] text-[#AC7D55]">
               {isPlaying ? 'NOW PLAYING · MP3 STREAM' : 'GRAMOPHONE READY'}
             </p>
-            <p className="mt-1 font-mono-tabular text-[11px] text-[#DCC3A3]/80">
-              {repeatMode === 'one' ? '1곡 반복 재생 중' : '전체 곡 순환 반복'}
+            <p className="mt-1 text-center font-mono-tabular text-[11px] text-[#DCC3A3]/80">
+              {repeatMode === 'one'
+                ? '1곡 반복 재생 중'
+                : activePlaylistGroup
+                  ? `${activePlaylistGroup.title} 반복 재생`
+                  : '전체 OST 순환 반복'}
             </p>
           </div>
 
@@ -878,7 +911,7 @@ export const CafeRadioPage: React.FC<CafeRadioPageProps> = ({
                 <SkipForward className="h-4 w-4" />
               </button>
 
-              {/* Repeat Mode Toggle: 전체 반복 vs 1곡 반복 */}
+              {/* Repeat Mode Toggle: 현재 플레이리스트 반복 vs 1곡 반복 */}
               <button
                 type="button"
                 onClick={onToggleRepeatMode}
@@ -887,7 +920,13 @@ export const CafeRadioPage: React.FC<CafeRadioPageProps> = ({
                     ? 'border-[#F5DFA4] bg-[#713D16] text-[#F8EEDD]'
                     : 'border-[#5E4132] bg-[#241711] text-[#DCC3A3] hover:border-[#AC7D55]'
                 }`}
-                aria-label={repeatMode === 'one' ? '1곡 반복 중 (클릭 시 전체 반복)' : '전체 반복 중 (클릭 시 1곡 반복)'}
+                aria-label={
+                  repeatMode === 'one'
+                    ? '1곡 반복 중 (클릭 시 플레이리스트 반복)'
+                    : activePlaylistGroup
+                      ? `${activePlaylistGroup.title} 반복 중 (클릭 시 1곡 반복)`
+                      : '전체 반복 중 (클릭 시 1곡 반복)'
+                }
               >
                 {repeatMode === 'one' ? (
                   <>
@@ -897,7 +936,7 @@ export const CafeRadioPage: React.FC<CafeRadioPageProps> = ({
                 ) : (
                   <>
                     <Repeat className="h-4 w-4 text-[#AC7D55]" />
-                    <span>전체 반복</span>
+                    <span>{activePlaylistGroup ? '목록 반복' : '전체 반복'}</span>
                   </>
                 )}
               </button>
@@ -934,166 +973,357 @@ export const CafeRadioPage: React.FC<CafeRadioPageProps> = ({
         </div>
       </div>
 
-      {/* Synced Lyrics Viewer + Playlist Grid */}
-      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Lyrics Column */}
-        {showLyrics && (
-          <section className="rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-5 lg:col-span-6 dark:border-[#4A3226] dark:bg-[#241711]">
-            <div className="flex items-center justify-between border-b border-[#DCC3A3] pb-3 dark:border-[#4A3226]">
-              <div>
-                <p className="font-pixel text-[11px] font-bold text-[#713D16] dark:text-[#AC7D55]">
-                  {activeTrack.lyrics.length > 0 ? 'SYNCED LYRICS · 가사 보기' : 'LYRICS · 일반 가사'}
-                </p>
-                <h2 className="mt-0.5 text-sm font-bold text-[#302019] dark:text-[#F8EEDD]">
-                  {activeTrack.title} ({activeTrack.character})
-                </h2>
-              </div>
-              <span className="text-[11px] text-[#713D16]/75 dark:text-[#DCC3A3]/75">
-                {activeTrack.lyrics.length > 0 ? '가사 클릭 시 해당 구간 이동' : '텍스트 가사'}
-              </span>
+      {/* Step 1: Work OST Playlist Album Grid */}
+      {!isViewingPlaylist && (
+        <section className="mt-6 space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-2 border-b border-[#DCC3A3] pb-3 dark:border-[#4A3226]">
+            <div>
+              <h2 className="font-pixel text-base font-bold text-[#713D16] dark:text-[#AC7D55]">
+                WORK OST · 작품별 플레이리스트
+              </h2>
+              <p className="mt-1 text-xs text-[#302019]/75 dark:text-[#DCC3A3]/75">
+                작품을 선택해 들어가면 해당 작품 OST 목록만 따로 반복 재생할 수 있습니다.
+              </p>
             </div>
-
-            <div className="mt-3 max-h-[380px] space-y-1.5 overflow-y-auto pr-1">
-              {activeTrack.lyrics.length > 0 ? (
-                activeTrack.lyrics.map(([ts, orig, ko], idx) => {
-                  const isActive = idx === activeLyricIndex;
-                  return (
-                    <button
-                      key={`${ts}-${idx}`}
-                      ref={isActive ? activeLyricRef : undefined}
-                      type="button"
-                      onClick={() => onSeek(ts)}
-                      className={`block w-full rounded-xs border px-3 py-2 text-left transition-colors ${
-                        isActive
-                          ? 'border-[#713D16] bg-[#F3E6D0] dark:border-[#AC7D55] dark:bg-[#3A251B]'
-                          : 'border-transparent hover:border-[#DCC3A3] hover:bg-[#F8EEDD] dark:hover:border-[#4A3226] dark:hover:bg-[#1B110C]'
-                      }`}
-                    >
-                      <div className="flex items-baseline justify-between gap-2">
-                        <p
-                          className={`text-xs font-semibold ${
-                            isActive
-                              ? 'text-[#713D16] dark:text-[#F5DFA4]'
-                              : 'text-[#302019] dark:text-[#F8EEDD]'
-                          }`}
-                        >
-                          {orig}
-                        </p>
-                        <span className="shrink-0 font-mono-tabular text-[10px] text-[#713D16]/65 dark:text-[#DCC3A3]/65">
-                          {formatAudioClock(ts)}
-                        </span>
-                      </div>
-                      <p
-                        className={`mt-0.5 text-xs ${
-                          isActive
-                            ? 'font-medium text-[#302019] dark:text-[#F8EEDD]'
-                            : 'text-[#302019]/75 dark:text-[#DCC3A3]/80'
-                        }`}
-                      >
-                        {ko}
-                      </p>
-                    </button>
-                  );
-                })
-              ) : activeTrack.plainLyrics || activeTrack.koreanLyrics ? (
-                <div className="space-y-4 p-2 text-xs leading-relaxed">
-                  {activeTrack.plainLyrics && (
-                    <div>
-                      <p className="font-semibold text-[#713D16] dark:text-[#AC7D55]">원문 가사</p>
-                      <p className="mt-1 whitespace-pre-line text-[#302019] dark:text-[#F8EEDD]">
-                        {activeTrack.plainLyrics}
-                      </p>
-                    </div>
-                  )}
-                  {activeTrack.koreanLyrics && (
-                    <div>
-                      <p className="font-semibold text-[#566B50] dark:text-[#96B78B]">한국어 번역</p>
-                      <p className="mt-1 whitespace-pre-line text-[#302019]/85 dark:text-[#DCC3A3]">
-                        {activeTrack.koreanLyrics}
-                      </p>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <p className="p-4 text-center text-xs text-[#713D16]/75 dark:text-[#DCC3A3]/75">
-                  등록된 가사가 없습니다.
-                </p>
-              )}
-            </div>
-          </section>
-        )}
-
-        {/* Tracklist Column */}
-        <section
-          className={`space-y-3 ${showLyrics ? 'lg:col-span-6' : 'lg:col-span-12'}`}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-pixel text-sm font-bold text-[#713D16] dark:text-[#AC7D55]">
-              PLAYLIST · 전체 OST ({filteredTracks.length}곡)
-            </h2>
-            <div className="flex flex-wrap items-center gap-1 rounded-sm border border-[#DCC3A3] bg-[#F3E6D0] p-1 dark:border-[#4A3226] dark:bg-[#241711]">
-              {projects.map((proj) => (
-                <button
-                  key={proj}
-                  type="button"
-                  onClick={() => setProjectFilter(proj)}
-                  className={`rounded-xs px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-                    projectFilter === proj
-                      ? 'bg-[#713D16] text-[#F8EEDD] dark:bg-[#AC7D55] dark:text-[#1A100C]'
-                      : 'text-[#302019]/75 hover:text-[#302019] dark:text-[#DCC3A3]'
-                  }`}
-                >
-                  {proj === 'ALL' ? `전체 (${tracks.length})` : proj}
-                </button>
-              ))}
-            </div>
+            <span className="font-mono-tabular text-[11px] font-semibold text-[#713D16] dark:text-[#DCC3A3]">
+              총 {playlistGroups.length}개 작품 · {tracks.length}곡
+            </span>
           </div>
 
-          <div className="max-h-[380px] space-y-2 overflow-y-auto pr-1">
-            {filteredTracks.map((track) => {
-              const isCurrent = track.id === activeTrack.id;
-              return (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {/* All OST Card */}
+            <div
+              className={`flex flex-col justify-between rounded-sm border p-4 transition-colors ${
+                activePlaylistKey === ALL_OST_PLAYLIST_KEY
+                  ? 'border-[#713D16] bg-[#F3E6D0] dark:border-[#AC7D55] dark:bg-[#2F1E16]'
+                  : 'border-[#DCC3A3] bg-[#FBF5EA] hover:border-[#AC7D55] dark:border-[#4A3226] dark:bg-[#241711]'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setSelectedPlaylistKey(ALL_OST_PLAYLIST_KEY)}
+                className="flex items-start gap-3.5 text-left"
+              >
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-sm border border-[#DCC3A3] bg-[#302019] text-[#F5DFA4] dark:border-[#4A3226]">
+                  <ListMusic className="h-7 w-7" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-[#713D16] dark:text-[#AC7D55]">
+                    <span>ALL TRACKS</span>
+                    {activePlaylistKey === ALL_OST_PLAYLIST_KEY && isPlaying && (
+                      <span className="rounded-xs bg-[#566B50] px-1.5 py-0.5 text-[#F8EEDD]">
+                        재생 중
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="mt-0.5 font-pixel text-base font-bold text-[#302019] dark:text-[#F8EEDD]">
+                    전체 OST
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[#302019]/75 dark:text-[#DCC3A3]/75">
+                    모든 작품 트랙 모아듣기 · {tracks.length}곡
+                  </p>
+                </div>
+              </button>
+
+              <div className="mt-4 flex items-center gap-2 border-t border-dashed border-[#DCC3A3] pt-3 dark:border-[#4A3226]">
                 <button
-                  key={track.id}
                   type="button"
-                  onClick={() => onSelectTrack(track.id)}
-                  className={`flex w-full items-center justify-between gap-3 rounded-sm border p-3.5 text-left transition-colors ${
-                    isCurrent
+                  onClick={() => setSelectedPlaylistKey(ALL_OST_PLAYLIST_KEY)}
+                  className="flex-1 rounded-xs border border-[#713D16] px-2.5 py-1.5 text-xs font-semibold text-[#713D16] hover:bg-[#EFE3CE] dark:border-[#AC7D55] dark:text-[#F5DFA4] dark:hover:bg-[#302019]"
+                >
+                  목록 열기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedPlaylistKey(ALL_OST_PLAYLIST_KEY);
+                    onPlayPlaylist(ALL_OST_PLAYLIST_KEY);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xs bg-[#713D16] px-3 py-1.5 text-xs font-semibold text-[#F8EEDD] hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C]"
+                >
+                  <Repeat className="h-3.5 w-3.5" />
+                  <span>전체 반복</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Per-Work OST Cards */}
+            {playlistGroups.map((group) => {
+              const isGroupActive = activePlaylistKey === group.key;
+              return (
+                <div
+                  key={group.key}
+                  className={`flex flex-col justify-between rounded-sm border p-4 transition-colors ${
+                    isGroupActive
                       ? 'border-[#713D16] bg-[#F3E6D0] dark:border-[#AC7D55] dark:bg-[#2F1E16]'
                       : 'border-[#DCC3A3] bg-[#FBF5EA] hover:border-[#AC7D55] dark:border-[#4A3226] dark:bg-[#241711]'
                   }`}
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#713D16] dark:text-[#AC7D55]">
-                      <span className="font-mono-tabular font-semibold">{track.trackNo}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-semibold">{track.project}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {track.artist || track.character}
-                        {track.latin ? ` (${track.latin})` : ''}
-                      </span>
-                    </div>
-                    <h3 className="mt-0.5 truncate font-pixel text-base font-bold text-[#302019] dark:text-[#F8EEDD]">
-                      {track.title}
-                    </h3>
-                  </div>
-
-                  <span
-                    className={`shrink-0 rounded-sm border px-2.5 py-1 text-[11px] font-semibold ${
-                      isCurrent && isPlaying
-                        ? 'border-[#566B50] bg-[#566B50] text-[#F8EEDD]'
-                        : 'border-[#713D16] text-[#713D16] dark:border-[#AC7D55] dark:text-[#F8EEDD]'
-                    }`}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPlaylistKey(group.key)}
+                    className="flex items-start gap-3.5 text-left"
                   >
-                    {isCurrent && isPlaying ? '재생 중' : isCurrent ? '선택됨' : '재생'}
-                  </span>
-                </button>
+                    {group.coverUrl ? (
+                      <SafeImage
+                        src={group.coverUrl}
+                        alt={`${group.title} OST 커버`}
+                        fallbackTitle={group.title}
+                        loading="lazy"
+                        className="h-16 w-16 shrink-0 rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] object-cover dark:border-[#4A3226]"
+                      />
+                    ) : (
+                      <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-sm border border-[#DCC3A3] bg-[#302019] text-[#F5DFA4] dark:border-[#4A3226]">
+                        <Disc3 className={`h-7 w-7 ${isGroupActive && isPlaying ? 'animate-spin' : ''}`} />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-[#713D16] dark:text-[#AC7D55]">
+                        <span>{group.workCode || 'OST ALBUM'}</span>
+                        {isGroupActive && isPlaying && (
+                          <span className="rounded-xs bg-[#566B50] px-1.5 py-0.5 text-[#F8EEDD]">
+                            재생 중
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="mt-0.5 truncate font-pixel text-base font-bold text-[#302019] dark:text-[#F8EEDD]">
+                        {group.title}
+                      </h3>
+                      <p className="mt-0.5 truncate text-xs text-[#302019]/75 dark:text-[#DCC3A3]/75">
+                        {group.koreanTitle ? `${group.koreanTitle} · ` : ''}
+                        {group.tracks.length}곡
+                      </p>
+                    </div>
+                  </button>
+
+                  <div className="mt-4 flex items-center gap-2 border-t border-dashed border-[#DCC3A3] pt-3 dark:border-[#4A3226]">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPlaylistKey(group.key)}
+                      className="flex-1 rounded-xs border border-[#713D16] px-2.5 py-1.5 text-xs font-semibold text-[#713D16] hover:bg-[#EFE3CE] dark:border-[#AC7D55] dark:text-[#F5DFA4] dark:hover:bg-[#302019]"
+                    >
+                      들어가기
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedPlaylistKey(group.key);
+                        onPlayPlaylist(group.key);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xs bg-[#713D16] px-3 py-1.5 text-xs font-semibold text-[#F8EEDD] hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C]"
+                    >
+                      <Repeat className="h-3.5 w-3.5" />
+                      <span>반복 듣기</span>
+                    </button>
+                  </div>
+                </div>
               );
             })}
           </div>
         </section>
-      </div>
+      )}
+
+      {/* Step 2: Entered Playlist View (Lyrics + Tracklist scoped to chosen work) */}
+      {isViewingPlaylist && (
+        <div className="mt-6 space-y-5">
+          {/* Selected Playlist Navigation & Repeat Header */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[#DCC3A3] bg-[#F3E6D0] p-4 dark:border-[#4A3226] dark:bg-[#241711]">
+            <div className="flex min-w-0 items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setSelectedPlaylistKey(null)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-[#713D16] bg-[#FBF5EA] px-2.5 py-1.5 text-xs font-semibold text-[#713D16] transition-colors hover:bg-[#EFE3CE] dark:border-[#AC7D55] dark:bg-[#1B110C] dark:text-[#F5DFA4]"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>작품 목록</span>
+              </button>
+              <div className="min-w-0">
+                <p className="font-mono-tabular text-[10px] font-semibold text-[#713D16] dark:text-[#AC7D55]">
+                  {viewedPlaylistGroup
+                    ? `${viewedPlaylistGroup.workCode || 'OST ALBUM'} · PLAYLIST`
+                    : 'ALL TRACKS · PLAYLIST'}
+                </p>
+                <h2 className="truncate font-pixel text-base font-bold text-[#302019] sm:text-lg dark:text-[#F8EEDD]">
+                  {viewedPlaylistGroup ? viewedPlaylistGroup.title : '전체 OST'} ({filteredTracks.length}곡)
+                </h2>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {isPlayingViewedPlaylist ? (
+                <button
+                  type="button"
+                  onClick={onToggleRepeatMode}
+                  className={`inline-flex items-center gap-1.5 rounded-sm border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    repeatMode === 'one'
+                      ? 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#F5DFA4] dark:bg-[#713D16]'
+                      : 'border-[#566B50] bg-[#566B50] text-[#F8EEDD]'
+                  }`}
+                >
+                  {repeatMode === 'one' ? (
+                    <>
+                      <Repeat1 className="h-3.5 w-3.5" />
+                      <span>1곡 반복 중</span>
+                    </>
+                  ) : (
+                    <>
+                      <Repeat className="h-3.5 w-3.5" />
+                      <span>
+                        {viewedPlaylistGroup ? '이 작품 목록 반복 중' : '전체 목록 반복 중'}
+                      </span>
+                    </>
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onPlayPlaylist(selectedPlaylistKey)}
+                  className="inline-flex items-center gap-1.5 rounded-sm bg-[#713D16] px-3.5 py-1.5 text-xs font-semibold text-[#F8EEDD] hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C]"
+                >
+                  <Repeat className="h-3.5 w-3.5" />
+                  <span>이 목록 반복 재생</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            {/* Lyrics Column */}
+            {showLyrics && (
+              <section className="rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-5 lg:col-span-6 dark:border-[#4A3226] dark:bg-[#241711]">
+                <div className="flex items-center justify-between border-b border-[#DCC3A3] pb-3 dark:border-[#4A3226]">
+                  <div>
+                    <p className="font-pixel text-[11px] font-bold text-[#713D16] dark:text-[#AC7D55]">
+                      {activeTrack.lyrics.length > 0 ? 'SYNCED LYRICS · 가사 보기' : 'LYRICS · 일반 가사'}
+                    </p>
+                    <h2 className="mt-0.5 text-sm font-bold text-[#302019] dark:text-[#F8EEDD]">
+                      {activeTrack.title} ({activeTrack.character})
+                    </h2>
+                  </div>
+                  <span className="text-[11px] text-[#713D16]/75 dark:text-[#DCC3A3]/75">
+                    {activeTrack.lyrics.length > 0 ? '가사 클릭 시 해당 구간 이동' : '텍스트 가사'}
+                  </span>
+                </div>
+
+                <div className="mt-3 max-h-[380px] space-y-1.5 overflow-y-auto pr-1">
+                  {activeTrack.lyrics.length > 0 ? (
+                    activeTrack.lyrics.map(([ts, orig, ko], idx) => {
+                      const isActive = idx === activeLyricIndex;
+                      return (
+                        <button
+                          key={`${ts}-${idx}`}
+                          ref={isActive ? activeLyricRef : undefined}
+                          type="button"
+                          onClick={() => onSeek(ts, true)}
+                          className={`block w-full rounded-xs border px-3 py-2 text-left transition-colors ${
+                            isActive
+                              ? 'border-[#713D16] bg-[#F3E6D0] dark:border-[#AC7D55] dark:bg-[#3A251B]'
+                              : 'border-transparent hover:border-[#DCC3A3] hover:bg-[#F8EEDD] dark:hover:border-[#4A3226] dark:hover:bg-[#1B110C]'
+                          }`}
+                        >
+                          <div className="flex items-baseline justify-between gap-2">
+                            <p
+                              className={`text-xs font-semibold ${
+                                isActive
+                                  ? 'text-[#713D16] dark:text-[#F5DFA4]'
+                                  : 'text-[#302019] dark:text-[#F8EEDD]'
+                              }`}
+                            >
+                              {orig}
+                            </p>
+                            <span className="shrink-0 font-mono-tabular text-[10px] text-[#713D16]/65 dark:text-[#DCC3A3]/65">
+                              {formatAudioClock(ts)}
+                            </span>
+                          </div>
+                          <p
+                            className={`mt-0.5 text-xs ${
+                              isActive
+                                ? 'font-medium text-[#302019] dark:text-[#F8EEDD]'
+                                : 'text-[#302019]/75 dark:text-[#DCC3A3]/80'
+                            }`}
+                          >
+                            {ko}
+                          </p>
+                        </button>
+                      );
+                    })
+                  ) : activeTrack.plainLyrics || activeTrack.koreanLyrics ? (
+                    <div className="space-y-4 p-2 text-xs leading-relaxed">
+                      {activeTrack.plainLyrics && (
+                        <div>
+                          <p className="font-semibold text-[#713D16] dark:text-[#AC7D55]">원문 가사</p>
+                          <p className="mt-1 whitespace-pre-line text-[#302019] dark:text-[#F8EEDD]">
+                            {activeTrack.plainLyrics}
+                          </p>
+                        </div>
+                      )}
+                      {activeTrack.koreanLyrics && (
+                        <div>
+                          <p className="font-semibold text-[#566B50] dark:text-[#96B78B]">한국어 번역</p>
+                          <p className="mt-1 whitespace-pre-line text-[#302019]/85 dark:text-[#DCC3A3]">
+                            {activeTrack.koreanLyrics}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="p-4 text-center text-xs text-[#713D16]/75 dark:text-[#DCC3A3]/75">
+                      등록된 가사가 없습니다.
+                    </p>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* Tracklist Column */}
+            <section className={`space-y-3 ${showLyrics ? 'lg:col-span-6' : 'lg:col-span-12'}`}>
+              <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
+                {filteredTracks.map((track) => {
+                  const isCurrent = track.id === activeTrack.id;
+                  return (
+                    <button
+                      key={track.id}
+                      type="button"
+                      onClick={() => onSelectTrack(track.id, selectedPlaylistKey)}
+                      className={`flex w-full items-center justify-between gap-3 rounded-sm border p-3.5 text-left transition-colors ${
+                        isCurrent
+                          ? 'border-[#713D16] bg-[#F3E6D0] dark:border-[#AC7D55] dark:bg-[#2F1E16]'
+                          : 'border-[#DCC3A3] bg-[#FBF5EA] hover:border-[#AC7D55] dark:border-[#4A3226] dark:bg-[#241711]'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#713D16] dark:text-[#AC7D55]">
+                          <span className="font-mono-tabular font-semibold">{track.trackNo}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-semibold">{track.project}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {track.artist || track.character}
+                            {track.latin ? ` (${track.latin})` : ''}
+                          </span>
+                        </div>
+                        <h3 className="mt-0.5 truncate font-pixel text-base font-bold text-[#302019] dark:text-[#F8EEDD]">
+                          {track.title}
+                        </h3>
+                      </div>
+
+                      <span
+                        className={`shrink-0 rounded-sm border px-2.5 py-1 text-[11px] font-semibold ${
+                          isCurrent && isPlaying
+                            ? 'border-[#566B50] bg-[#566B50] text-[#F8EEDD]'
+                            : 'border-[#713D16] text-[#713D16] dark:border-[#AC7D55] dark:text-[#F8EEDD]'
+                        }`}
+                      >
+                        {isCurrent && isPlaying ? '재생 중' : isCurrent ? '선택됨' : '재생'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

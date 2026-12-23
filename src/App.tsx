@@ -40,6 +40,11 @@ import {
   getAutoSyncedEnvironment,
   timePresetToTimeOfDay,
 } from './utils/cafeClock';
+import {
+  ALL_OST_PLAYLIST_KEY,
+  buildOstPlaylistGroups,
+  resolvePlaylistTracks,
+} from './utils/ostPlaylists';
 
 const VISITOR_ENV_STORAGE_KEY = 'unmind_visitor_env_v1';
 
@@ -145,19 +150,35 @@ export default function App() {
   // Café Radio state (zero preload / zero autoplay)
   const [radioTracks, setRadioTracks] = useState<RadioTrack[]>([]);
   const [activeTrackId, setActiveTrackId] = useState<string>('');
+  const [activePlaylistKey, setActivePlaylistKey] = useState<string>(ALL_OST_PLAYLIST_KEY);
   const [isRadioPlaying, setIsRadioPlaying] = useState<boolean>(false);
   const [repeatMode, setRepeatMode] = useState<RadioRepeatMode>('all');
   const [audioCurrentTime, setAudioCurrentTime] = useState<number>(0);
   const [audioDuration, setAudioDuration] = useState<number>(0);
   const [radioVolume, setRadioVolume] = useState<number>(0.65);
 
+  const ostPlaylistGroups = useMemo(
+    () => buildOstPlaylistGroups(radioTracks, publicData.works, publicData.assets),
+    [radioTracks, publicData.works, publicData.assets]
+  );
+
+  const activePlaylistTracks = useMemo(
+    () => resolvePlaylistTracks(ostPlaylistGroups, radioTracks, activePlaylistKey),
+    [ostPlaylistGroups, radioTracks, activePlaylistKey]
+  );
+
   const tracksRef = useRef<RadioTrack[]>(radioTracks);
+  const activePlaylistTracksRef = useRef<RadioTrack[]>(activePlaylistTracks);
   const activeTrackIdRef = useRef<string>(activeTrackId);
   const repeatModeRef = useRef<RadioRepeatMode>(repeatMode);
 
   useEffect(() => {
     tracksRef.current = radioTracks;
   }, [radioTracks]);
+
+  useEffect(() => {
+    activePlaylistTracksRef.current = activePlaylistTracks;
+  }, [activePlaylistTracks]);
 
   useEffect(() => {
     activeTrackIdRef.current = activeTrackId;
@@ -292,17 +313,20 @@ export default function App() {
         }
       },
       onEnded: () => {
-        const list = tracksRef.current;
-        if (list.length === 0) {
+        const queue =
+          activePlaylistTracksRef.current.length > 0
+            ? activePlaylistTracksRef.current
+            : tracksRef.current;
+        if (queue.length === 0) {
           setIsRadioPlaying(false);
           return;
         }
         const currentIdx = Math.max(
           0,
-          list.findIndex((t) => t.id === activeTrackIdRef.current)
+          queue.findIndex((t) => t.id === activeTrackIdRef.current)
         );
         if (repeatModeRef.current === 'one') {
-          const sameTrack = list[currentIdx];
+          const sameTrack = queue[currentIdx];
           if (sameTrack) {
             setAudioCurrentTime(0);
             void cafeRadioPlayer.playTrack(sameTrack, true).then((ok) => {
@@ -311,7 +335,7 @@ export default function App() {
           }
           return;
         }
-        const nextTrack = list[(currentIdx + 1) % list.length];
+        const nextTrack = queue[(currentIdx + 1) % queue.length];
         if (nextTrack) {
           setActiveTrackId(nextTrack.id);
           setAudioCurrentTime(0);
@@ -431,10 +455,19 @@ export default function App() {
     }
   };
 
-  const handleSelectTrack = (trackId: string) => {
+  const handleSelectTrack = (trackId: string, playlistKey?: string) => {
     const track = radioTracks.find((t) => t.id === trackId);
     if (!track) return;
+    if (playlistKey !== undefined) {
+      setActivePlaylistKey(playlistKey);
+      activePlaylistTracksRef.current = resolvePlaylistTracks(
+        ostPlaylistGroups,
+        radioTracks,
+        playlistKey
+      );
+    }
     setActiveTrackId(trackId);
+    activeTrackIdRef.current = trackId;
     setAudioCurrentTime(0);
     setAudioDuration(0);
     cafeRadioPlayer.setVolume(radioVolume);
@@ -443,32 +476,55 @@ export default function App() {
     });
   };
 
+  const handlePlayPlaylist = (playlistKey: string) => {
+    const queue = resolvePlaylistTracks(ostPlaylistGroups, radioTracks, playlistKey);
+    if (queue.length === 0) return;
+    setActivePlaylistKey(playlistKey);
+    activePlaylistTracksRef.current = queue;
+    setRepeatMode('all');
+    repeatModeRef.current = 'all';
+    handleSelectTrack(queue[0].id, playlistKey);
+  };
+
   const handlePrevTrack = () => {
-    if (radioTracks.length === 0) return;
+    const queue = activePlaylistTracks.length > 0 ? activePlaylistTracks : radioTracks;
+    if (queue.length === 0) return;
     const idx = Math.max(
       0,
-      radioTracks.findIndex((t) => t.id === activeTrackId)
+      queue.findIndex((t) => t.id === activeTrackId)
     );
-    const prevIdx = (idx - 1 + radioTracks.length) % radioTracks.length;
-    handleSelectTrack(radioTracks[prevIdx].id);
+    const prevIdx = (idx - 1 + queue.length) % queue.length;
+    handleSelectTrack(queue[prevIdx].id);
   };
 
   const handleNextTrack = () => {
-    if (radioTracks.length === 0) return;
+    const queue = activePlaylistTracks.length > 0 ? activePlaylistTracks : radioTracks;
+    if (queue.length === 0) return;
     const idx = Math.max(
       0,
-      radioTracks.findIndex((t) => t.id === activeTrackId)
+      queue.findIndex((t) => t.id === activeTrackId)
     );
-    const nextIdx = (idx + 1) % radioTracks.length;
-    handleSelectTrack(radioTracks[nextIdx].id);
+    const nextIdx = (idx + 1) % queue.length;
+    handleSelectTrack(queue[nextIdx].id);
   };
 
   const handleToggleRepeatMode = () => {
     setRepeatMode((prev) => (prev === 'all' ? 'one' : 'all'));
   };
 
-  const handleSeek = (seconds: number) => {
-    cafeRadioPlayer.seek(seconds);
+  const handleSeek = (seconds: number, autoPlay = false) => {
+    const track = radioTracks.find((t) => t.id === activeTrackId) || radioTracks[0];
+    if (!track) return;
+    if (!activeTrackId) {
+      setActiveTrackId(track.id);
+      activeTrackIdRef.current = track.id;
+    }
+    cafeRadioPlayer.setVolume(radioVolume);
+    void cafeRadioPlayer.seek(seconds, track, autoPlay).then((playing) => {
+      if (autoPlay) {
+        setIsRadioPlaying(playing);
+      }
+    });
   };
 
   const handleChangeVolume = (val: number) => {
@@ -636,7 +692,10 @@ export default function App() {
         {modalPage === 'radio' && (
           <CafeRadioPage
             tracks={radioTracks}
+            works={publicData.works}
+            assets={publicData.assets}
             activeTrackId={activeTrackId}
+            activePlaylistKey={activePlaylistKey}
             isPlaying={isRadioPlaying}
             repeatMode={repeatMode}
             currentTime={audioCurrentTime}
@@ -646,6 +705,7 @@ export default function App() {
             radioEnabled={publicData.siteSettings.radioEnabled}
             onTogglePlay={handleToggleRadio}
             onSelectTrack={handleSelectTrack}
+            onPlayPlaylist={handlePlayPlaylist}
             onPrevTrack={handlePrevTrack}
             onNextTrack={handleNextTrack}
             onToggleRepeatMode={handleToggleRepeatMode}
