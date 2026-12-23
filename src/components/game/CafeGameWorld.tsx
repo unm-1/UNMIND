@@ -98,6 +98,8 @@ interface CafeGameWorldProps {
   activeEventTag?: string;
   guestDragEnabled?: boolean;
   baristaDialogues?: BaristaDialogueEntry[];
+  exteriorGuideText?: string;
+  interiorGuideText?: string;
   activeTrack?: RadioTrack;
   radioTracks?: RadioTrack[];
   works?: WorkItem[];
@@ -129,6 +131,8 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   activeEventTag,
   guestDragEnabled = true,
   baristaDialogues,
+  exteriorGuideText,
+  interiorGuideText,
   activeTrack,
   radioTracks = [],
   works = [],
@@ -540,13 +544,16 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
     setHoveredTip('찍찍! 바리스타가 새로운 자리로 총총 이동했어요.');
   };
 
+  const defaultExteriorGuide = `어서 오세요! ${brand.brandName} 앞입니다. 출입문을 클릭해 입장하거나 메뉴 입간판·낮/밤·사계절 효과를 눌러보세요.`;
+  const defaultInteriorGuide =
+    '메뉴판·디저트·축음기·우편함을 누르거나, 쥐 바리스타를 터치·드래그해 자리를 옮겨보세요!';
+
   const activeDialogue =
     scene === 'exterior'
-      ? `어서 오세요! ${brand.brandName} 앞입니다. 출입문을 클릭해 입장하거나 메뉴 입간판·낮/밤·사계절 효과를 눌러보세요.`
+      ? (exteriorGuideText ?? '').trim() || defaultExteriorGuide
       : isRelocatingMouse
         ? '이동할 카페 바닥 위치를 터치하거나 클릭해 주세요!'
-        : hoveredTip ||
-          '메뉴판·디저트·축음기·우편함을 누르거나, 쥐 바리스타를 터치·드래그해 자리를 옮겨보세요!';
+        : hoveredTip || (interiorGuideText ?? '').trim() || defaultInteriorGuide;
 
   const dialogueFrameSrc = assets.uiDialogueFrame?.src;
 

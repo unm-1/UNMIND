@@ -469,6 +469,8 @@ export interface SiteSettingsConfig {
   activeEventTag?: string;
   spatialLayout?: CafeSpatialLayoutConfig;
   baristaDialogues?: BaristaDialogueEntry[];
+  exteriorGuideText?: string;
+  interiorGuideText?: string;
 }
 
 export interface LegacySecuritySyncStatus {

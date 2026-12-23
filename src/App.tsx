@@ -612,6 +612,8 @@ export default function App() {
         activeEventTag={publicData.siteSettings.activeEventTag}
         guestDragEnabled={publicData.siteSettings.guestDragEnabled !== false}
         baristaDialogues={publicData.siteSettings.baristaDialogues}
+        exteriorGuideText={publicData.siteSettings.exteriorGuideText}
+        interiorGuideText={publicData.siteSettings.interiorGuideText}
         activeTrack={activeTrack}
         radioTracks={radioTracks}
         works={publicData.works}

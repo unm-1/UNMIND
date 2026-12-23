@@ -730,12 +730,14 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
     e.preventDefault();
     setSaving(true);
     try {
-      const nextSettings: SiteSettingsConfig = Array.isArray(settingsDraft.baristaDialogues)
-        ? {
-            ...settingsDraft,
-            baristaDialogues: sanitizeBaristaDialogues(settingsDraft.baristaDialogues),
-          }
-        : settingsDraft;
+      const nextSettings: SiteSettingsConfig = {
+        ...settingsDraft,
+        ...(Array.isArray(settingsDraft.baristaDialogues)
+          ? {baristaDialogues: sanitizeBaristaDialogues(settingsDraft.baristaDialogues)}
+          : {}),
+        exteriorGuideText: (settingsDraft.exteriorGuideText ?? '').trim().slice(0, 240),
+        interiorGuideText: (settingsDraft.interiorGuideText ?? '').trim().slice(0, 240),
+      };
       await onSaveAllSettings(brandDraft, envDraft, nextSettings);
       onDirtyChange(false);
       onToast('success', '카페 기본 환경 및 사이트 설정이 저장되었습니다.');
@@ -1455,6 +1457,89 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
         <p className="text-[11px] text-[#302019]/70 dark:text-[#DCC3A3]/70">
           빈 대사는 저장 시 자동 제외되며, 모든 대사를 비워두면 기본 대사가 표시됩니다. 대사당 최대 {BARISTA_DIALOGUE_MAX_LENGTH}자, 최대 {BARISTA_DIALOGUES_MAX_COUNT}개까지 등록할 수 있습니다.
         </p>
+
+        <div className="space-y-3 border-t border-dashed border-[#DCC3A3] pt-4 dark:border-[#4A3226]">
+          <div>
+            <h4 className="text-xs font-bold text-[#302019] dark:text-[#F8EEDD]">
+              하단 기본 안내 문구 (실외 · 실내)
+            </h4>
+            <p className="mt-0.5 text-[11px] text-[#302019]/70 dark:text-[#DCC3A3]/70">
+              방문자가 말풍선을 누르기 전 하단 대화창에 기본으로 보이는 안내 문구입니다. 비워두면 기본 안내 문구가 표시됩니다.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="exterior-guide-text"
+                  className="text-xs font-semibold text-[#713D16] dark:text-[#F5DFA4]"
+                >
+                  실외 기본 안내 문구
+                </label>
+                {settingsDraft.exteriorGuideText && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsDraft({...settingsDraft, exteriorGuideText: ''});
+                      onDirtyChange(true);
+                    }}
+                    className="text-[10px] font-semibold text-[#713D16] hover:underline dark:text-[#DCC3A3]"
+                  >
+                    기본값 복원
+                  </button>
+                )}
+              </div>
+              <textarea
+                id="exterior-guide-text"
+                rows={2}
+                maxLength={240}
+                value={settingsDraft.exteriorGuideText ?? ''}
+                onChange={(e) => {
+                  setSettingsDraft({...settingsDraft, exteriorGuideText: e.target.value});
+                  onDirtyChange(true);
+                }}
+                placeholder={`어서 오세요! ${brandDraft.brandName} 앞입니다. 출입문을 클릭해 입장하거나 메뉴 입간판·낮/밤·사계절 효과를 눌러보세요.`}
+                className="w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 text-xs leading-relaxed dark:border-[#4A3226] dark:bg-[#241711]"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="interior-guide-text"
+                  className="text-xs font-semibold text-[#713D16] dark:text-[#F5DFA4]"
+                >
+                  실내 기본 안내 문구
+                </label>
+                {settingsDraft.interiorGuideText && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsDraft({...settingsDraft, interiorGuideText: ''});
+                      onDirtyChange(true);
+                    }}
+                    className="text-[10px] font-semibold text-[#713D16] hover:underline dark:text-[#DCC3A3]"
+                  >
+                    기본값 복원
+                  </button>
+                )}
+              </div>
+              <textarea
+                id="interior-guide-text"
+                rows={2}
+                maxLength={240}
+                value={settingsDraft.interiorGuideText ?? ''}
+                onChange={(e) => {
+                  setSettingsDraft({...settingsDraft, interiorGuideText: e.target.value});
+                  onDirtyChange(true);
+                }}
+                placeholder="메뉴판·디저트·축음기·우편함을 누르거나, 쥐 바리스타를 터치·드래그해 자리를 옮겨보세요!"
+                className="w-full rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 text-xs leading-relaxed dark:border-[#4A3226] dark:bg-[#241711]"
+              />
+            </div>
+          </div>
+        </div>
       </section>
     </form>
   );
