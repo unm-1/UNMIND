@@ -11,8 +11,6 @@ import {
   Minimize2,
   Minus,
   Moon,
-  Pause,
-  Play,
   Plus,
   RotateCcw,
   SlidersHorizontal,
@@ -26,9 +24,11 @@ import type {
   RadioTrack,
   SeasonType,
   TimeOfDay,
+  WorkItem,
 } from '../../types/cafe';
 import type {MinimapRectPct} from '../../utils/cafeViewport';
 import type {MenuBoardTab} from './CafeMenuBoardModal';
+import {RadioQuickMenu} from './RadioQuickMenu';
 
 export interface ExploreQuickMenuItem {
   id: string;
@@ -55,6 +55,8 @@ interface CafeExploreHudProps {
   isNativeFullscreen: boolean;
   isRadioPlaying: boolean;
   activeTrack?: RadioTrack;
+  radioTracks?: RadioTrack[];
+  works?: WorkItem[];
   quickMenuItems: ExploreQuickMenuItem[];
   navMenuItems?: NavDirectoryItem[];
   onZoomIn: () => void;
@@ -69,6 +71,7 @@ interface CafeExploreHudProps {
   onChangeTimePreset?: (preset: AdminDefaultTimePreset) => void;
   onChangeSeason: (season: SeasonType) => void;
   onToggleRadio: () => void;
+  onSelectTrack?: (trackId: string) => void;
   onOpenModal: (page: PageId, menuTab?: MenuBoardTab) => void;
 }
 
@@ -120,6 +123,8 @@ export const CafeExploreHud: React.FC<CafeExploreHudProps> = ({
   isNativeFullscreen,
   isRadioPlaying,
   activeTrack,
+  radioTracks = [],
+  works = [],
   quickMenuItems,
   onZoomIn,
   onZoomOut,
@@ -133,6 +138,7 @@ export const CafeExploreHud: React.FC<CafeExploreHudProps> = ({
   onChangeTimePreset,
   onChangeSeason,
   onToggleRadio,
+  onSelectTrack,
   onOpenModal,
 }) => {
   const [showMinimap, setShowMinimap] = useState(true);
@@ -309,24 +315,16 @@ export const CafeExploreHud: React.FC<CafeExploreHudProps> = ({
               <span>시간·계절</span>
             </button>
 
-            {/* CAFÉ RADIO Toggle */}
-            <button
-              type="button"
-              onClick={onToggleRadio}
-              className={`inline-flex min-h-[36px] items-center gap-1 rounded-xs border px-2.5 py-1 text-[11px] font-semibold shadow transition-colors ${
-                isRadioPlaying
-                  ? 'border-[#96B78B] bg-[#566B50] text-[#F8EEDD]'
-                  : 'border-[#AC7D55] bg-[#241711]/95 text-[#F8EEDD] hover:bg-[#3A251B]'
-              }`}
-              title={`CAFÉ RADIO: ${activeTrack?.title || '작품 OST'}`}
-            >
-              {isRadioPlaying ? (
-                <Pause className="h-3.5 w-3.5" />
-              ) : (
-                <Play className="h-3.5 w-3.5" />
-              )}
-              <span className="font-pixel text-[10px]">RADIO</span>
-            </button>
+            {/* CAFÉ RADIO Toggle + Quick Song Picker */}
+            <RadioQuickMenu
+              tracks={radioTracks}
+              works={works}
+              activeTrack={activeTrack}
+              isRadioPlaying={isRadioPlaying}
+              variant="hud"
+              onToggleRadio={onToggleRadio}
+              onSelectTrack={(trackId) => onSelectTrack?.(trackId)}
+            />
 
             {/* Quick Menu Drawer Toggle */}
             {quickMenuItems.length > 0 && (

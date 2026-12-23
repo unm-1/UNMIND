@@ -7,8 +7,6 @@ import {
   MessageCircle,
   Minus,
   Moon,
-  Pause,
-  Play,
   Plus,
   RotateCcw,
   Sun,
@@ -37,6 +35,7 @@ import type {
   SeasonType,
   SiteBrandConfig,
   TimeOfDay,
+  WorkItem,
 } from '../../types/cafe';
 import {SafeImage} from '../common/SafeImage';
 import {
@@ -55,6 +54,7 @@ import {
 } from '../pixel/PixelSprites';
 import {CafeExploreHud} from './CafeExploreHud';
 import type {MenuBoardTab} from './CafeMenuBoardModal';
+import {RadioQuickMenu} from './RadioQuickMenu';
 import {BackgroundLayer} from './layers/BackgroundLayer';
 import {CafeDecorLayer} from './layers/CafeDecorLayer';
 import {CafeGuestsLayer} from './layers/CafeGuestsLayer';
@@ -99,6 +99,8 @@ interface CafeGameWorldProps {
   guestDragEnabled?: boolean;
   baristaDialogues?: BaristaDialogueEntry[];
   activeTrack?: RadioTrack;
+  radioTracks?: RadioTrack[];
+  works?: WorkItem[];
   isRadioPlaying: boolean;
   weatherEffectsEnabled?: boolean;
   animationsEnabled?: boolean;
@@ -110,6 +112,7 @@ interface CafeGameWorldProps {
   onChangeTimePreset?: (preset: AdminDefaultTimePreset) => void;
   onChangeSeason: (season: SeasonType) => void;
   onToggleRadio: () => void;
+  onSelectTrack?: (trackId: string) => void;
 }
 
 export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
@@ -127,6 +130,8 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   guestDragEnabled = true,
   baristaDialogues,
   activeTrack,
+  radioTracks = [],
+  works = [],
   isRadioPlaying,
   weatherEffectsEnabled = true,
   animationsEnabled = true,
@@ -138,6 +143,7 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   onChangeTimePreset,
   onChangeSeason,
   onToggleRadio,
+  onSelectTrack,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [isEntering, setIsEntering] = useState(false);
@@ -777,6 +783,8 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               isNativeFullscreen={isNativeFullscreen}
               isRadioPlaying={isRadioPlaying}
               activeTrack={activeTrack}
+              radioTracks={radioTracks}
+              works={works}
               quickMenuItems={mobileRooms}
               navMenuItems={navMenuItems}
               onZoomIn={viewport.zoomIn}
@@ -791,6 +799,7 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               onChangeTimePreset={onChangeTimePreset}
               onChangeSeason={onChangeSeason}
               onToggleRadio={onToggleRadio}
+              onSelectTrack={onSelectTrack}
               onOpenModal={onOpenModal}
             />
           )}
@@ -994,24 +1003,16 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               })}
             </div>
 
-            {/* Mini Radio Trigger */}
-            <button
-              type="button"
-              onClick={onToggleRadio}
-              className={`inline-flex items-center gap-1.5 rounded-sm border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                isRadioPlaying
-                  ? 'border-[#566B50] bg-[#566B50] text-[#F8EEDD]'
-                  : 'border-[#DCC3A3] bg-[#F8EEDD] text-[#302019] hover:border-[#713D16] dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3]'
-              }`}
-              title={`CAFÉ RADIO: ${activeTrack?.title || '작품 OST'}`}
-            >
-              {isRadioPlaying ? (
-                <Pause className="h-3.5 w-3.5" />
-              ) : (
-                <Play className="h-3.5 w-3.5" />
-              )}
-              <span className="font-pixel text-[11px]">RADIO</span>
-            </button>
+            {/* Mini Radio Trigger + Quick Song Picker */}
+            <RadioQuickMenu
+              tracks={radioTracks}
+              works={works}
+              activeTrack={activeTrack}
+              isRadioPlaying={isRadioPlaying}
+              variant="bar"
+              onToggleRadio={onToggleRadio}
+              onSelectTrack={(trackId) => onSelectTrack?.(trackId)}
+            />
 
             {/* Primary Platform (CRACK) & External Shortcut Links */}
             {brand.showPlatformShortcut !== false &&

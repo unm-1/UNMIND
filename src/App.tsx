@@ -613,6 +613,8 @@ export default function App() {
         guestDragEnabled={publicData.siteSettings.guestDragEnabled !== false}
         baristaDialogues={publicData.siteSettings.baristaDialogues}
         activeTrack={activeTrack}
+        radioTracks={radioTracks}
+        works={publicData.works}
         isRadioPlaying={isRadioPlaying}
         weatherEffectsEnabled={publicData.environment.weatherEffectsEnabled}
         animationsEnabled={publicData.environment.animationsEnabled}
@@ -627,6 +629,7 @@ export default function App() {
         onChangeTimePreset={handleVisitorChangeTimePreset}
         onChangeSeason={handleVisitorChangeSeason}
         onToggleRadio={handleToggleRadio}
+        onSelectTrack={(trackId) => handleSelectTrack(trackId)}
       />
 
       {/* In-Game Framed Modal Overlays */}
