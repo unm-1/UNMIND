@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Coffee,
   Copy,
   Edit3,
   Eye,
@@ -39,6 +40,7 @@ import type {
   GuestTimeSlot,
   MenuZoneLabelAnchor,
   MenuZoneOverride,
+  PairingMenuItem,
   PixelCollectionCategory,
   PixelCollectionItem,
   SeasonType,
@@ -77,12 +79,14 @@ import {
   isSupportedPixelImageFormatHint,
   makeDecorPlacementId,
   makePixelCollectionId,
+  normalizeUrlForDuplicateCheck,
   PIXEL_CATEGORY_LABEL_MAP,
   PIXEL_COLLECTION_CATEGORIES,
   sanitizeDecorEventDate,
   sanitizeDecorEventTag,
   sanitizePixelImageUrl,
 } from '../../utils/pixelCollection';
+import {PAIRING_CATEGORY_LABELS} from '../../utils/roastingPairing';
 import {BackgroundLayer} from '../game/layers/BackgroundLayer';
 import {ObjectsLayer} from '../game/layers/ObjectsLayer';
 import {
@@ -453,6 +457,8 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
   );
   const [hasDecorDraftChanges, setHasDecorDraftChanges] = useState(false);
   const [decorVaultPickerOpen, setDecorVaultPickerOpen] = useState(false);
+  const [decorMenuPickerOpen, setDecorMenuPickerOpen] = useState(false);
+  const [decorMenuSearch, setDecorMenuSearch] = useState('');
 
   // Built-in Spatial Layout Studio State (Background / Furniture / Menu Hitboxes)
   const [spatialDraft, setSpatialDraft] = useState<CafeSpatialLayoutConfig>(() =>
@@ -713,6 +719,45 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
     works.forEach((w) => map.set(w.id, w.code));
     return map;
   }, [works]);
+
+  const pairingMenusWithImages = useMemo(
+    () => (siteSettings?.pairingMenuCatalog ?? []).filter((m) => Boolean((m.imageUrl ?? '').trim())),
+    [siteSettings?.pairingMenuCatalog]
+  );
+
+  const linkedWorksByPairingMenuId = useMemo(() => {
+    const map = new Map<string, WorkItem[]>();
+    works.forEach((w) => {
+      if (w.pairingDrinkMode === 'catalog' && w.pairingDrinkId) {
+        const list = map.get(w.pairingDrinkId) ?? [];
+        if (!list.some((x) => x.id === w.id)) list.push(w);
+        map.set(w.pairingDrinkId, list);
+      }
+      if (w.pairingDessertMode === 'catalog' && w.pairingDessertId) {
+        const list = map.get(w.pairingDessertId) ?? [];
+        if (!list.some((x) => x.id === w.id)) list.push(w);
+        map.set(w.pairingDessertId, list);
+      }
+    });
+    return map;
+  }, [works]);
+
+  const filteredPairingMenusForDecor = useMemo(() => {
+    const q = decorMenuSearch.trim().toLowerCase();
+    if (!q) return pairingMenusWithImages;
+    return pairingMenusWithImages.filter((m) => {
+      const catLabel = PAIRING_CATEGORY_LABELS[m.category] ?? '';
+      const linkedTitles = (linkedWorksByPairingMenuId.get(m.id) ?? [])
+        .map((w) => w.title)
+        .join(' ');
+      return (
+        m.name.toLowerCase().includes(q) ||
+        (m.englishName ?? '').toLowerCase().includes(q) ||
+        catLabel.toLowerCase().includes(q) ||
+        linkedTitles.toLowerCase().includes(q)
+      );
+    });
+  }, [pairingMenusWithImages, decorMenuSearch, linkedWorksByPairingMenuId]);
 
   const knownCharacterNames = useMemo(() => {
     const set = new Set<string>();
@@ -1216,28 +1261,13 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
     setHasDecorDraftChanges(true);
   };
 
-  const handleAddAssetToDecorStage = async (asset: PixelCollectionItem) => {
-    setDecorVaultPickerOpen(false);
-    const sameSceneCount = decorDraft.filter((d) => d.scene === studioScene).length;
-    const offsetX = Math.min(86, 20 + ((sameSceneCount * 9) % 62));
-    const offsetY = studioScene === 'exterior' ? 76 : 68;
-    const newDecor: CafeDecorPlacement = {
-      id: makeDecorPlacementId(),
-      collectionItemId: asset.id,
-      name: asset.name,
-      imageUrl: asset.imageUrl,
-      scene: studioScene,
-      x: offsetX,
-      y: offsetY,
-      scale: 1,
-      flipX: false,
-      layerOrder: Math.min(99, 10 + sameSceneCount),
-      timeSlot: 'all',
-      season: 'all',
-      isVisible: true,
-      sortOrder: decorDraft.length + 1,
-    };
+  const pickPrimaryLinkedWorkId = (menuId: string): string | undefined => {
+    const list = linkedWorksByPairingMenuId.get(menuId) ?? [];
+    if (list.length === 0) return undefined;
+    return (list.find((w) => w.isPublic !== false) ?? list[0])?.id;
+  };
 
+  const persistNewDecorPlacement = async (newDecor: CafeDecorPlacement) => {
     const prevDraft = decorDraft;
     setDecorDraft((prev) => [...prev, newDecor]);
     setSelectedDecorId(newDecor.id);
@@ -1257,6 +1287,80 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleAddAssetToDecorStage = async (asset: PixelCollectionItem) => {
+    setDecorVaultPickerOpen(false);
+    const sameSceneCount = decorDraft.filter((d) => d.scene === studioScene).length;
+    const offsetX = Math.min(86, 20 + ((sameSceneCount * 9) % 62));
+    const offsetY = studioScene === 'exterior' ? 76 : 68;
+    const assetNorm = normalizeUrlForDuplicateCheck(asset.imageUrl);
+    const matchedMenu = assetNorm
+      ? pairingMenusWithImages.find(
+          (m) => normalizeUrlForDuplicateCheck(m.imageUrl ?? '') === assetNorm
+        )
+      : undefined;
+    const autoWorkId =
+      asset.workId || (matchedMenu ? pickPrimaryLinkedWorkId(matchedMenu.id) : undefined);
+
+    const newDecor: CafeDecorPlacement = {
+      id: makeDecorPlacementId(),
+      collectionItemId: asset.id,
+      ...(matchedMenu ? {pairingMenuId: matchedMenu.id} : {}),
+      ...(autoWorkId ? {workId: autoWorkId} : {}),
+      name: asset.name,
+      imageUrl: asset.imageUrl,
+      scene: studioScene,
+      x: offsetX,
+      y: offsetY,
+      scale: 1,
+      flipX: false,
+      layerOrder: Math.min(99, 10 + sameSceneCount),
+      timeSlot: 'all',
+      season: 'all',
+      isVisible: true,
+      sortOrder: decorDraft.length + 1,
+    };
+
+    await persistNewDecorPlacement(newDecor);
+  };
+
+  const handleAddMenuToDecorStage = async (menu: PairingMenuItem) => {
+    setDecorMenuPickerOpen(false);
+    const cleanUrl = sanitizePixelImageUrl(menu.imageUrl ?? '');
+    if (!cleanUrl) {
+      onToast('error', '유효한 이미지 URL이 등록된 메뉴만 배치할 수 있습니다.');
+      return;
+    }
+    const sameSceneCount = decorDraft.filter((d) => d.scene === studioScene).length;
+    const offsetX = Math.min(86, 20 + ((sameSceneCount * 9) % 62));
+    const offsetY = studioScene === 'exterior' ? 76 : 68;
+    const menuNorm = normalizeUrlForDuplicateCheck(cleanUrl);
+    const matchedVaultItem = menuNorm
+      ? items.find((it) => normalizeUrlForDuplicateCheck(it.imageUrl) === menuNorm)
+      : undefined;
+    const autoWorkId = pickPrimaryLinkedWorkId(menu.id) ?? matchedVaultItem?.workId;
+
+    const newDecor: CafeDecorPlacement = {
+      id: makeDecorPlacementId(),
+      ...(matchedVaultItem ? {collectionItemId: matchedVaultItem.id} : {}),
+      pairingMenuId: menu.id,
+      ...(autoWorkId ? {workId: autoWorkId} : {}),
+      name: menu.name,
+      imageUrl: cleanUrl,
+      scene: studioScene,
+      x: offsetX,
+      y: offsetY,
+      scale: 1,
+      flipX: false,
+      layerOrder: Math.min(99, 10 + sameSceneCount),
+      timeSlot: 'all',
+      season: 'all',
+      isVisible: true,
+      sortOrder: decorDraft.length + 1,
+    };
+
+    await persistNewDecorPlacement(newDecor);
   };
 
   const handleSaveDecorBatch = async () => {
@@ -1391,14 +1495,27 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
             </button>
           )}
           {subTab === 'decor' && (
-            <button
-              type="button"
-              onClick={() => setDecorVaultPickerOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-sm bg-[#713D16] px-4 py-2 text-xs font-semibold text-[#F8EEDD] hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C]"
-            >
-              <ImagePlus className="h-3.5 w-3.5" />
-              <span>보관함에서 장식 추가</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setDecorMenuSearch('');
+                  setDecorMenuPickerOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-sm border border-[#713D16] bg-[#EFE0C6] px-3.5 py-2 text-xs font-semibold text-[#713D16] hover:bg-[#E7D1AE] dark:border-[#AC7D55] dark:bg-[#332118] dark:text-[#F5DFA4]"
+              >
+                <Coffee className="h-3.5 w-3.5" />
+                <span>페어링 메뉴에서 추가</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDecorVaultPickerOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-sm bg-[#713D16] px-4 py-2 text-xs font-semibold text-[#F8EEDD] hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C]"
+              >
+                <ImagePlus className="h-3.5 w-3.5" />
+                <span>보관함에서 장식 추가</span>
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -2460,6 +2577,30 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
                       </div>
                     </div>
 
+                    <div className="lg:col-span-4">
+                      <label className="flex items-center gap-1 font-semibold">
+                        <Link2 className="h-3.5 w-3.5 text-[#713D16] dark:text-[#AC7D55]" />
+                        <span>연결 작품 (클릭 시 작품 상세 버튼 표시)</span>
+                      </label>
+                      <select
+                        value={selectedDecor.workId ?? ''}
+                        onChange={(e) =>
+                          updateSelectedDecorDraft({
+                            workId: e.target.value || undefined,
+                          })
+                        }
+                        className="mt-1 w-full rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-1.5 dark:border-[#4A3226] dark:bg-[#1B110C]"
+                      >
+                        <option value="">연결 안 함 (단순 장식 · 클릭 비활성)</option>
+                        {works.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.title}
+                            {w.isPublic === false ? ' [비공개]' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
                     <div className="flex flex-wrap items-end gap-1.5 lg:col-span-8">
                       <button
                         type="button"
@@ -2612,6 +2753,12 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
                           {(decor.eventStartDate || decor.eventEndDate) && (
                             <span className="rounded-xs border border-[#DCC3A3] px-1.5 py-0.5 font-mono-tabular text-[10px] dark:border-[#4A3226]">
                               {decor.eventStartDate || '...'} ~ {decor.eventEndDate || '...'}
+                            </span>
+                          )}
+                          {decor.workId && (
+                            <span className="inline-flex items-center gap-0.5 rounded-xs border border-[#566B50]/50 bg-[#566B50]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#3D5237] dark:text-[#96B78B]">
+                              <Link2 className="h-2.5 w-2.5" />
+                              <span>{workTitleById.get(decor.workId) ?? '작품 연결됨'}</span>
                             </span>
                           )}
                         </div>
@@ -3790,6 +3937,106 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
         onSelect={(asset) => void handleAddAssetToDecorStage(asset)}
         onClose={() => setDecorVaultPickerOpen(false)}
       />
+
+      {/* Pairing Menu Image Picker Modal for Decor Studio */}
+      {decorMenuPickerOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="페어링 메뉴에서 카페 장식 이미지 선택"
+          onClick={() => setDecorMenuPickerOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A100C]/75 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[85dvh] w-full max-w-2xl flex-col overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#F8EEDD] text-[#302019] shadow-2xl dark:border-[#AC7D55] dark:bg-[#1B110C] dark:text-[#F8EEDD]"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[#DCC3A3] bg-[#F3E6D0] px-4 py-3 dark:border-[#4A3226] dark:bg-[#241711]">
+              <div>
+                <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#713D16] dark:text-[#F5DFA4]">
+                  <Coffee className="h-4 w-4" />
+                  <span>페어링 메뉴 이미지로 카페 장식 추가</span>
+                </h3>
+                <p className="mt-0.5 text-[11px] opacity-80">
+                  메뉴에 등록된 이미지를 {studioScene === 'exterior' ? '실외' : '실내'} 무대에 배치합니다. 작품과 연결된 메뉴는 작품 링크가 자동으로 설정됩니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDecorMenuPickerOpen(false)}
+                className="rounded-xs border border-[#DCC3A3] p-1.5 dark:border-[#4A3226]"
+                aria-label="닫기"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="border-b border-[#DCC3A3] p-3 dark:border-[#4A3226]">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 opacity-60" />
+                <input
+                  type="text"
+                  value={decorMenuSearch}
+                  onChange={(e) => setDecorMenuSearch(e.target.value)}
+                  placeholder="메뉴명, 분류, 연결 작품 검색..."
+                  className="w-full rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] py-1.5 pl-8 pr-3 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3">
+              {filteredPairingMenusForDecor.length === 0 ? (
+                <div className="rounded-sm border border-dashed border-[#DCC3A3] bg-[#FBF5EA] p-8 text-center text-xs opacity-75 dark:border-[#4A3226] dark:bg-[#241711]">
+                  {pairingMenusWithImages.length === 0
+                    ? '이미지가 등록된 페어링 메뉴가 없습니다. 작품 관리 → 페어링 메뉴 탭에서 메뉴 이미지를 먼저 등록해 주세요.'
+                    : '검색 조건에 맞는 페어링 메뉴가 없습니다.'}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {filteredPairingMenusForDecor.map((menu) => {
+                    const linkedList = linkedWorksByPairingMenuId.get(menu.id) ?? [];
+                    return (
+                      <button
+                        key={menu.id}
+                        type="button"
+                        onClick={() => void handleAddMenuToDecorStage(menu)}
+                        className="flex items-center gap-3 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-2.5 text-left text-xs transition-colors hover:border-[#713D16] hover:bg-[#EFE0C6] dark:border-[#4A3226] dark:bg-[#241711] dark:hover:border-[#AC7D55] dark:hover:bg-[#332118]"
+                      >
+                        <div
+                          style={CHECKERBOARD_STYLE}
+                          className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[#DCC3A3] p-0.5 dark:border-[#4A3226]"
+                        >
+                          <img
+                            src={menu.imageUrl}
+                            alt={menu.name}
+                            referrerPolicy="no-referrer"
+                            className="pixel-art h-full w-full object-contain"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-[10px] font-semibold text-[#713D16] dark:text-[#AC7D55]">
+                              {PAIRING_CATEGORY_LABELS[menu.category]}
+                            </span>
+                            <span className="truncate font-bold">{menu.name}</span>
+                          </div>
+                          {linkedList.length > 0 ? (
+                            <p className="mt-0.5 truncate text-[10px] font-semibold text-[#3D5237] dark:text-[#96B78B]">
+                              연결 작품: {linkedList.map((w) => w.title).join(', ')}
+                            </p>
+                          ) : (
+                            <p className="mt-0.5 text-[10px] opacity-60">연결된 작품 없음 (배치 후 지정 가능)</p>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

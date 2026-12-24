@@ -461,13 +461,15 @@ service cloud.firestore {
             'createdAt', 'updatedAt'
           ]) &&
           data.keys().hasOnly([
-            'id', 'collectionItemId', 'name', 'imageUrl', 'scene', 'x', 'y',
+            'id', 'collectionItemId', 'pairingMenuId', 'workId', 'name', 'imageUrl', 'scene', 'x', 'y',
             'scale', 'flipX', 'layerOrder', 'timeSlot', 'season',
             'eventTag', 'eventStartDate', 'eventEndDate',
             'isVisible', 'sortOrder', 'createdAt', 'updatedAt'
           ]) &&
           data.id is string && data.id == decorId && data.id.size() <= 128 &&
           (!('collectionItemId' in data) || (data.collectionItemId is string && data.collectionItemId.size() <= 128)) &&
+          (!('pairingMenuId' in data) || (data.pairingMenuId is string && data.pairingMenuId.size() <= 128)) &&
+          (!('workId' in data) || (data.workId is string && data.workId.size() <= 128)) &&
           data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
           data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 1024 &&
           (data.imageUrl.matches('^https?://.*') || data.imageUrl.matches('^/[^/].*')) &&

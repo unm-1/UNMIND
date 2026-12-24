@@ -168,6 +168,7 @@ interface CafeGameWorldProps {
   onChangeSeason: (season: SeasonType) => void;
   onToggleRadio: () => void;
   onSelectTrack?: (trackId: string) => void;
+  onSelectWork?: (work: WorkItem) => void;
 }
 
 export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
@@ -201,12 +202,32 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   onChangeSeason,
   onToggleRadio,
   onSelectTrack,
+  onSelectWork,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [isEntering, setIsEntering] = useState(false);
   const [hoveredTip, setHoveredTip] = useState<string | null>(null);
   const [speechPopupOpen, setSpeechPopupOpen] = useState(false);
   const [dialogueIndex, setDialogueIndex] = useState(0);
+  const [activeDecorPopover, setActiveDecorPopover] = useState<{
+    decor: CafeDecorPlacement;
+    work: WorkItem;
+  } | null>(null);
+
+  useEffect(() => {
+    setActiveDecorPopover(null);
+  }, [scene, hasOpenModal]);
+
+  useEffect(() => {
+    if (!activeDecorPopover) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActiveDecorPopover(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeDecorPopover]);
 
   const activeBaristaDialogues = useMemo(
     () => resolveBaristaDialogues(baristaDialogues),
@@ -675,10 +696,20 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
             <CafeDecorLayer
               scene={scene}
               decors={cafeDecor}
+              works={works}
               timeOfDay={timeOfDay}
               timePreset={timePreset}
               season={season}
               activeEventTag={activeEventTag}
+              onSelectDecorWork={
+                onSelectWork
+                  ? (payload) =>
+                      setActiveDecorPopover((prev) =>
+                        prev?.decor.id === payload.decor.id ? null : payload
+                      )
+                  : undefined
+              }
+              onHoverTip={setHoveredTip}
             />
 
             {/* Layer 2.5: Interactive Café Guests Layer */}
@@ -725,7 +756,61 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
                 <div className="pointer-events-none absolute inset-x-4 bottom-[6%] top-[50%] rounded-sm border-2 border-dashed border-[#F5DFA4]/80 bg-[#F5DFA4]/8" />
               </div>
             )}
+
           </div>
+
+          {/* Floating Work-Detail Popover for Work-Linked Decor / Menu Images (outside zoom transform) */}
+          {activeDecorPopover && onSelectWork && (
+            <>
+              <div
+                aria-hidden="true"
+                onClick={() => setActiveDecorPopover(null)}
+                className="pointer-events-auto absolute inset-0 z-[34]"
+              />
+              <div
+                role="dialog"
+                aria-label={`${activeDecorPopover.decor.name} 작품 안내`}
+                className="pointer-events-auto absolute bottom-3 left-1/2 z-[35] flex w-[min(92%,340px)] -translate-x-1/2 items-center gap-3 rounded-sm border-2 border-[#AC7D55] bg-[#2B1B14]/95 px-3.5 py-2.5 text-[#F8EEDD] shadow-2xl backdrop-blur-xs"
+              >
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[#AC7D55]/60 bg-[#1B110C] p-1">
+                  <img
+                    src={activeDecorPopover.decor.imageUrl}
+                    alt={activeDecorPopover.decor.name}
+                    referrerPolicy="no-referrer"
+                    className="pixel-art h-full w-full object-contain"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-pixel text-[11px] text-[#F5DFA4]">
+                    {activeDecorPopover.decor.name}
+                  </p>
+                  <p className="mt-0.5 truncate text-xs font-bold text-[#F8EEDD]">
+                    {activeDecorPopover.work.title}
+                  </p>
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetWork = activeDecorPopover.work;
+                        setActiveDecorPopover(null);
+                        onSelectWork(targetWork);
+                      }}
+                      className="rounded-xs bg-[#AC7D55] px-2.5 py-1 text-[11px] font-bold text-[#1A100C] hover:bg-[#F5DFA4]"
+                    >
+                      작품 상세
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveDecorPopover(null)}
+                      className="rounded-xs border border-[#AC7D55]/55 px-2 py-1 text-[11px] text-[#DCC3A3] hover:border-[#F5DFA4] hover:text-[#F8EEDD]"
+                    >
+                      닫기
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
 
           {/* Layer 4: Crisp 1x UI Decoration, Live Clock HUD & Speech Popup Overlay (outside zoom transform) */}
           <UiDecorationLayer

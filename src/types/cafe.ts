@@ -383,6 +383,8 @@ export type DecorSeasonSlot = 'all' | SeasonType;
 export interface CafeDecorPlacement {
   id: string;
   collectionItemId?: string;
+  pairingMenuId?: string;
+  workId?: string;
   name: string;
   imageUrl: string;
   scene: DecorSceneType;

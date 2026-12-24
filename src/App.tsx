@@ -632,6 +632,7 @@ export default function App() {
         onChangeSeason={handleVisitorChangeSeason}
         onToggleRadio={handleToggleRadio}
         onSelectTrack={(trackId) => handleSelectTrack(trackId)}
+        onSelectWork={setSelectedWork}
       />
 
       {/* In-Game Framed Modal Overlays */}

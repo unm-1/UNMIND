@@ -691,6 +691,8 @@ function mapCafeDecorFromDoc(data: DocumentData): CafeDecorPlacement {
   return sanitizeCafeDecorPlacement({
     id: String(data.id ?? ''),
     collectionItemId: data.collectionItemId ? String(data.collectionItemId) : undefined,
+    pairingMenuId: data.pairingMenuId ? String(data.pairingMenuId) : undefined,
+    workId: data.workId ? String(data.workId) : undefined,
     name: String(data.name ?? ''),
     imageUrl: String(data.imageUrl ?? ''),
     scene: normalizeDecorScene(data.scene),
@@ -721,6 +723,8 @@ function buildCafeDecorPayload(decor: CafeDecorPlacement, id: string) {
   return sanitizeFirestoreValue({
     id,
     collectionItemId: normalized.collectionItemId ?? '',
+    pairingMenuId: normalized.pairingMenuId ?? '',
+    workId: normalized.workId ?? '',
     name: normalized.name,
     imageUrl: normalized.imageUrl,
     scene: normalized.scene,

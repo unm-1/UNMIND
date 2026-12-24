@@ -267,6 +267,14 @@ export function sanitizeCafeDecorPlacement(
     rawDecor.collectionItemId ?? '',
     128
   ).replace(/[^a-zA-Z0-9_-]/g, '');
+  const pairingMenuId = sanitizeCatalogText(
+    rawDecor.pairingMenuId ?? '',
+    128
+  ).replace(/[^a-zA-Z0-9_-]/g, '');
+  const workId = sanitizeCatalogText(
+    rawDecor.workId ?? '',
+    128
+  ).replace(/[^a-zA-Z0-9_-]/g, '');
   const coords = clampDecorCoordinates(Number(rawDecor.x), Number(rawDecor.y));
   const layerOrder = Number.isFinite(Number(rawDecor.layerOrder))
     ? Math.max(1, Math.min(99, Math.round(Number(rawDecor.layerOrder))))
@@ -278,6 +286,8 @@ export function sanitizeCafeDecorPlacement(
   return sanitizeFirestoreValue({
     id,
     ...(collectionItemId ? {collectionItemId} : {}),
+    ...(pairingMenuId ? {pairingMenuId} : {}),
+    ...(workId ? {workId} : {}),
     name: sanitizeCatalogText(rawDecor.name ?? '', 100) || '카페 장식',
     imageUrl: sanitizePixelImageUrl(rawDecor.imageUrl),
     scene: normalizeDecorScene(rawDecor.scene),

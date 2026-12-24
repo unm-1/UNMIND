@@ -371,6 +371,8 @@
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "collectionItemId": { "type": "string", "maxLength": 128 },
+        "pairingMenuId": { "type": "string", "maxLength": 128 },
+        "workId": { "type": "string", "maxLength": 128 },
         "name": { "type": "string", "minLength": 1, "maxLength": 100 },
         "imageUrl": { "type": "string", "minLength": 1, "maxLength": 1024 },
         "scene": { "type": "string", "enum": ["interior", "exterior"] },
