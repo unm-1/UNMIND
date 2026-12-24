@@ -32,6 +32,7 @@ import type {
   PairingMenuCategory,
   PairingMenuItem,
   PairingSelectionMode,
+  PixelCollectionItem,
   ReceiptEntry,
   RoastLevelCode,
   RoastStage,
@@ -83,6 +84,7 @@ import {
   type ToastKind,
 } from './AdminHelpers';
 import {AdminPairingMenuTab} from './AdminPairingMenuTab';
+import {PixelCollectionPickerModal} from './AdminPixelCollectionSection';
 import {MarkdownEditorField} from './MarkdownEditorField';
 import {MediaUrlFieldActions} from './MediaUrlFieldActions';
 
@@ -93,6 +95,7 @@ interface AdminWorksSectionProps {
   notes: BaristaNote[];
   receipts: ReceiptEntry[];
   assets: Record<string, AssetSlot>;
+  pixelCollection?: PixelCollectionItem[];
   onReload: () => Promise<void>;
   onToast: (kind: ToastKind, text: string) => void;
   onRequestConfirm: (dialog: ConfirmDialogState) => void;
@@ -122,6 +125,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
   notes,
   receipts,
   assets,
+  pixelCollection = [],
   onReload,
   onToast,
   onRequestConfirm,
@@ -173,6 +177,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
     'coffee'
   );
   const [pairingConvertBusy, setPairingConvertBusy] = useState(false);
+  const [pairingPixelPickerOpen, setPairingPixelPickerOpen] = useState(false);
 
   // Secondary sub-editors
   const [editingRoast, setEditingRoast] = useState<RoastingProject | null>(null);
@@ -2546,18 +2551,28 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                         <label className="block font-semibold">
                           작품별 페어링 이미지 URL (선택 · 미입력 시 공통 메뉴 이미지 또는 이미지 없이 표시)
                         </label>
-                        <MediaUrlFieldActions
-                          compact
-                          category="images"
-                          hint={editingWork.code ? `${editingWork.code}-pairing` : 'pairing'}
-                          onToast={onToast}
-                          onSelect={(item) => {
-                            setEditingWork((prev) =>
-                              prev ? {...prev, pairingImageUrl: item.url} : prev
-                            );
-                            onDirtyChange(true);
-                          }}
-                        />
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setPairingPixelPickerOpen(true)}
+                            className="inline-flex items-center gap-1 rounded-xs border border-[#713D16] bg-[#F8EEDD] px-2 py-1 text-[11px] font-semibold text-[#713D16] hover:bg-[#EFE0C6] dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F5DFA4] dark:hover:bg-[#332118]"
+                          >
+                            <Sparkles className="h-3 w-3" />
+                            <span>도트 보관함</span>
+                          </button>
+                          <MediaUrlFieldActions
+                            compact
+                            category="images"
+                            hint={editingWork.code ? `${editingWork.code}-pairing` : 'pairing'}
+                            onToast={onToast}
+                            onSelect={(item) => {
+                              setEditingWork((prev) =>
+                                prev ? {...prev, pairingImageUrl: item.url} : prev
+                              );
+                              onDirtyChange(true);
+                            }}
+                          />
+                        </div>
                       </div>
                       <input
                         type="url"
@@ -2569,6 +2584,35 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                         placeholder="https://..."
                         className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 dark:border-[#4A3226] dark:bg-[#1B110C]"
                       />
+                      {editingWork.pairingImageUrl?.trim() && (
+                        <div className="mt-2 flex items-center gap-2.5">
+                          <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] p-0.5 dark:border-[#4A3226] dark:bg-[#241711]">
+                            <SafeImage
+                              src={editingWork.pairingImageUrl}
+                              alt="페어링 이미지 미리보기"
+                              fallbackTitle={editingWork.title || '페어링'}
+                              className={
+                                pixelCollection.some(
+                                  (p) =>
+                                    (p.imageUrl ?? '').trim() ===
+                                    (editingWork.pairingImageUrl ?? '').trim()
+                                )
+                                  ? 'pixel-art h-full w-full object-contain'
+                                  : 'h-full w-full object-cover'
+                              }
+                            />
+                          </div>
+                          <span className="text-[11px] opacity-75">
+                            {pixelCollection.some(
+                              (p) =>
+                                (p.imageUrl ?? '').trim() ===
+                                (editingWork.pairingImageUrl ?? '').trim()
+                            )
+                              ? '도트 보관함 이미지 연결됨'
+                              : '미리보기'}
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     <div>
@@ -3079,6 +3123,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
         <AdminPairingMenuTab
           menuCatalog={pairingMenuCatalog}
           works={works}
+          pixelCollection={pixelCollection}
           onReload={onReload}
           onToast={onToast}
           onRequestConfirm={onRequestConfirm}
@@ -4130,6 +4175,21 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
           </div>
         </div>
       )}
+
+      <PixelCollectionPickerModal
+        isOpen={pairingPixelPickerOpen}
+        items={pixelCollection}
+        works={works}
+        title="도트 보관함에서 작품 페어링 이미지 선택"
+        initialCategoryFilter="cafe_menu"
+        onSelect={(picked) => {
+          setEditingWork((prev) => (prev ? {...prev, pairingImageUrl: picked.imageUrl} : prev));
+          onDirtyChange(true);
+          setPairingPixelPickerOpen(false);
+          onToast('success', `"${picked.name}" 도트 이미지를 작품 페어링 이미지로 연결했습니다.`);
+        }}
+        onClose={() => setPairingPixelPickerOpen(false)}
+      />
     </div>
   );
 };

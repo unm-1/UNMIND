@@ -969,6 +969,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
                     notes={bundle.notes}
                     receipts={bundle.receipts}
                     assets={effectiveAssets}
+                    pixelCollection={bundle.pixelCollection}
                     onReload={refreshAllAndPublic}
                     onToast={pushToast}
                     onRequestConfirm={setConfirmDialog}

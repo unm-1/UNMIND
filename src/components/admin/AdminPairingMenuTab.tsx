@@ -12,6 +12,7 @@ import {
   FileSpreadsheet,
   Link2,
   Plus,
+  Sparkles,
   Square,
   Trash2,
   Upload,
@@ -20,6 +21,7 @@ import {firestoreService, makeSafeDocId} from '../../services/firestoreService';
 import type {
   PairingMenuCategory,
   PairingMenuItem,
+  PixelCollectionItem,
   WorkItem,
 } from '../../types/cafe';
 import {
@@ -38,11 +40,13 @@ import {
   type ConfirmDialogState,
   type ToastKind,
 } from './AdminHelpers';
+import {PixelCollectionPickerModal} from './AdminPixelCollectionSection';
 import {MediaUrlFieldActions} from './MediaUrlFieldActions';
 
 interface AdminPairingMenuTabProps {
   menuCatalog: PairingMenuItem[];
   works: WorkItem[];
+  pixelCollection?: PixelCollectionItem[];
   onReload: () => Promise<void>;
   onToast: (kind: ToastKind, text: string) => void;
   onRequestConfirm: (dialog: ConfirmDialogState) => void;
@@ -59,6 +63,7 @@ const CATEGORY_ORDER: PairingMenuCategory[] = [
 export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
   menuCatalog,
   works,
+  pixelCollection = [],
   onReload,
   onToast,
   onRequestConfirm,
@@ -68,6 +73,7 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
   const [editing, setEditing] = useState<PairingMenuItem | null>(null);
   const [isNew, setIsNew] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [pixelPickerOpen, setPixelPickerOpen] = useState(false);
 
   // Bulk import / export state
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -75,6 +81,15 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
   const [duplicateStrategy, setDuplicateStrategy] = useState<'skip' | 'update'>('skip');
   const [selectedRowKeys, setSelectedRowKeys] = useState<Set<string>>(() => new Set());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const pixelUrlSet = useMemo(() => {
+    const set = new Set<string>();
+    pixelCollection.forEach((p) => {
+      const u = (p.imageUrl ?? '').trim();
+      if (u) set.add(u);
+    });
+    return set;
+  }, [pixelCollection]);
 
   const sortedCatalog = useMemo(
     () => sanitizePairingMenuCatalog(menuCatalog),
@@ -792,16 +807,26 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
             <div>
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <label className="block font-semibold">메뉴 이미지 URL (선택)</label>
-                <MediaUrlFieldActions
-                  compact
-                  category="images"
-                  hint={editing.name || 'menu'}
-                  onToast={onToast}
-                  onSelect={(item) => {
-                    setEditing((prev) => (prev ? {...prev, imageUrl: item.url} : prev));
-                    onDirtyChange(true);
-                  }}
-                />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPixelPickerOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-xs border border-[#713D16] bg-[#F8EEDD] px-2 py-1 text-[11px] font-semibold text-[#713D16] hover:bg-[#EFE0C6] dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F5DFA4] dark:hover:bg-[#332118]"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    <span>도트 보관함</span>
+                  </button>
+                  <MediaUrlFieldActions
+                    compact
+                    category="images"
+                    hint={editing.name || 'menu'}
+                    onToast={onToast}
+                    onSelect={(item) => {
+                      setEditing((prev) => (prev ? {...prev, imageUrl: item.url} : prev));
+                      onDirtyChange(true);
+                    }}
+                  />
+                </div>
               </div>
               <input
                 type="url"
@@ -813,6 +838,28 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
                 placeholder="https://... (비워두면 이미지 없이 표시)"
                 className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
               />
+              {editing.imageUrl?.trim() && (() => {
+                const isPixel = pixelUrlSet.has((editing.imageUrl ?? '').trim());
+                return (
+                  <div className="mt-2 flex items-center gap-2.5">
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] p-0.5 dark:border-[#4A3226] dark:bg-[#241711]">
+                      <SafeImage
+                        src={editing.imageUrl}
+                        alt={editing.name || '메뉴 이미지 미리보기'}
+                        fallbackTitle={editing.name || '메뉴'}
+                        className={
+                          isPixel
+                            ? 'pixel-art h-full w-full object-contain'
+                            : 'h-full w-full object-cover'
+                        }
+                      />
+                    </div>
+                    <span className="text-[11px] opacity-75">
+                      {isPixel ? '도트 보관함 이미지 연결됨' : '미리보기'}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
           </div>
 
@@ -894,15 +941,24 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
               >
                 <div className="flex min-w-0 flex-1 items-center gap-3">
                   {item.imageUrl ? (
-                    <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xs border border-[#DCC3A3] dark:border-[#4A3226]">
-                      <SafeImage
-                        src={item.imageUrl}
-                        alt={item.name}
-                        fallbackTitle={item.name}
-                        loading="lazy"
-                        className="h-full w-full object-cover"
-                      />
-                    </div>
+                    (() => {
+                      const isPixel = pixelUrlSet.has(item.imageUrl.trim());
+                      return (
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] p-0.5 dark:border-[#4A3226] dark:bg-[#241711]">
+                          <SafeImage
+                            src={item.imageUrl}
+                            alt={item.name}
+                            fallbackTitle={item.name}
+                            loading="lazy"
+                            className={
+                              isPixel
+                                ? 'pixel-art h-full w-full object-contain'
+                                : 'h-full w-full object-cover'
+                            }
+                          />
+                        </div>
+                      );
+                    })()
                   ) : (
                     <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] text-[#713D16]/70 dark:border-[#4A3226] dark:bg-[#241711] dark:text-[#AC7D55]">
                       <Coffee className="h-4 w-4" />
@@ -1016,6 +1072,21 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
           })}
         </div>
       )}
+
+      <PixelCollectionPickerModal
+        isOpen={pixelPickerOpen}
+        items={pixelCollection}
+        works={works}
+        title="도트 보관함에서 카페 메뉴 이미지 선택"
+        initialCategoryFilter="cafe_menu"
+        onSelect={(picked) => {
+          setEditing((prev) => (prev ? {...prev, imageUrl: picked.imageUrl} : prev));
+          onDirtyChange(true);
+          setPixelPickerOpen(false);
+          onToast('success', `"${picked.name}" 도트 이미지를 메뉴 이미지로 연결했습니다.`);
+        }}
+        onClose={() => setPixelPickerOpen(false)}
+      />
     </div>
   );
 };

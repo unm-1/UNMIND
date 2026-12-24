@@ -351,7 +351,7 @@
         "imageUrl": { "type": "string", "minLength": 1, "maxLength": 1024 },
         "category": {
           "type": "string",
-          "enum": ["character", "pigeon", "animal", "furniture", "prop", "food_drink", "plant", "seasonal_decor", "easter_egg", "other"]
+          "enum": ["character", "pigeon", "animal", "furniture", "prop", "cafe_menu", "food_drink", "plant", "seasonal_decor", "easter_egg", "other"]
         },
         "workId": { "type": "string", "maxLength": 128 },
         "characterName": { "type": "string", "maxLength": 80 },

@@ -355,6 +355,7 @@ export type PixelCollectionCategory =
   | 'animal'
   | 'furniture'
   | 'prop'
+  | 'cafe_menu'
   | 'food_drink'
   | 'plant'
   | 'seasonal_decor'

@@ -728,11 +728,12 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
   // Usage map per PixelCollectionItem id
   const usageByItemId = useMemo(() => {
     const map = new Map<string, ReturnType<typeof getCollectionItemUsages>>();
+    const pairingMenus = siteSettings?.pairingMenuCatalog ?? [];
     items.forEach((item) => {
-      map.set(item.id, getCollectionItemUsages(item, guests, decorDraft));
+      map.set(item.id, getCollectionItemUsages(item, guests, decorDraft, pairingMenus, works));
     });
     return map;
-  }, [items, guests, decorDraft]);
+  }, [items, guests, decorDraft, siteSettings?.pairingMenuCatalog, works]);
 
   const filteredVaultItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -981,6 +982,12 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
           .map((d) => `[${d.scene === 'exterior' ? '실외' : '실내'}] ${d.name}`)
           .join(', ')}`
       );
+    }
+    if (usage?.pairingMenuNames.length) {
+      usageDetails.push(`페어링 메뉴: ${usage.pairingMenuNames.join(', ')}`);
+    }
+    if (usage?.workPairingTitles.length) {
+      usageDetails.push(`작품 페어링: ${usage.workPairingTitles.join(', ')}`);
     }
 
     onRequestConfirm({
@@ -1874,7 +1881,9 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
                                       <div className="space-y-0.5 rounded-xs border border-[#566B50]/40 bg-[#566B50]/10 px-2 py-1 text-[#3D5237] dark:text-[#96B78B]">
                                         <p className="font-bold">
                                           사용 중: 손님 {usage.guestNames.length} · 장식{' '}
-                                          {usage.decorLocations.length}
+                                          {usage.decorLocations.length} · 페어링{' '}
+                                          {usage.pairingMenuNames.length +
+                                            usage.workPairingTitles.length}
                                         </p>
                                         <p className="truncate opacity-85">
                                           {[
@@ -1883,6 +1892,8 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
                                               (d) =>
                                                 `${d.scene === 'exterior' ? '실외' : '실내'}:${d.name}`
                                             ),
+                                            ...usage.pairingMenuNames.map((n) => `메뉴:${n}`),
+                                            ...usage.workPairingTitles.map((n) => `작품페어링:${n}`),
                                           ].join(', ')}
                                         </p>
                                       </div>

@@ -4,10 +4,12 @@ import type {
   CafeGuestCharacter,
   DecorSceneType,
   DecorSeasonSlot,
+  PairingMenuItem,
   PixelCollectionCategory,
   PixelCollectionItem,
   SeasonType,
   TimeOfDay,
+  WorkItem,
 } from '../types/cafe';
 import {
   doesGuestMatchTimeSlot,
@@ -26,6 +28,7 @@ export const PIXEL_COLLECTION_CATEGORIES: Array<{
   {value: 'animal', label: '동물'},
   {value: 'furniture', label: '가구'},
   {value: 'prop', label: '소품'},
+  {value: 'cafe_menu', label: '카페 메뉴'},
   {value: 'food_drink', label: '음식 및 음료'},
   {value: 'plant', label: '식물'},
   {value: 'seasonal_decor', label: '계절 장식'},
@@ -102,6 +105,7 @@ export function normalizePixelCategory(raw: unknown): PixelCollectionCategory {
     raw === 'animal' ||
     raw === 'furniture' ||
     raw === 'prop' ||
+    raw === 'cafe_menu' ||
     raw === 'food_drink' ||
     raw === 'plant' ||
     raw === 'seasonal_decor' ||
@@ -310,13 +314,17 @@ export interface PixelCollectionUsageSummary {
     scene: DecorSceneType;
     isVisible: boolean;
   }>;
+  pairingMenuNames: string[];
+  workPairingTitles: string[];
   totalCount: number;
 }
 
 export function getCollectionItemUsages(
   item: PixelCollectionItem,
   guests: CafeGuestCharacter[],
-  decors: CafeDecorPlacement[]
+  decors: CafeDecorPlacement[],
+  pairingMenus: PairingMenuItem[] = [],
+  works: WorkItem[] = []
 ): PixelCollectionUsageSummary {
   const itemNormUrl = normalizeUrlForDuplicateCheck(item.imageUrl);
   const guestNames = guests
@@ -339,10 +347,30 @@ export function getCollectionItemUsages(
       isVisible: d.isVisible !== false,
     }));
 
+  const pairingMenuNames = pairingMenus
+    .filter((m) => {
+      const mUrl = normalizeUrlForDuplicateCheck(m.imageUrl ?? '');
+      return Boolean(itemNormUrl && mUrl && mUrl === itemNormUrl);
+    })
+    .map((m) => m.name);
+
+  const workPairingTitles = works
+    .filter((w) => {
+      const wUrl = normalizeUrlForDuplicateCheck(w.pairingImageUrl ?? '');
+      return Boolean(itemNormUrl && wUrl && wUrl === itemNormUrl);
+    })
+    .map((w) => w.title);
+
   return {
     guestNames,
     decorLocations,
-    totalCount: guestNames.length + decorLocations.length,
+    pairingMenuNames,
+    workPairingTitles,
+    totalCount:
+      guestNames.length +
+      decorLocations.length +
+      pairingMenuNames.length +
+      workPairingTitles.length,
   };
 }
 

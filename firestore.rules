@@ -432,7 +432,7 @@ service cloud.firestore {
           (data.imageUrl.matches('^https?://.*') || data.imageUrl.matches('^/[^/].*')) &&
           data.category in [
             'character', 'pigeon', 'animal', 'furniture', 'prop',
-            'food_drink', 'plant', 'seasonal_decor', 'easter_egg', 'other'
+            'cafe_menu', 'food_drink', 'plant', 'seasonal_decor', 'easter_egg', 'other'
           ] &&
           (!('workId' in data) || (data.workId is string && data.workId.size() <= 128)) &&
           (!('characterName' in data) || (data.characterName is string && data.characterName.size() <= 80)) &&
