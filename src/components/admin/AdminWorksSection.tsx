@@ -3138,52 +3138,93 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
               }}
               className="space-y-3 rounded-sm border-2 border-[#713D16] bg-[#F3E6D0] p-4 dark:border-[#AC7D55] dark:bg-[#1B110C]"
             >
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <input
-                  type="text"
-                  required
-                  placeholder="작업 제목"
-                  value={editingRoast.workingTitle}
-                  onChange={(e) => {
-                    setEditingRoast({...editingRoast, workingTitle: e.target.value});
-                    onDirtyChange(true);
-                  }}
-                  className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
-                />
-                <input
-                  type="text"
-                  placeholder="장르"
-                  value={editingRoast.genre}
-                  onChange={(e) => {
-                    setEditingRoast({...editingRoast, genre: e.target.value});
-                    onDirtyChange(true);
-                  }}
-                  className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
-                />
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  placeholder="진척도 %"
-                  value={editingRoast.progress}
-                  onChange={(e) => {
-                    const raw = Number(e.target.value);
-                    const nextProgress = Math.max(
-                      0,
-                      Math.min(100, Number.isFinite(raw) ? raw : 0)
-                    );
-                    setEditingRoast({
-                      ...editingRoast,
-                      progress: nextProgress,
-                      stage: roastStageManual
-                        ? editingRoast.stage
-                        : getRoastStageForProgress(nextProgress),
-                    });
-                    onDirtyChange(true);
-                  }}
-                  className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 font-mono-tabular text-xs dark:border-[#4A3226] dark:bg-[#241711]"
-                />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-[#713D16] dark:text-[#F5DFA4]">
+                    작업 제목 *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={160}
+                    placeholder="작업 제목"
+                    value={editingRoast.workingTitle}
+                    onChange={(e) => {
+                      setEditingRoast({...editingRoast, workingTitle: e.target.value});
+                      onDirtyChange(true);
+                    }}
+                    className="w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-[#713D16] dark:text-[#F5DFA4]">
+                    진척도 (%)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    placeholder="진척도 %"
+                    value={editingRoast.progress}
+                    onChange={(e) => {
+                      const raw = Number(e.target.value);
+                      const nextProgress = Math.max(
+                        0,
+                        Math.min(100, Number.isFinite(raw) ? raw : 0)
+                      );
+                      setEditingRoast({
+                        ...editingRoast,
+                        progress: nextProgress,
+                        stage: roastStageManual
+                          ? editingRoast.stage
+                          : getRoastStageForProgress(nextProgress),
+                      });
+                      onDirtyChange(true);
+                    }}
+                    className="w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 font-mono-tabular text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-[#713D16] dark:text-[#F5DFA4]">
+                    장르 / 포맷 표기
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    placeholder="예: 스토리챗 · 이탈리아 마피아 느와르"
+                    value={editingRoast.genre}
+                    onChange={(e) => {
+                      setEditingRoast({...editingRoast, genre: e.target.value});
+                      onDirtyChange(true);
+                    }}
+                    className="w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-[#713D16] dark:text-[#F5DFA4]">
+                    원두 / 블렌드 표기
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    placeholder="예: 하우스 블렌드, 에스프레소 다크 블렌드 100%"
+                    value={editingRoast.beanOrigin}
+                    onChange={(e) => {
+                      setEditingRoast({...editingRoast, beanOrigin: e.target.value});
+                      onDirtyChange(true);
+                    }}
+                    className="w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+                  />
+                </div>
               </div>
+              {(editingRoast.genre.trim() || editingRoast.beanOrigin.trim()) && (
+                <p className="rounded-xs border border-[#DCC3A3]/80 bg-[#FBF5EA] px-3 py-1.5 text-[11px] text-[#566B50] dark:border-[#4A3226] dark:bg-[#241711] dark:text-[#96B78B]">
+                  표시 미리보기:{' '}
+                  {[editingRoast.genre.trim(), editingRoast.beanOrigin.trim()]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              )}
 
               {/* Stage selector: auto by percentage (default) or manual override */}
               <div className="space-y-1.5 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-3 dark:border-[#4A3226] dark:bg-[#241711]">
@@ -3370,6 +3411,11 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                     )}
                   </div>
                   <p className="font-bold">{r.workingTitle}</p>
+                  {(r.genre.trim() || r.beanOrigin.trim()) && (
+                    <p className="mt-0.5 text-[11px] font-medium text-[#566B50] dark:text-[#96B78B]">
+                      {[r.genre.trim(), r.beanOrigin.trim()].filter(Boolean).join(' · ')}
+                    </p>
+                  )}
                   {r.targetRelease && (
                     <p className="mt-0.5 inline-flex items-center gap-1 font-mono-tabular text-[11px] text-[#713D16]/85 dark:text-[#DCC3A3]/80">
                       <Calendar className="h-3 w-3 shrink-0" />

@@ -513,9 +513,11 @@ export const RoastingRoomPage: React.FC<RoastingPageProps> = ({
                 <h2 className="mt-2 text-lg font-bold text-[#302019] dark:text-[#F8EEDD]">
                   {item.workingTitle}
                 </h2>
-                <p className="mt-1 text-xs font-medium text-[#566B50] dark:text-[#96B78B]">
-                  {item.genre} · {item.beanOrigin}
-                </p>
+                {(item.genre.trim() || item.beanOrigin.trim()) && (
+                  <p className="mt-1 text-xs font-medium text-[#566B50] dark:text-[#96B78B]">
+                    {[item.genre.trim(), item.beanOrigin.trim()].filter(Boolean).join(' · ')}
+                  </p>
+                )}
                 <div className="mt-4">
                   <CollapsibleMarkdownPreview
                     content={item.previewNote}
