@@ -54,7 +54,7 @@ export const RoastBeanVisual: React.FC<RoastBeanVisualProps> = ({
   compact = false,
 }) => {
   return (
-    <div className="inline-flex flex-wrap items-center gap-2">
+    <span className="inline-flex flex-wrap items-center gap-2">
       <span className="inline-flex items-center gap-1.5">
         <CoffeeBeanSvg
           fillColor={roast.beanColor}
@@ -91,7 +91,7 @@ export const RoastBeanVisual: React.FC<RoastBeanVisualProps> = ({
           })}
         </span>
       )}
-    </div>
+    </span>
   );
 };
 
@@ -109,8 +109,8 @@ export const FlavorBeanDots: React.FC<FlavorBeanDotsProps> = ({
   const clamped = Math.max(1, Math.min(max, Math.round(value)));
   const iconClass = size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4';
   return (
-    <div className="inline-flex items-center gap-1.5">
-      <div className="inline-flex items-center gap-0.5" aria-hidden="true">
+    <span className="inline-flex items-center gap-1.5">
+      <span className="inline-flex items-center gap-0.5" aria-hidden="true">
         {Array.from({length: max}, (_, i) => {
           const filled = i + 1 <= clamped;
           return (
@@ -124,10 +124,10 @@ export const FlavorBeanDots: React.FC<FlavorBeanDotsProps> = ({
             />
           );
         })}
-      </div>
+      </span>
       <span className="font-mono-tabular text-xs font-semibold text-[#713D16] dark:text-[#DCC3A3]">
         {clamped}/{max}
       </span>
-    </div>
+    </span>
   );
 };

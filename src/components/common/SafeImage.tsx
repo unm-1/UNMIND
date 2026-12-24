@@ -26,14 +26,14 @@ export const SafeImage: React.FC<SafeImageProps> = ({
 
   if (!src || hasError) {
     return (
-      <div
+      <span
         className={`flex flex-col items-center justify-center gap-3 bg-[#EFE3CE] p-6 text-center text-[#713D16] dark:bg-[#2A1C16] dark:text-[#DCC3A3] ${className}`}
         role="img"
         aria-label={alt}
       >
         <PixelSteamingCup className="h-10 w-10" animate={false} />
         <span className="font-pixel text-sm tracking-wide">{fallbackTitle}</span>
-      </div>
+      </span>
     );
   }
 

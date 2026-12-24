@@ -1165,7 +1165,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                 </span>
               )}
             </div>
-            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#302019]/75 dark:text-[#DCC3A3]/75">
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#302019]/75 dark:text-[#DCC3A3]/75">
               <span>{w.genre}</span>
               {resolveWorkRoast(w) && (
                 <span className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-[#713D16] dark:text-[#AC7D55]">
@@ -1175,7 +1175,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
               <span>· 출시 {w.releasedAt || '-'}</span>
               {w.workUpdatedAt && <span>· 작품수정 {w.workUpdatedAt}</span>}
               {w.siteEditedAt && <span>· 웹편집 {w.siteEditedAt}</span>}
-            </p>
+            </div>
           </div>
         </div>
 
