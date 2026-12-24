@@ -3,6 +3,8 @@ import {
   Compass,
   DoorOpen,
   ExternalLink,
+  Eye,
+  EyeOff,
   Maximize2,
   MessageCircle,
   Minus,
@@ -209,6 +211,7 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   const [hoveredTip, setHoveredTip] = useState<string | null>(null);
   const [speechPopupOpen, setSpeechPopupOpen] = useState(false);
   const [dialogueIndex, setDialogueIndex] = useState(0);
+  const [showMenuLabels, setShowMenuLabels] = useState(true);
   const [activeDecorPopover, setActiveDecorPopover] = useState<{
     decor: CafeDecorPlacement;
     work: WorkItem;
@@ -686,6 +689,7 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               spatialLayout={spatialLayout}
               isRadioPlaying={isRadioPlaying}
               animationsEnabled={effectiveAnimations}
+              hideZoneLabels={!showMenuLabels}
               showLabelsOnMobile={isExploreMode}
               onEnterCafe={handleDoorEnter}
               onOpenModal={onOpenModal}
@@ -824,7 +828,7 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
             speechPopupOpen={speechPopupOpen}
             speechText={currentDialogue.line}
             isRelocatingMouse={isRelocatingMouse}
-            hideTopHud={isExploreMode}
+            hideTopHud={isExploreMode || !showMenuLabels}
             onCloseSpeech={() => setSpeechPopupOpen(false)}
             onNextSpeech={() => {
               playCuteMouseSqueak();
@@ -900,6 +904,23 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               )}
               <button
                 type="button"
+                onClick={() => setShowMenuLabels((prev) => !prev)}
+                className={`inline-flex h-7 items-center gap-1 border-l border-[#5E4132] px-2 text-[11px] font-semibold transition-colors hover:bg-[#3A251B] ${
+                  showMenuLabels ? 'text-[#DCC3A3] hover:text-[#F8EEDD]' : 'text-[#F5DFA4]'
+                }`}
+                aria-pressed={!showMenuLabels}
+                aria-label={showMenuLabels ? '메뉴 이름표 숨기기' : '메뉴 이름표 표시하기'}
+                title={showMenuLabels ? '도트 위 메뉴·안내 UI 숨기기' : '도트 위 메뉴·안내 UI 표시하기'}
+              >
+                {showMenuLabels ? (
+                  <Eye className="h-3.5 w-3.5" />
+                ) : (
+                  <EyeOff className="h-3.5 w-3.5 text-[#F5DFA4]" />
+                )}
+                <span>{showMenuLabels ? '메뉴 숨기기' : '메뉴 표시'}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => enterExploreMode(false)}
                 className="inline-flex h-7 items-center gap-1.5 border-l border-[#5E4132] pl-2.5 pr-2 text-[11px] font-bold text-[#F5DFA4] transition-colors hover:bg-[#3A251B]"
                 aria-label="몰입형 카페 탐색 모드 열기"
@@ -946,6 +967,8 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               onToggleRadio={onToggleRadio}
               onSelectTrack={onSelectTrack}
               onOpenModal={onOpenModal}
+              showMenuLabels={showMenuLabels}
+              onToggleMenuLabels={() => setShowMenuLabels((prev) => !prev)}
             />
           )}
         </div>
@@ -962,6 +985,19 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
             <span className="font-mono-tabular text-[10px] font-normal text-[#DCC3A3]">
               (확대·스와이프)
             </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowMenuLabels((prev) => !prev)}
+            aria-pressed={!showMenuLabels}
+            className={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-sm border-2 px-3 py-2 text-xs font-bold shadow-sm transition-colors ${
+              showMenuLabels
+                ? 'border-[#DCC3A3] bg-[#FBF5EA] text-[#713D16] dark:border-[#4A3226] dark:bg-[#241711] dark:text-[#DCC3A3]'
+                : 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+            }`}
+          >
+            {showMenuLabels ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+            <span>{showMenuLabels ? '메뉴 숨김' : '메뉴 표시'}</span>
           </button>
         </div>
 

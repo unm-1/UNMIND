@@ -41,6 +41,7 @@ interface ObjectsLayerProps {
   isRadioPlaying: boolean;
   animationsEnabled?: boolean;
   hideZones?: boolean;
+  hideZoneLabels?: boolean;
   showLabelsOnMobile?: boolean;
   onEnterCafe: () => void;
   onOpenModal: (page: PageId, menuTab?: MenuBoardTab) => void;
@@ -63,6 +64,7 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
   isRadioPlaying,
   animationsEnabled = true,
   hideZones = false,
+  hideZoneLabels = false,
   showLabelsOnMobile = false,
   onEnterCafe,
   onOpenModal,
@@ -207,7 +209,7 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
                 className="pointer-events-auto group absolute rounded-xs border-2 border-transparent transition-all duration-150 hover:border-[#F5DFA4] hover:bg-[#FFF3CC]/12 focus-visible:border-[#F5DFA4] focus-visible:outline-none"
                 aria-label="출입문을 클릭하여 카페 내부로 입장하기"
               />
-              {extDoorZone.showLabel !== false && (
+              {!hideZoneLabels && extDoorZone.showLabel !== false && (
                 <button
                   type="button"
                   onClick={onEnterCafe}
@@ -250,7 +252,7 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
                 className="pointer-events-auto group absolute rounded-xs border-2 border-transparent transition-all duration-150 hover:border-[#F5DFA4] hover:bg-[#FFF3CC]/12 focus-visible:border-[#F5DFA4] focus-visible:outline-none"
                 aria-label="메뉴 입간판을 클릭하여 작품 목록 보기"
               />
-              {extMenuZone.showLabel !== false && (
+              {!hideZoneLabels && extMenuZone.showLabel !== false && (
                 <button
                   type="button"
                   onClick={() => onOpenModal('menu')}
@@ -428,14 +430,14 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
                 className="pointer-events-auto group absolute rounded-xs border-2 border-transparent transition-colors duration-150 hover:border-[#F5DFA4]/85 hover:bg-[#FFF5D6]/10 focus-visible:border-[#F5DFA4] focus-visible:outline-none"
                 aria-label={`${zone.label} (${zone.subLabel}) 열기`}
               >
-                {!showLabelsOnMobile && (
+                {!showLabelsOnMobile && !hideZoneLabels && (
                   <span className="flex h-5 w-5 items-center justify-center rounded-xs border border-[#F8EEDD] bg-[#713D16]/90 text-[10px] font-bold text-[#F8EEDD] shadow md:hidden">
                     •
                   </span>
                 )}
               </button>
 
-              {zone.showLabel !== false && (
+              {!hideZoneLabels && zone.showLabel !== false && (
                 <button
                   type="button"
                   onClick={() => onOpenModal(zone.targetPage, zone.menuTab)}

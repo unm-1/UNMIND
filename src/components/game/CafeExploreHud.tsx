@@ -5,6 +5,8 @@ import {
   ChevronUp,
   Compass,
   DoorOpen,
+  Eye,
+  EyeOff,
   Map as MapIcon,
   Maximize2,
   Menu,
@@ -73,6 +75,8 @@ interface CafeExploreHudProps {
   onToggleRadio: () => void;
   onSelectTrack?: (trackId: string) => void;
   onOpenModal: (page: PageId, menuTab?: MenuBoardTab) => void;
+  showMenuLabels?: boolean;
+  onToggleMenuLabels?: () => void;
 }
 
 const SEASON_OPTIONS: Array<{id: SeasonType; label: string}> = [
@@ -141,6 +145,8 @@ export const CafeExploreHud: React.FC<CafeExploreHudProps> = ({
   onToggleRadio,
   onSelectTrack,
   onOpenModal,
+  showMenuLabels = true,
+  onToggleMenuLabels,
 }) => {
   const [showMinimap, setShowMinimap] = useState(true);
   const [openDrawer, setOpenDrawer] = useState<'none' | 'env' | 'menu'>('none');
@@ -346,6 +352,28 @@ export const CafeExploreHud: React.FC<CafeExploreHudProps> = ({
               >
                 <Menu className="h-3.5 w-3.5 text-[#F5DFA4]" />
                 <span>메뉴</span>
+              </button>
+            )}
+
+            {/* Menu Labels ON/OFF Toggle */}
+            {onToggleMenuLabels && (
+              <button
+                type="button"
+                onClick={onToggleMenuLabels}
+                className={`inline-flex min-h-[36px] items-center gap-1 rounded-xs border px-2.5 py-1 text-[11px] font-semibold shadow transition-colors ${
+                  showMenuLabels
+                    ? 'border-[#AC7D55] bg-[#241711]/95 text-[#F8EEDD] hover:bg-[#3A251B]'
+                    : 'border-[#F5DFA4] bg-[#3A251B] text-[#F5DFA4]'
+                }`}
+                aria-pressed={!showMenuLabels}
+                title={showMenuLabels ? '도트 위 메뉴 이름표 숨기기' : '도트 위 메뉴 이름표 표시하기'}
+              >
+                {showMenuLabels ? (
+                  <Eye className="h-3.5 w-3.5 text-[#F5DFA4]" />
+                ) : (
+                  <EyeOff className="h-3.5 w-3.5 text-[#F5DFA4]" />
+                )}
+                <span>{showMenuLabels ? '메뉴 숨기기' : '메뉴 표시'}</span>
               </button>
             )}
 
