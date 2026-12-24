@@ -72,6 +72,11 @@ import {
 } from '../../utils/workCatalog';
 import {getRoastStageForProgress, ROAST_STAGE_OPTIONS} from '../../utils/roastingStage';
 import {
+  makePixelCollectionId,
+  normalizeUrlForDuplicateCheck,
+  sanitizePixelCollectionItem,
+} from '../../utils/pixelCollection';
+import {
   CoffeeBeanSvg,
   FlavorBeanDots,
   RoastBeanVisual,
@@ -2562,7 +2567,8 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                           </button>
                           <MediaUrlFieldActions
                             compact
-                            category="images"
+                            category="dots"
+                            allowedCategories={['dots', 'images']}
                             hint={editingWork.code ? `${editingWork.code}-pairing` : 'pairing'}
                             onToast={onToast}
                             onSelect={(item) => {
@@ -2584,35 +2590,92 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                         placeholder="https://..."
                         className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 dark:border-[#4A3226] dark:bg-[#1B110C]"
                       />
-                      {editingWork.pairingImageUrl?.trim() && (
-                        <div className="mt-2 flex items-center gap-2.5">
-                          <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] p-0.5 dark:border-[#4A3226] dark:bg-[#241711]">
-                            <SafeImage
-                              src={editingWork.pairingImageUrl}
-                              alt="페어링 이미지 미리보기"
-                              fallbackTitle={editingWork.title || '페어링'}
-                              className={
-                                pixelCollection.some(
-                                  (p) =>
-                                    (p.imageUrl ?? '').trim() ===
-                                    (editingWork.pairingImageUrl ?? '').trim()
-                                )
-                                  ? 'pixel-art h-full w-full object-contain'
-                                  : 'h-full w-full object-cover'
-                              }
-                            />
-                          </div>
-                          <span className="text-[11px] opacity-75">
-                            {pixelCollection.some(
-                              (p) =>
-                                (p.imageUrl ?? '').trim() ===
-                                (editingWork.pairingImageUrl ?? '').trim()
+                      {editingWork.pairingImageUrl?.trim() && (() => {
+                        const pairingNorm = normalizeUrlForDuplicateCheck(
+                          editingWork.pairingImageUrl
+                        );
+                        const inPixelVault = Boolean(
+                          pairingNorm &&
+                            pixelCollection.some(
+                              (p) => normalizeUrlForDuplicateCheck(p.imageUrl) === pairingNorm
                             )
-                              ? '도트 보관함 이미지 연결됨'
-                              : '미리보기'}
-                          </span>
-                        </div>
-                      )}
+                        );
+                        return (
+                          <div className="mt-2 flex flex-wrap items-center gap-2.5">
+                            <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] p-0.5 dark:border-[#4A3226] dark:bg-[#241711]">
+                              <SafeImage
+                                src={editingWork.pairingImageUrl}
+                                alt="페어링 이미지 미리보기"
+                                fallbackTitle={editingWork.title || '페어링'}
+                                className={
+                                  inPixelVault
+                                    ? 'pixel-art h-full w-full object-contain'
+                                    : 'h-full w-full object-cover'
+                                }
+                              />
+                            </div>
+                            <span className="text-[11px] opacity-75">
+                              {inPixelVault
+                                ? '도트 보관함에 등록된 이미지입니다.'
+                                : '아직 도트 보관함(카페 메뉴)에 없는 이미지입니다.'}
+                            </span>
+                            {!inPixelVault && pairingNorm && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void (async () => {
+                                    try {
+                                      const cleanImg = sanitizeCatalogUrl(
+                                        editingWork.pairingImageUrl ?? ''
+                                      );
+                                      if (!cleanImg) {
+                                        onToast(
+                                          'error',
+                                          '유효한 이미지 URL(https:// 또는 / 경로)만 등록할 수 있습니다.'
+                                        );
+                                        return;
+                                      }
+                                      const pixelItem = sanitizePixelCollectionItem(
+                                        {
+                                          id: makePixelCollectionId(),
+                                          name:
+                                            `${editingWork.title || '작품'} 페어링`.slice(0, 100),
+                                          imageUrl: cleanImg,
+                                          category: 'cafe_menu',
+                                          workId: editingWork.id,
+                                          description: '',
+                                          adminMemo: '작품 페어링 이미지에서 등록',
+                                          isActive: true,
+                                          sortOrder: pixelCollection.length + 1,
+                                        },
+                                        pixelCollection.length + 1
+                                      );
+                                      await firestoreService.savePixelCollectionItem(
+                                        pixelItem,
+                                        true
+                                      );
+                                      await onReload();
+                                      onToast(
+                                        'success',
+                                        `"${pixelItem.name}" 이미지를 도트 보관함(카페 메뉴)에 등록했습니다.`
+                                      );
+                                    } catch (err) {
+                                      onToast(
+                                        'error',
+                                        `도트 보관함 등록 실패: ${formatSafeErrorMessage(err)}`
+                                      );
+                                    }
+                                  })();
+                                }}
+                                className="inline-flex items-center gap-1 rounded-xs border border-[#713D16]/60 bg-[#EFE0C6] px-2 py-1 text-[11px] font-semibold text-[#713D16] dark:border-[#AC7D55]/60 dark:bg-[#332118] dark:text-[#F5DFA4]"
+                              >
+                                <Sparkles className="h-3 w-3" />
+                                <span>보관함에 등록</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div>

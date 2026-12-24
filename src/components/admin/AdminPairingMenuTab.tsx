@@ -32,6 +32,11 @@ import {
   parsePairingMenuBulkInput,
   sanitizePairingMenuCatalog,
 } from '../../utils/roastingPairing';
+import {
+  makePixelCollectionId,
+  normalizeUrlForDuplicateCheck,
+  sanitizePixelCollectionItem,
+} from '../../utils/pixelCollection';
 import {sanitizeCatalogUrl} from '../../utils/workCatalog';
 import {SafeImage} from '../common/SafeImage';
 import {
@@ -74,6 +79,8 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
   const [isNew, setIsNew] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pixelPickerOpen, setPixelPickerOpen] = useState(false);
+  const [saveToPixelVault, setSaveToPixelVault] = useState(true);
+  const [syncingVault, setSyncingVault] = useState(false);
 
   // Bulk import / export state
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -85,8 +92,8 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
   const pixelUrlSet = useMemo(() => {
     const set = new Set<string>();
     pixelCollection.forEach((p) => {
-      const u = (p.imageUrl ?? '').trim();
-      if (u) set.add(u);
+      const norm = normalizeUrlForDuplicateCheck(p.imageUrl);
+      if (norm) set.add(norm);
     });
     return set;
   }, [pixelCollection]);
@@ -95,6 +102,18 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
     () => sanitizePairingMenuCatalog(menuCatalog),
     [menuCatalog]
   );
+
+  const unregisteredMenuItems = useMemo(() => {
+    const seenUrls = new Set<string>();
+    const list: PairingMenuItem[] = [];
+    sortedCatalog.forEach((item) => {
+      const norm = normalizeUrlForDuplicateCheck(item.imageUrl ?? '');
+      if (!norm || pixelUrlSet.has(norm) || seenUrls.has(norm)) return;
+      seenUrls.add(norm);
+      list.push(item);
+    });
+    return list;
+  }, [sortedCatalog, pixelUrlSet]);
 
   const filteredCatalog = useMemo(
     () =>
@@ -245,6 +264,7 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
 
   const startNewItem = () => {
     setIsNew(true);
+    setSaveToPixelVault(true);
     setEditing({
       id: makeSafeDocId('pmenu'),
       name: '',
@@ -256,6 +276,78 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
       sortOrder: sortedCatalog.length + 1,
     });
     onDirtyChange(true);
+  };
+
+  const buildCafeMenuPixelItem = (menu: PairingMenuItem, sortOrder: number) =>
+    sanitizePixelCollectionItem(
+      {
+        id: makePixelCollectionId(),
+        name: menu.name.trim() || '카페 메뉴',
+        imageUrl: sanitizeCatalogUrl(menu.imageUrl ?? ''),
+        category: 'cafe_menu',
+        description: (menu.description ?? '').trim(),
+        adminMemo: '페어링 메뉴에서 등록',
+        isActive: true,
+        sortOrder,
+      },
+      sortOrder
+    );
+
+  const handleRegisterItemToVault = async (item: PairingMenuItem) => {
+    if (syncingVault || busy) return;
+    const norm = normalizeUrlForDuplicateCheck(item.imageUrl ?? '');
+    if (!norm) {
+      onToast('error', '등록 가능한 이미지 URL이 없습니다.');
+      return;
+    }
+    if (pixelUrlSet.has(norm)) {
+      onToast('info', '이미 도트 보관함에 등록된 이미지입니다.');
+      return;
+    }
+    setSyncingVault(true);
+    try {
+      const pixelItem = buildCafeMenuPixelItem(item, pixelCollection.length + 1);
+      await firestoreService.savePixelCollectionItem(pixelItem, true);
+      await onReload();
+      onToast('success', `"${item.name}" 이미지를 도트 보관함(카페 메뉴)에 등록했습니다.`);
+    } catch (err) {
+      onToast('error', `도트 보관함 등록 실패: ${formatSafeErrorMessage(err)}`);
+    } finally {
+      setSyncingVault(false);
+    }
+  };
+
+  const handleBulkRegisterToVault = async () => {
+    if (syncingVault || busy || unregisteredMenuItems.length === 0) return;
+    setSyncingVault(true);
+    let successCount = 0;
+    let failCount = 0;
+    try {
+      let nextOrder = pixelCollection.length + 1;
+      for (const item of unregisteredMenuItems) {
+        try {
+          const pixelItem = buildCafeMenuPixelItem(item, nextOrder++);
+          await firestoreService.savePixelCollectionItem(pixelItem, true);
+          successCount += 1;
+        } catch {
+          failCount += 1;
+        }
+      }
+      await onReload();
+      if (failCount === 0) {
+        onToast(
+          'success',
+          `기존 페어링 메뉴 이미지 ${successCount}건을 도트 보관함(카페 메뉴)에 등록했습니다.`
+        );
+      } else {
+        onToast(
+          'error',
+          `도트 보관함 등록 결과: 성공 ${successCount}건, 실패 ${failCount}건.`
+        );
+      }
+    } finally {
+      setSyncingVault(false);
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -295,10 +387,35 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
         auditLabel: isNew ? `페어링 메뉴 등록: ${cleanName}` : `페어링 메뉴 수정: ${cleanName}`,
       });
 
+      let registeredToVault = false;
+      let vaultSyncError: unknown = null;
+      const savedImgNorm = normalizeUrlForDuplicateCheck(nextItem.imageUrl ?? '');
+      if (saveToPixelVault && savedImgNorm && !pixelUrlSet.has(savedImgNorm)) {
+        try {
+          const pixelItem = buildCafeMenuPixelItem(nextItem, pixelCollection.length + 1);
+          await firestoreService.savePixelCollectionItem(pixelItem, true);
+          registeredToVault = true;
+        } catch (vaultErr) {
+          vaultSyncError = vaultErr;
+        }
+      }
+
       onDirtyChange(false);
       setEditing(null);
       await onReload();
-      onToast('success', `"${cleanName}" 메뉴가 저장되었습니다.`);
+      if (vaultSyncError) {
+        onToast(
+          'error',
+          `"${cleanName}" 메뉴는 저장되었지만 도트 보관함 등록에 실패했습니다: ${formatSafeErrorMessage(vaultSyncError)}`
+        );
+      } else {
+        onToast(
+          'success',
+          registeredToVault
+            ? `"${cleanName}" 메뉴가 저장되고 도트 보관함(카페 메뉴)에도 등록되었습니다.`
+            : `"${cleanName}" 메뉴가 저장되었습니다.`
+        );
+      }
     } catch (err) {
       onToast('error', `메뉴 저장 실패: ${formatSafeErrorMessage(err)}`);
     } finally {
@@ -408,6 +525,21 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {unregisteredMenuItems.length > 0 && (
+            <button
+              type="button"
+              disabled={busy || syncingVault}
+              onClick={() => void handleBulkRegisterToVault()}
+              className="inline-flex items-center gap-1.5 rounded-sm border border-[#713D16] bg-[#EFE0C6] px-3 py-2 text-xs font-semibold text-[#713D16] disabled:opacity-45 dark:border-[#AC7D55] dark:bg-[#332118] dark:text-[#F5DFA4]"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>
+                {syncingVault
+                  ? '보관함 등록 중...'
+                  : `미등록 이미지 ${unregisteredMenuItems.length}건 보관함 등록`}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             disabled={busy || sortedCatalog.length === 0}
@@ -818,8 +950,9 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
                   </button>
                   <MediaUrlFieldActions
                     compact
-                    category="images"
-                    hint={editing.name || 'menu'}
+                    category="dots"
+                    allowedCategories={['dots', 'images']}
+                    hint={editing.name || 'cafe-menu'}
                     onToast={onToast}
                     onSelect={(item) => {
                       setEditing((prev) => (prev ? {...prev, imageUrl: item.url} : prev));
@@ -839,9 +972,9 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
                 className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
               />
               {editing.imageUrl?.trim() && (() => {
-                const isPixel = pixelUrlSet.has((editing.imageUrl ?? '').trim());
+                const isPixel = pixelUrlSet.has(normalizeUrlForDuplicateCheck(editing.imageUrl));
                 return (
-                  <div className="mt-2 flex items-center gap-2.5">
+                  <div className="mt-2 flex flex-wrap items-center gap-2.5">
                     <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] p-0.5 dark:border-[#4A3226] dark:bg-[#241711]">
                       <SafeImage
                         src={editing.imageUrl}
@@ -854,9 +987,24 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
                         }
                       />
                     </div>
-                    <span className="text-[11px] opacity-75">
-                      {isPixel ? '도트 보관함 이미지 연결됨' : '미리보기'}
-                    </span>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <span className="block text-[11px] opacity-75">
+                        {isPixel
+                          ? '도트 보관함에 등록된 이미지입니다.'
+                          : '아직 도트 보관함(카페 메뉴)에 없는 이미지입니다.'}
+                      </span>
+                      {!isPixel && (
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-[#713D16] dark:text-[#F5DFA4]">
+                          <input
+                            type="checkbox"
+                            checked={saveToPixelVault}
+                            onChange={(e) => setSaveToPixelVault(e.target.checked)}
+                            className="accent-[#713D16]"
+                          />
+                          <span>메뉴 저장 시 도트 보관함(카페 메뉴)에도 자동 등록</span>
+                        </label>
+                      )}
+                    </div>
                   </div>
                 );
               })()}
@@ -942,7 +1090,7 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
                 <div className="flex min-w-0 flex-1 items-center gap-3">
                   {item.imageUrl ? (
                     (() => {
-                      const isPixel = pixelUrlSet.has(item.imageUrl.trim());
+                      const isPixel = pixelUrlSet.has(normalizeUrlForDuplicateCheck(item.imageUrl));
                       return (
                         <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] p-0.5 dark:border-[#4A3226] dark:bg-[#241711]">
                           <SafeImage
@@ -1044,11 +1192,25 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
                       <Eye className="h-3.5 w-3.5 text-[#566B50]" />
                     )}
                   </button>
+                  {item.imageUrl &&
+                    !pixelUrlSet.has(normalizeUrlForDuplicateCheck(item.imageUrl)) && (
+                      <button
+                        type="button"
+                        disabled={busy || syncingVault}
+                        onClick={() => void handleRegisterItemToVault(item)}
+                        title="이 이미지를 도트 보관함(카페 메뉴)에 등록"
+                        className="inline-flex items-center gap-1 rounded-xs border border-[#713D16]/60 bg-[#EFE0C6] px-2 py-1 text-[11px] font-semibold text-[#713D16] disabled:opacity-45 dark:border-[#AC7D55]/60 dark:bg-[#332118] dark:text-[#F5DFA4]"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        <span>보관함에 등록</span>
+                      </button>
+                    )}
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => {
                       setIsNew(false);
+                      setSaveToPixelVault(true);
                       setEditing({...item});
                       onDirtyChange(false);
                     }}
