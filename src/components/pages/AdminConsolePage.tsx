@@ -70,6 +70,7 @@ import {
 } from '../admin/AdminMediaAndConfigSections';
 import {AdminGuestsSection} from '../admin/AdminGuestsSection';
 import {AdminPixelCollectionSection} from '../admin/AdminPixelCollectionSection';
+import {AdminUploadsSection} from '../admin/AdminUploadsSection';
 import {PixelStaffDoor} from '../pixel/PixelSprites';
 
 type ConsoleTab =
@@ -130,6 +131,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
   const [uidCopied, setUidCopied] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ConsoleTab>('dashboard');
+  const [assetsSubTab, setAssetsSubTab] = useState<'registry' | 'uploads'>('registry');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
@@ -1039,19 +1041,73 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
                 )}
 
                 {activeTab === 'assets' && (
-                  <AdminAssetsSection
-                    assetOverrides={bundle.assetOverrides}
-                    onSaveOverrides={async (overrides) => {
-                      await firestoreService.savePublicConfig(
-                        'assets_registry',
-                        {overrides},
-                        '이미지 에셋 URL 레지스트리 갱신'
-                      );
-                      await refreshAllAndPublic();
-                    }}
-                    onToast={pushToast}
-                    onDirtyChange={setIsDirty}
-                  />
+                  <div className="space-y-5">
+                    <div className="inline-flex rounded-sm border border-[#DCC3A3] bg-[#F3E6D0] p-1 dark:border-[#4A3226] dark:bg-[#1B110C]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (assetsSubTab === 'registry') return;
+                          setAssetsSubTab('registry');
+                        }}
+                        className={`rounded-xs px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                          assetsSubTab === 'registry'
+                            ? 'bg-[#713D16] text-[#F8EEDD] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                            : 'text-[#302019] hover:bg-[#FBF5EA] dark:text-[#DCC3A3] dark:hover:bg-[#241711]'
+                        }`}
+                      >
+                        이미지 URL 교체
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (assetsSubTab === 'uploads') return;
+                          if (isDirty) {
+                            setConfirmDialog({
+                              title: '저장하지 않은 변경사항',
+                              description:
+                                '이미지 URL 교체 화면에 저장하지 않은 수정 내용이 있습니다. 저장하지 않고 업로드 이미지 관리로 이동하시겠습니까?',
+                              confirmLabel: '이동하기',
+                              danger: true,
+                              onConfirm: () => {
+                                setIsDirty(false);
+                                setAssetsSubTab('uploads');
+                              },
+                            });
+                            return;
+                          }
+                          setAssetsSubTab('uploads');
+                        }}
+                        className={`rounded-xs px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                          assetsSubTab === 'uploads'
+                            ? 'bg-[#713D16] text-[#F8EEDD] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                            : 'text-[#302019] hover:bg-[#FBF5EA] dark:text-[#DCC3A3] dark:hover:bg-[#241711]'
+                        }`}
+                      >
+                        업로드 이미지 관리 (R2)
+                      </button>
+                    </div>
+
+                    {assetsSubTab === 'registry' ? (
+                      <AdminAssetsSection
+                        assetOverrides={bundle.assetOverrides}
+                        onSaveOverrides={async (overrides) => {
+                          await firestoreService.savePublicConfig(
+                            'assets_registry',
+                            {overrides},
+                            '이미지 에셋 URL 레지스트리 갱신'
+                          );
+                          await refreshAllAndPublic();
+                        }}
+                        onToast={pushToast}
+                        onDirtyChange={setIsDirty}
+                      />
+                    ) : (
+                      <AdminUploadsSection
+                        onToast={pushToast}
+                        onRequestConfirm={setConfirmDialog}
+                      />
+                    )}
+                  </div>
                 )}
 
                 {activeTab === 'settings' && (
