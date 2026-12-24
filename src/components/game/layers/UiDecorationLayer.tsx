@@ -127,7 +127,7 @@ export const UiDecorationLayer: React.FC<UiDecorationLayerProps> = ({
   const formattedClock = formatLiveClock(now);
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-30 overflow-hidden">
+    <div className="pointer-events-none absolute inset-0 overflow-hidden">
       {cornerSrc && (
         <>
           <img
@@ -135,14 +135,14 @@ export const UiDecorationLayer: React.FC<UiDecorationLayerProps> = ({
             alt=""
             draggable={false}
             referrerPolicy="no-referrer"
-            className="pixel-art absolute left-1 top-1 h-6 w-6 object-contain"
+            className="pixel-art absolute left-1 top-1 z-30 h-6 w-6 object-contain"
           />
           <img
             src={cornerSrc}
             alt=""
             draggable={false}
             referrerPolicy="no-referrer"
-            className="pixel-art absolute right-1 top-1 h-6 w-6 -scale-x-100 object-contain"
+            className="pixel-art absolute right-1 top-1 z-30 h-6 w-6 -scale-x-100 object-contain"
           />
         </>
       )}
@@ -151,7 +151,7 @@ export const UiDecorationLayer: React.FC<UiDecorationLayerProps> = ({
         <>
           {/* Left HUD Readout */}
           <div
-            className={`absolute top-2.5 rounded-xs border border-[#AC7D55] bg-[#2B1B14]/92 px-2.5 py-1 font-pixel text-[10px] text-[#F8EEDD] shadow ${
+            className={`absolute top-2.5 z-30 rounded-xs border border-[#AC7D55] bg-[#2B1B14]/92 px-2.5 py-1 font-pixel text-[10px] text-[#F8EEDD] shadow ${
               cornerSrc ? 'left-8' : 'left-2.5'
             }`}
           >
@@ -162,7 +162,7 @@ export const UiDecorationLayer: React.FC<UiDecorationLayerProps> = ({
           {/* Right Live Date & Time HUD Readout */}
           <div
             aria-live="off"
-            className={`absolute top-2.5 inline-flex items-center gap-1.5 rounded-xs border border-[#AC7D55] bg-[#2B1B14]/92 px-2.5 py-1 font-mono-tabular text-[10px] font-medium text-[#F5DFA4] shadow sm:text-[11px] ${
+            className={`absolute top-2.5 z-30 inline-flex items-center gap-1.5 rounded-xs border border-[#AC7D55] bg-[#2B1B14]/92 px-2.5 py-1 font-mono-tabular text-[10px] font-medium text-[#F5DFA4] shadow sm:text-[11px] ${
               cornerSrc ? 'right-8' : 'right-2.5'
             }`}
           >
@@ -175,7 +175,7 @@ export const UiDecorationLayer: React.FC<UiDecorationLayerProps> = ({
 
       {/* Tap-to-Relocate Prompt Bar */}
       {scene === 'interior' && isRelocatingMouse && (
-        <div className="pointer-events-auto absolute bottom-3 left-1/2 z-40 flex w-max max-w-[92%] -translate-x-1/2 items-center gap-2.5 rounded-xs border-2 border-[#D4AA56] bg-[#2B1B14]/95 px-3.5 py-2 text-xs text-[#F8EEDD] shadow-xl">
+        <div className="pointer-events-auto absolute bottom-3 left-1/2 z-[50] flex w-max max-w-[92%] -translate-x-1/2 items-center gap-2.5 rounded-xs border-2 border-[#D4AA56] bg-[#2B1B14]/95 px-3.5 py-2 text-xs text-[#F8EEDD] shadow-xl">
           <Move className="h-3.5 w-3.5 shrink-0 text-[#F5DFA4]" />
           <span className="font-medium">이동할 카페 바닥 위치를 터치·클릭해 주세요</span>
           <button
@@ -193,10 +193,10 @@ export const UiDecorationLayer: React.FC<UiDecorationLayerProps> = ({
         <div
           role="dialog"
           aria-label="오너 바리스타 대화창"
-          className="pointer-events-auto absolute inset-x-3 bottom-3 z-40 mx-auto max-w-sm rounded-xs border-2 border-[#713D16] bg-[#F8EEDD] p-3.5 text-[#302019] shadow-2xl sm:inset-x-auto sm:bottom-4 sm:left-1/2 sm:w-96 sm:-translate-x-1/2 dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F8EEDD]"
+          className="pointer-events-auto absolute inset-x-3 bottom-3 z-[50] mx-auto max-h-[calc(100%-24px)] max-w-sm overflow-y-auto rounded-xs border-2 border-[#713D16] bg-[#F8EEDD] p-3.5 text-[#302019] shadow-2xl sm:inset-x-auto sm:bottom-4 sm:left-1/2 sm:w-96 sm:-translate-x-1/2 dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F8EEDD]"
         >
           <div className="flex items-start gap-3">
-            <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] p-0.5 dark:border-[#4A3226] dark:bg-[#1B110C]">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] p-0.5 sm:h-14 sm:w-14 dark:border-[#4A3226] dark:bg-[#1B110C]">
               <SafeImage
                 src={activeMascotSlot?.src}
                 alt={`쥐 바리스타 (${EXPRESSION_BADGE_KO[expression]})`}
@@ -224,7 +224,7 @@ export const UiDecorationLayer: React.FC<UiDecorationLayerProps> = ({
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
-              <p className="mt-1 text-xs font-semibold leading-snug sm:text-sm">
+              <p className="mt-1 whitespace-pre-wrap break-keep text-xs font-semibold leading-snug sm:text-sm">
                 {speechText}
               </p>
             </div>

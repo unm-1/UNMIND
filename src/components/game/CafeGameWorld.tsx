@@ -12,6 +12,7 @@ import {
   Plus,
   RotateCcw,
   Sun,
+  X,
 } from 'lucide-react';
 import {resolveMouseExpressionSlot} from '../../data/assets';
 import {resolveBaristaDialogues} from '../../data/baristaDialogues';
@@ -59,7 +60,10 @@ import type {MenuBoardTab} from './CafeMenuBoardModal';
 import {RadioQuickMenu} from './RadioQuickMenu';
 import {BackgroundLayer} from './layers/BackgroundLayer';
 import {CafeDecorLayer} from './layers/CafeDecorLayer';
-import {CafeGuestsLayer} from './layers/CafeGuestsLayer';
+import {
+  CafeGuestsLayer,
+  type GuestDialogueOverlayPayload,
+} from './layers/CafeGuestsLayer';
 import {MascotLayer, type MouseStagePosition} from './layers/MascotLayer';
 import {ObjectsLayer} from './layers/ObjectsLayer';
 import {UiDecorationLayer} from './layers/UiDecorationLayer';
@@ -212,6 +216,8 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   const [speechPopupOpen, setSpeechPopupOpen] = useState(false);
   const [dialogueIndex, setDialogueIndex] = useState(0);
   const [showMenuLabels, setShowMenuLabels] = useState(true);
+  const [guestDialogueOverlay, setGuestDialogueOverlay] =
+    useState<GuestDialogueOverlayPayload | null>(null);
   const [activeDecorPopover, setActiveDecorPopover] = useState<{
     decor: CafeDecorPlacement;
     work: WorkItem;
@@ -725,6 +731,8 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               timeOfDay={timeOfDay}
               timePreset={timePreset}
               animationsEnabled={effectiveAnimations}
+              renderInlineBubble={!isExploreMode && !viewport.isZoomed}
+              onBubbleChange={setGuestDialogueOverlay}
               onHoverTip={setHoveredTip}
             />
 
@@ -763,18 +771,72 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
 
           </div>
 
+          {/* Unclipped 1x Guest Dialogue Card (always shown on mobile, zoom, or explore mode) */}
+          {guestDialogueOverlay && !speechPopupOpen && (
+            <div
+              role="status"
+              aria-label={`${guestDialogueOverlay.guest.name} 대화창`}
+              onPointerDown={(e) => e.stopPropagation()}
+              className={`pointer-events-auto absolute inset-x-3 bottom-3 z-[50] mx-auto max-h-[calc(100%-24px)] max-w-sm overflow-y-auto rounded-xs border-2 border-[#713D16] bg-[#FBF5EA]/96 p-3 text-[#302019] shadow-2xl sm:inset-x-auto sm:bottom-4 sm:left-1/2 sm:w-80 sm:-translate-x-1/2 dark:border-[#AC7D55] dark:bg-[#241711]/96 dark:text-[#F8EEDD] ${
+                isExploreMode || viewport.isZoomed ? 'block' : 'block md:hidden'
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[#DCC3A3] bg-[#F3E6D0] p-0.5 dark:border-[#4A3226] dark:bg-[#1B110C]">
+                  <img
+                    src={guestDialogueOverlay.guest.imageUrl}
+                    alt={guestDialogueOverlay.guest.name}
+                    draggable={false}
+                    referrerPolicy="no-referrer"
+                    className="pixel-art h-full w-full object-contain"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2 border-b border-dashed border-[#DCC3A3] pb-1 dark:border-[#4A3226]">
+                    <span className="truncate font-pixel text-[11px] font-bold text-[#713D16] dark:text-[#F5DFA4]">
+                      {guestDialogueOverlay.guest.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => guestDialogueOverlay.onClose()}
+                      aria-label="대화창 닫기"
+                      className="rounded-xs p-0.5 opacity-75 hover:opacity-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap break-keep text-xs leading-snug">
+                    {guestDialogueOverlay.text}
+                  </p>
+                  {guestDialogueOverlay.hasMultipleLines && (
+                    <div className="mt-2 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => guestDialogueOverlay.onNext()}
+                        className="inline-flex items-center gap-1 rounded-xs border border-[#713D16] px-2 py-0.5 text-[10px] font-semibold text-[#713D16] hover:bg-[#F3E6D0] dark:border-[#AC7D55] dark:text-[#F5DFA4] dark:hover:bg-[#302019]"
+                      >
+                        <MessageCircle className="h-3 w-3" />
+                        <span>한마디 더</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Floating Work-Detail Popover for Work-Linked Decor / Menu Images (outside zoom transform) */}
           {activeDecorPopover && onSelectWork && (
             <>
               <div
                 aria-hidden="true"
                 onClick={() => setActiveDecorPopover(null)}
-                className="pointer-events-auto absolute inset-0 z-[34]"
+                className="pointer-events-auto absolute inset-0 z-[48]"
               />
               <div
                 role="dialog"
                 aria-label={`${activeDecorPopover.decor.name} 작품 안내`}
-                className="pointer-events-auto absolute bottom-3 left-1/2 z-[35] flex w-[min(92%,340px)] -translate-x-1/2 items-center gap-3 rounded-sm border-2 border-[#AC7D55] bg-[#2B1B14]/95 px-3.5 py-2.5 text-[#F8EEDD] shadow-2xl backdrop-blur-xs"
+                className="pointer-events-auto absolute bottom-3 left-1/2 z-[50] flex w-[min(92%,340px)] -translate-x-1/2 items-center gap-3 rounded-sm border-2 border-[#AC7D55] bg-[#2B1B14]/95 px-3.5 py-2.5 text-[#F8EEDD] shadow-2xl backdrop-blur-xs"
               >
                 <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[#AC7D55]/60 bg-[#1B110C] p-1">
                   <img

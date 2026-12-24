@@ -26,6 +26,14 @@ interface VisitorGuestPosOverride {
   facing?: 'left' | 'right';
 }
 
+export interface GuestDialogueOverlayPayload {
+  guest: CafeGuestCharacter;
+  text: string;
+  hasMultipleLines: boolean;
+  onNext: () => void;
+  onClose: () => void;
+}
+
 interface CafeGuestsLayerProps {
   scene: 'exterior' | 'interior';
   stageRef: React.RefObject<HTMLDivElement | null>;
@@ -34,6 +42,8 @@ interface CafeGuestsLayerProps {
   timeOfDay: TimeOfDay;
   timePreset?: AdminDefaultTimePreset;
   animationsEnabled?: boolean;
+  renderInlineBubble?: boolean;
+  onBubbleChange?: (payload: GuestDialogueOverlayPayload | null) => void;
   onHoverTip: (tip: string | null) => void;
 }
 
@@ -94,6 +104,8 @@ export const CafeGuestsLayer: React.FC<CafeGuestsLayerProps> = ({
   timeOfDay,
   timePreset,
   animationsEnabled = true,
+  renderInlineBubble = true,
+  onBubbleChange,
   onHoverTip,
 }) => {
   // Stable per-visit random rolls for isRandomSpawn guests
@@ -163,14 +175,54 @@ export const CafeGuestsLayer: React.FC<CafeGuestsLayerProps> = ({
     }
   }, [visibleGuests, activeBubble]);
 
-  // Auto-close speech bubble after 4.8s
+  // Auto-close speech bubble after 6s (longer so mobile users can read comfortably)
   useEffect(() => {
     if (!activeBubble) return;
     const timer = window.setTimeout(() => {
       setActiveBubble(null);
-    }, 4800);
+    }, 6000);
     return () => window.clearTimeout(timer);
   }, [activeBubble]);
+
+  // Notify parent container so zoomed/mobile/explore views render an unclipped 1x overlay
+  useEffect(() => {
+    if (!onBubbleChange) return;
+    if (!activeBubble) {
+      onBubbleChange(null);
+      return;
+    }
+    const guest = visibleGuests.find((g) => g.id === activeBubble.guestId);
+    if (!guest) {
+      onBubbleChange(null);
+      return;
+    }
+    onBubbleChange({
+      guest,
+      text: activeBubble.text,
+      hasMultipleLines: guest.dialogues.length >= 2,
+      onNext: () => {
+        const pool = guest.dialogues;
+        if (!Array.isArray(pool) || pool.length === 0) return;
+        setActiveBubble((prev) => {
+          const curIdx = prev?.guestId === guest.id ? prev.lineIndex : -1;
+          const nextIdx =
+            pool.length >= 2 ? (curIdx + 1) % pool.length : 0;
+          return {
+            guestId: guest.id,
+            text: pool[nextIdx],
+            lineIndex: nextIdx,
+          };
+        });
+      },
+      onClose: () => setActiveBubble(null),
+    });
+  }, [activeBubble, visibleGuests, onBubbleChange]);
+
+  useEffect(() => {
+    return () => {
+      onBubbleChange?.(null);
+    };
+  }, [onBubbleChange]);
 
   // Gentle bounded autonomous patrol for movementEnabled guests
   useEffect(() => {
@@ -388,11 +440,11 @@ export const CafeGuestsLayer: React.FC<CafeGuestsLayerProps> = ({
                   : ''
             }`}
           >
-            {/* Speech Bubble (only rendered when dialogueEnabled & dialogues > 0) */}
-            {isBubbleOpen && activeBubble && (
+            {/* Speech Bubble (hidden inline on mobile or when zoomed/explore so unclipped 1x overlay is used instead) */}
+            {renderInlineBubble && isBubbleOpen && activeBubble && (
               <div
                 role="status"
-                className={`pointer-events-auto absolute bottom-full mb-2 w-max max-w-[200px] sm:max-w-[240px] rounded-sm border-2 border-[#713D16] bg-[#FBF5EA]/96 px-2.5 py-2 text-left text-[#302019] shadow-lg dark:border-[#AC7D55] dark:bg-[#241711]/96 dark:text-[#F8EEDD] ${bubbleAlignClass}`}
+                className={`pointer-events-auto absolute bottom-full mb-2 hidden w-max max-w-[240px] rounded-sm border-2 border-[#713D16] bg-[#FBF5EA]/96 px-2.5 py-2 text-left text-[#302019] shadow-lg md:block dark:border-[#AC7D55] dark:bg-[#241711]/96 dark:text-[#F8EEDD] ${bubbleAlignClass}`}
               >
                 <div className="mb-0.5 flex items-center justify-between gap-2 border-b border-dashed border-[#DCC3A3] pb-0.5 dark:border-[#4A3226]">
                   <span className="truncate font-pixel text-[10px] font-bold text-[#713D16] dark:text-[#AC7D55]">
