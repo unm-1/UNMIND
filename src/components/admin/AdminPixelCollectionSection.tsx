@@ -90,6 +90,7 @@ import {
   type ConfirmDialogState,
   type ToastKind,
 } from './AdminHelpers';
+import {MediaUrlFieldActions} from './MediaUrlFieldActions';
 
 const CHECKERBOARD_STYLE: React.CSSProperties = {
   backgroundImage:
@@ -1538,9 +1539,22 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
               {/* URL Input + Transparent Checkerboard Preview */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
                 <div className="space-y-1.5 sm:col-span-9">
-                  <label className="block font-semibold">
-                    이미지 URL * (PNG · GIF · WebP 지원 · Base64 저장 금지)
-                  </label>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <label className="block font-semibold">
+                      이미지 URL * (PNG · GIF · WebP 지원 · Base64 저장 금지)
+                    </label>
+                    <MediaUrlFieldActions
+                      compact
+                      category="dots"
+                      hint={editingItem.name || 'dot'}
+                      onToast={onToast}
+                      onSelect={(item) => {
+                        setEditingItem((prev) =>
+                          prev ? {...prev, imageUrl: item.url} : prev
+                        );
+                      }}
+                    />
+                  </div>
                   <input
                     type="text"
                     required

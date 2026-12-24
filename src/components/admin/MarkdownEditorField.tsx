@@ -17,18 +17,12 @@ import {
   Pencil,
   Quote,
   Strikethrough,
-  Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import {
-  deleteUploadedImage,
-  formatUploadBytes,
-  listUploadedImages,
-  uploadImageToR2,
-  type UploadedImageItem,
-} from '../../services/imageUploadService';
+import {uploadImageToR2} from '../../services/imageUploadService';
 import {SafeMarkdown} from '../common/SafeMarkdown';
+import {R2MediaPickerModal} from './R2MediaPickerModal';
 
 interface MarkdownEditorFieldProps {
   label?: string;
@@ -74,39 +68,9 @@ export const MarkdownEditorField: React.FC<MarkdownEditorFieldProps> = ({
     text: string;
   } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerItems, setPickerItems] = useState<UploadedImageItem[]>([]);
-  const [pickerLoading, setPickerLoading] = useState(false);
-  const [pickerError, setPickerError] = useState<string | null>(null);
-  const [pickerDeletingKey, setPickerDeletingKey] = useState<string | null>(null);
-  const [pickerConfirmDeleteKey, setPickerConfirmDeleteKey] = useState<string | null>(null);
 
-  const openPicker = async () => {
+  const openPicker = () => {
     setPickerOpen(true);
-    setPickerLoading(true);
-    setPickerError(null);
-    setPickerConfirmDeleteKey(null);
-    try {
-      const res = await listUploadedImages({limit: 100});
-      setPickerItems(res.items);
-    } catch (err) {
-      setPickerError(err instanceof Error ? err.message : '이미지 목록을 불러오지 못했습니다.');
-    } finally {
-      setPickerLoading(false);
-    }
-  };
-
-  const handlePickerDelete = async (item: UploadedImageItem) => {
-    setPickerDeletingKey(item.key);
-    setPickerConfirmDeleteKey(null);
-    setPickerError(null);
-    try {
-      await deleteUploadedImage(item.key);
-      setPickerItems((prev) => prev.filter((it) => it.key !== item.key));
-    } catch (err) {
-      setPickerError(err instanceof Error ? err.message : '이미지 삭제에 실패했습니다.');
-    } finally {
-      setPickerDeletingKey(null);
-    }
   };
 
   const insertImageMarkdown = (url: string, altText: string) => {
@@ -440,8 +404,8 @@ export const MarkdownEditorField: React.FC<MarkdownEditorFieldProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => void openPicker()}
-                      title="R2에 업로드된 이미지 보관함 열기 (선택 삽입 · 삭제)"
+                      onClick={openPicker}
+                      title="R2에 업로드된 이미지·도트 보관함 열기 (선택 삽입 · 삭제)"
                       aria-label="업로드 이미지 보관함"
                       className="inline-flex h-7 items-center gap-1 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2 text-[11px] font-semibold text-[#302019] transition-colors hover:border-[#713D16] hover:text-[#713D16] dark:border-[#4A3226] dark:bg-[#241711] dark:text-[#DCC3A3] dark:hover:border-[#AC7D55]"
                     >
@@ -572,133 +536,23 @@ export const MarkdownEditorField: React.FC<MarkdownEditorFieldProps> = ({
         <p className="text-[10px] text-[#302019]/70 dark:text-[#DCC3A3]/70">{helperText}</p>
       )}
 
-      {/* Compact R2 Image Library Picker Modal */}
-      {pickerOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="업로드 이미지 보관함"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A100C]/75 p-4"
-        >
-          <div className="flex max-h-[85dvh] w-full max-w-2xl flex-col overflow-hidden rounded-sm border-2 border-[#AC7D55] bg-[#FBF5EA] text-[#302019] shadow-2xl dark:bg-[#241711] dark:text-[#F8EEDD]">
-            <div className="flex items-center justify-between border-b border-[#DCC3A3] bg-[#F3E6D0] px-4 py-3 dark:border-[#4A3226] dark:bg-[#1B110C]">
-              <div>
-                <p className="font-pixel text-[10px] font-semibold text-[#713D16] dark:text-[#AC7D55]">
-                  CLOUDFLARE R2 UPLOADS
-                </p>
-                <h4 className="text-sm font-bold">업로드 이미지 보관함 (클릭하여 본문에 삽입)</h4>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPickerOpen(false)}
-                aria-label="보관함 닫기"
-                className="rounded-xs border border-[#DCC3A3] p-1 dark:border-[#4A3226]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-4">
-              {pickerError && (
-                <div className="mb-3 rounded-xs border border-[#8C2B22]/40 bg-[#8C2B22]/10 p-3 text-xs text-[#6F1E17] dark:bg-[#8C2B22]/20 dark:text-[#F4ACA4]">
-                  {pickerError}
-                </div>
-              )}
-
-              {pickerLoading ? (
-                <div className="flex items-center justify-center gap-2 py-12 text-xs text-[#713D16] dark:text-[#DCC3A3]">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>이미지 목록을 불러오는 중...</span>
-                </div>
-              ) : pickerItems.length === 0 && !pickerError ? (
-                <p className="py-12 text-center text-xs opacity-65">
-                  아직 업로드된 이미지가 없습니다. 에디터의 &quot;그림 첨부&quot; 버튼으로 올려보세요.
-                </p>
-              ) : (
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                  {pickerItems.map((item) => {
-                    const displayLabel = item.originalName || item.filename;
-                    const isDel = pickerDeletingKey === item.key;
-                    return (
-                      <div
-                        key={item.key}
-                        className="flex flex-col overflow-hidden rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] dark:border-[#4A3226] dark:bg-[#1B110C]"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            insertImageMarkdown(item.url, displayLabel);
-                            setUploadNotice({
-                              kind: 'success',
-                              text: `보관함 이미지가 본문에 삽입되었습니다 (${item.url}).`,
-                            });
-                            setPickerOpen(false);
-                          }}
-                          className="group flex h-28 w-full items-center justify-center overflow-hidden bg-[#FBF5EA] p-1 dark:bg-[#241711]"
-                          title="본문에 삽입하기"
-                        >
-                          <img
-                            src={item.url}
-                            alt={displayLabel}
-                            loading="lazy"
-                            referrerPolicy="no-referrer"
-                            className="h-full w-full object-contain transition-transform group-hover:scale-105"
-                          />
-                        </button>
-                        <div className="flex items-center justify-between gap-1.5 border-t border-[#DCC3A3]/70 px-2 py-1.5 text-[10px] dark:border-[#4A3226]">
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate font-semibold" title={displayLabel}>
-                              {displayLabel}
-                            </p>
-                            <p className="font-mono-tabular opacity-65">
-                              {formatUploadBytes(item.size)}
-                            </p>
-                          </div>
-                          {pickerConfirmDeleteKey === item.key ? (
-                            <div className="flex shrink-0 items-center gap-1">
-                              <button
-                                type="button"
-                                disabled={isDel}
-                                onClick={() => void handlePickerDelete(item)}
-                                className="rounded-xs bg-[#8C2B22] px-1.5 py-0.5 text-[10px] font-bold text-[#F8EEDD] hover:bg-[#701F18] disabled:opacity-45"
-                              >
-                                {isDel ? '삭제중' : '확인'}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isDel}
-                                onClick={() => setPickerConfirmDeleteKey(null)}
-                                className="rounded-xs border border-[#DCC3A3] px-1 py-0.5 text-[10px] font-semibold dark:border-[#4A3226]"
-                              >
-                                취소
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={isDel}
-                              onClick={() => setPickerConfirmDeleteKey(item.key)}
-                              title="R2에서 삭제"
-                              aria-label={`${displayLabel} 삭제`}
-                              className="shrink-0 rounded-xs border border-[#8C2B22]/40 p-1 text-[#8C2B22] hover:bg-[#8C2B22] hover:text-[#F8EEDD] disabled:opacity-45 dark:text-[#F4ACA4]"
-                            >
-                              {isDel ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <Trash2 className="h-3 w-3" />
-                              )}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Unified R2 Media Library Picker Modal (Images & Dots) */}
+      <R2MediaPickerModal
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        defaultCategory="images"
+        allowedCategories={['images', 'dots']}
+        title="업로드 이미지 · 도트 보관함 (선택하여 본문 삽입)"
+        onSelect={(item) => {
+          const displayLabel = item.originalName || item.filename;
+          insertImageMarkdown(item.url, displayLabel);
+          setUploadNotice({
+            kind: 'success',
+            text: `보관함 파일이 본문에 삽입되었습니다 (${item.url}).`,
+          });
+          setPickerOpen(false);
+        }}
+      />
     </div>
   );
 };

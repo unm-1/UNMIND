@@ -38,6 +38,7 @@ import {
   type ConfirmDialogState,
   type ToastKind,
 } from './AdminHelpers';
+import {MediaUrlFieldActions} from './MediaUrlFieldActions';
 
 interface AdminPairingMenuTabProps {
   menuCatalog: PairingMenuItem[];
@@ -789,7 +790,19 @@ export const AdminPairingMenuTab: React.FC<AdminPairingMenuTabProps> = ({
               />
             </div>
             <div>
-              <label className="block font-semibold">메뉴 이미지 URL (선택)</label>
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <label className="block font-semibold">메뉴 이미지 URL (선택)</label>
+                <MediaUrlFieldActions
+                  compact
+                  category="images"
+                  hint={editing.name || 'menu'}
+                  onToast={onToast}
+                  onSelect={(item) => {
+                    setEditing((prev) => (prev ? {...prev, imageUrl: item.url} : prev));
+                    onDirtyChange(true);
+                  }}
+                />
+              </div>
               <input
                 type="url"
                 value={editing.imageUrl ?? ''}

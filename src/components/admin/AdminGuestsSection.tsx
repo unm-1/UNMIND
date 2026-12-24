@@ -62,6 +62,7 @@ import {BackgroundLayer} from '../game/layers/BackgroundLayer';
 import {ObjectsLayer} from '../game/layers/ObjectsLayer';
 import {PixelCollectionPickerModal} from './AdminPixelCollectionSection';
 import {AdminStageZoomToolbar} from './AdminStageZoomToolbar';
+import {MediaUrlFieldActions} from './MediaUrlFieldActions';
 import {
   formatSafeErrorMessage,
   type ConfirmDialogState,
@@ -1332,14 +1333,27 @@ export const AdminGuestsSection: React.FC<AdminGuestsSectionProps> = ({
                 <label className="block font-semibold">
                   도트 이미지 URL * (PNG / GIF / WebP URL 또는 /assets/... 경로 · Base64 금지)
                 </label>
-                <button
-                  type="button"
-                  onClick={() => setPixelPickerOpen(true)}
-                  className="inline-flex items-center gap-1 rounded-xs border border-[#713D16] bg-[#F3E6D0] px-2.5 py-1 text-[11px] font-bold text-[#713D16] hover:bg-[#713D16] hover:text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F5DFA4] dark:hover:bg-[#AC7D55] dark:hover:text-[#1A100C]"
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  <span>PIXEL COLLECTION에서 이미지 불러오기</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <MediaUrlFieldActions
+                    compact
+                    category="dots"
+                    hint={editingGuest.name || 'guest'}
+                    onToast={onToast}
+                    onSelect={(item) => {
+                      setEditingGuest((prev) =>
+                        prev ? {...prev, imageUrl: item.url} : prev
+                      );
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPixelPickerOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-xs border border-[#713D16] bg-[#F3E6D0] px-2.5 py-1 text-[11px] font-bold text-[#713D16] hover:bg-[#713D16] hover:text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F5DFA4] dark:hover:bg-[#AC7D55] dark:hover:text-[#1A100C]"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    <span>PIXEL COLLECTION에서 이미지 불러오기</span>
+                  </button>
+                </div>
               </div>
               <input
                 type="text"

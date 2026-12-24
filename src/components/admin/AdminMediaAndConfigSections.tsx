@@ -41,6 +41,7 @@ import type {
   WorkItem,
 } from '../../types/cafe';
 import {DECOR_EVENT_PRESETS, sanitizeDecorEventTag} from '../../utils/pixelCollection';
+import {fetchLrcText} from '../../services/imageUploadService';
 import {
   downloadJsonFile,
   formatSafeErrorMessage,
@@ -49,6 +50,7 @@ import {
   type ConfirmDialogState,
   type ToastKind,
 } from './AdminHelpers';
+import {MediaUrlFieldActions} from './MediaUrlFieldActions';
 
 /* -------------------------------------------------------------------------- */
 /* 1. CAFÉ RADIO OST & SYNCED LYRICS                                          */
@@ -245,7 +247,20 @@ export const AdminRadioSection: React.FC<AdminRadioSectionProps> = ({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-semibold">음원 URL (MP3/스트림) *</label>
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <label className="block text-xs font-semibold">음원 URL (MP3/스트림) *</label>
+                <MediaUrlFieldActions
+                  compact
+                  category="audio"
+                  allowedCategories={['audio']}
+                  hint={editing.title || 'ost'}
+                  onToast={onToast}
+                  onSelect={(item) => {
+                    setEditing((prev) => (prev ? {...prev, url: item.url} : prev));
+                    onDirtyChange(true);
+                  }}
+                />
+              </div>
               <input
                 type="url"
                 required
@@ -254,11 +269,24 @@ export const AdminRadioSection: React.FC<AdminRadioSectionProps> = ({
                   setEditing({...editing, url: e.target.value});
                   onDirtyChange(true);
                 }}
+                placeholder="https://..."
                 className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#241711]"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold">앨범 커버 이미지 URL (선택)</label>
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <label className="block text-xs font-semibold">앨범 커버 이미지 URL (선택)</label>
+                <MediaUrlFieldActions
+                  compact
+                  category="images"
+                  hint={editing.title ? `${editing.title}-cover` : 'cover'}
+                  onToast={onToast}
+                  onSelect={(item) => {
+                    setEditing((prev) => (prev ? {...prev, coverUrl: item.url} : prev));
+                    onDirtyChange(true);
+                  }}
+                />
+              </div>
               <input
                 type="url"
                 value={editing.coverUrl ?? ''}
@@ -282,9 +310,53 @@ export const AdminRadioSection: React.FC<AdminRadioSectionProps> = ({
           )}
 
           <div>
-            <label className="block text-xs font-semibold">
-              싱크 가사 ([mm:ss.xx] 원문 | 한국어 번역 — 줄당 1행)
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-xs font-semibold">
+                싱크 가사 ([mm:ss.xx] 원문 | 한국어 번역 — 줄당 1행)
+              </label>
+              <MediaUrlFieldActions
+                compact
+                category="lyrics"
+                allowedCategories={['lyrics']}
+                uploadLabel="LRC 업로드"
+                libraryLabel="LRC 보관함"
+                hint={editing.title || 'lyrics'}
+                onToast={onToast}
+                onSelect={async (item) => {
+                  try {
+                    const text = await fetchLrcText(item.url);
+                    const parsed = parseSyncedLyricsText(text);
+                    if (parsed.length === 0) {
+                      onToast('error', 'LRC 파일에서 가사 줄을 찾지 못했습니다.');
+                      return;
+                    }
+                    const apply = () => {
+                      setSyncedText(formatSyncedLyricsText(parsed));
+                      onDirtyChange(true);
+                      onToast(
+                        'success',
+                        `LRC 가사 ${parsed.length}줄을 불러왔습니다. 저장하기를 눌러 반영하세요.`
+                      );
+                    };
+                    if (syncedText.trim()) {
+                      onRequestConfirm({
+                        title: '싱크 가사 덮어쓰기',
+                        description: `선택한 "${item.originalName || item.filename}"(${parsed.length}줄) 내용으로 현재 입력된 싱크 가사를 교체할까요?`,
+                        confirmLabel: '불러오기',
+                        onConfirm: apply,
+                      });
+                    } else {
+                      apply();
+                    }
+                  } catch (err) {
+                    onToast(
+                      'error',
+                      err instanceof Error ? err.message : 'LRC 가사 내용을 불러오지 못했습니다.'
+                    );
+                  }
+                }}
+              />
+            </div>
             <textarea
               rows={6}
               value={syncedText}
@@ -619,16 +691,34 @@ export const AdminAssetsSection: React.FC<AdminAssetsSectionProps> = ({
                 <p className="text-[11px] text-[#713D16] dark:text-[#AC7D55]">
                   {slot.category} · {slot.aspectRatio}
                 </p>
-                <input
-                  type="url"
-                  value={overrideVal}
-                  onChange={(e) => {
-                    setDraftOverrides({...draftOverrides, [slot.key]: e.target.value});
-                    onDirtyChange(true);
-                  }}
-                  placeholder={slot.src || slot.recommendedPath}
-                  className="w-full rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1.5 text-[11px] dark:border-[#4A3226] dark:bg-[#241711]"
-                />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="url"
+                    value={overrideVal}
+                    onChange={(e) => {
+                      setDraftOverrides({...draftOverrides, [slot.key]: e.target.value});
+                      onDirtyChange(true);
+                    }}
+                    placeholder={slot.src || slot.recommendedPath}
+                    className="min-w-[140px] flex-1 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-1.5 text-[11px] dark:border-[#4A3226] dark:bg-[#241711]"
+                  />
+                  <MediaUrlFieldActions
+                    compact
+                    category={
+                      slot.layer === 'background' ||
+                      slot.layer === 'scenery' ||
+                      slot.layer === 'cover'
+                        ? 'images'
+                        : 'dots'
+                    }
+                    hint={slot.key}
+                    onToast={onToast}
+                    onSelect={(item) => {
+                      setDraftOverrides((prev) => ({...prev, [slot.key]: item.url}));
+                      onDirtyChange(true);
+                    }}
+                  />
+                </div>
               </div>
             </div>
           );
@@ -942,7 +1032,19 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
             </div>
           </div>
           <div>
-            <label className="block text-xs font-semibold">파비콘 URL</label>
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <label className="block text-xs font-semibold">파비콘 URL</label>
+              <MediaUrlFieldActions
+                compact
+                category="dots"
+                hint="favicon"
+                onToast={onToast}
+                onSelect={(item) => {
+                  setBrandDraft((prev) => ({...prev, faviconUrl: item.url}));
+                  onDirtyChange(true);
+                }}
+              />
+            </div>
             <input
               type="url"
               value={brandDraft.faviconUrl ?? ''}

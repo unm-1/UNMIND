@@ -71,6 +71,8 @@ import {
 import {AdminGuestsSection} from '../admin/AdminGuestsSection';
 import {AdminPixelCollectionSection} from '../admin/AdminPixelCollectionSection';
 import {AdminUploadsSection} from '../admin/AdminUploadsSection';
+import {MediaUsageProvider} from '../admin/MediaUsageContext';
+import {buildMediaUsageMap} from '../../utils/mediaUsage';
 import {PixelStaffDoor} from '../pixel/PixelSprites';
 
 type ConsoleTab =
@@ -210,6 +212,27 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
     }
     return merged;
   }, [bundle?.assetOverrides]);
+
+  const mediaUsageMap = useMemo(
+    () =>
+      buildMediaUsageMap(
+        bundle
+          ? {
+              brand: bundle.brand,
+              siteSettings: bundle.siteSettings,
+              assetOverrides: bundle.assetOverrides,
+              works: bundle.works,
+              roasting: bundle.roasting,
+              notes: bundle.notes,
+              notices: bundle.notices,
+              radioTracks: bundle.radioTracks,
+              pixelCollection: bundle.pixelCollection,
+              cafeDecor: bundle.cafeDecor,
+            }
+          : null
+      ),
+    [bundle]
+  );
 
   const handleSelectTab = (nextTab: ConsoleTab) => {
     setMobileMenuOpen(false);
@@ -533,7 +556,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
       icon: <Music className="h-4 w-4" />,
       badge: bundle?.radioTracks.length,
     },
-    {id: 'assets', label: '이미지 · 도트', icon: <ImageIcon className="h-4 w-4" />},
+    {id: 'assets', label: '이미지 · 미디어', icon: <ImageIcon className="h-4 w-4" />},
     {id: 'settings', label: '환경 · 사이트 설정', icon: <Settings className="h-4 w-4" />},
     {id: 'backup', label: '백업 · 복원', icon: <FileJson className="h-4 w-4" />},
   ];
@@ -736,6 +759,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
               </div>
             )}
 
+          <MediaUsageProvider usageMap={mediaUsageMap}>
           <div className="rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-5 sm:p-6 dark:border-[#4A3226] dark:bg-[#241711]">
             {loadingData && !bundle ? (
               <div className="py-16 text-center text-sm text-[#713D16] dark:text-[#DCC3A3]">
@@ -1083,7 +1107,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
                             : 'text-[#302019] hover:bg-[#FBF5EA] dark:text-[#DCC3A3] dark:hover:bg-[#241711]'
                         }`}
                       >
-                        업로드 이미지 관리 (R2)
+                        통합 미디어 보관함 (R2)
                       </button>
                     </div>
 
@@ -1160,6 +1184,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
               </>
             )}
           </div>
+          </MediaUsageProvider>
         </main>
       </div>
 

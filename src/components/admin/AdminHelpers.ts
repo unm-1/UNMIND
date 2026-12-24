@@ -42,30 +42,55 @@ export function formatSyncedLyricsText(lyrics: RadioLyricLine[]): string {
 }
 
 /**
- * Parses lines formatted as `[mm:ss.xx] original | korean` (or `[ss] original`).
+ * Parses lines formatted as `[mm:ss.xx] original | korean`, `[ss] original`,
+ * or standard `.lrc` files (ignoring metadata headers like `[ti:...]`, supporting `[mm:ss:xx]`
+ * and multiple timestamps per line).
  */
 export function parseSyncedLyricsText(raw: string): RadioLyricLine[] {
-  const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const cleaned = raw.replace(/^\uFEFF/, '');
+  const lines = cleaned.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const result: RadioLyricLine[] = [];
+  let offsetSec = 0;
+
   for (const line of lines) {
-    const match = line.match(/^\[(\d{1,3}):(\d{1,2}(?:\.\d+)?)\]\s*(.+)$/);
-    let seconds = 0;
+    const offsetMatch = line.match(/^\[offset:([+-]?\d+)\]$/i);
+    if (offsetMatch) {
+      offsetSec = Number(offsetMatch[1]) / 1000;
+      continue;
+    }
+    if (/^\[(ti|ar|al|au|by|re|ve|length|la|id):.*\]$/i.test(line)) {
+      continue;
+    }
+
+    const timestamps: number[] = [];
     let body = line;
-    if (match) {
-      seconds = Number(match[1]) * 60 + Number(match[2]);
-      body = match[3];
-    } else {
+    while (true) {
+      const m = body.match(/^\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]\s*/);
+      if (!m) break;
+      const mins = Number(m[1]);
+      const secs = Number(m[2].replace(':', '.'));
+      timestamps.push(mins * 60 + secs);
+      body = body.slice(m[0].length);
+    }
+
+    if (timestamps.length === 0) {
       const secOnly = line.match(/^\[(\d+(?:\.\d+)?)\]\s*(.+)$/);
       if (secOnly) {
-        seconds = Number(secOnly[1]);
+        timestamps.push(Number(secOnly[1]));
         body = secOnly[2];
+      } else {
+        timestamps.push(0);
       }
     }
+
     const [origPart, ...koParts] = body.split('|');
     const orig = (origPart ?? '').trim();
     const ko = koParts.join('|').trim();
     if (orig || ko) {
-      result.push([Math.round(seconds * 100) / 100, orig, ko]);
+      for (const ts of timestamps) {
+        const adjusted = Math.max(0, Math.round((ts + offsetSec) * 100) / 100);
+        result.push([adjusted, orig, ko]);
+      }
     }
   }
   return result.sort((a, b) => a[0] - b[0]);

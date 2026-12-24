@@ -84,6 +84,7 @@ import {
 } from './AdminHelpers';
 import {AdminPairingMenuTab} from './AdminPairingMenuTab';
 import {MarkdownEditorField} from './MarkdownEditorField';
+import {MediaUrlFieldActions} from './MediaUrlFieldActions';
 
 interface AdminWorksSectionProps {
   works: WorkItem[];
@@ -1412,7 +1413,21 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold">대표 이미지 URL (선택)</label>
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <label className="block font-semibold">대표 이미지 URL (선택)</label>
+                        <MediaUrlFieldActions
+                          compact
+                          category="images"
+                          hint={editingSeries.name || 'series'}
+                          onToast={onToast}
+                          onSelect={(item) => {
+                            setEditingSeries((prev) =>
+                              prev ? {...prev, coverUrl: item.url} : prev
+                            );
+                            onDirtyChange(true);
+                          }}
+                        />
+                      </div>
                       <input
                         type="url"
                         value={editingSeries.coverUrl ?? ''}
@@ -1846,9 +1861,23 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold">
-                      작품 썸네일 URL (직접 입력 시 우선 적용)
-                    </label>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <label className="block text-xs font-semibold">
+                        작품 썸네일 URL (직접 입력 시 우선 적용)
+                      </label>
+                      <MediaUrlFieldActions
+                        compact
+                        category="images"
+                        hint={editingWork.code || editingWork.title || 'work'}
+                        onToast={onToast}
+                        onSelect={(item) => {
+                          setEditingWork((prev) =>
+                            prev ? {...prev, thumbnailUrl: item.url} : prev
+                          );
+                          onDirtyChange(true);
+                        }}
+                      />
+                    </div>
                     <input
                       type="url"
                       value={editingWork.thumbnailUrl ?? ''}
@@ -2513,9 +2542,23 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
 
                     {/* Pairing Image & Barista Comment */}
                     <div>
-                      <label className="block font-semibold">
-                        작품별 페어링 이미지 URL (선택 · 미입력 시 공통 메뉴 이미지 또는 이미지 없이 표시)
-                      </label>
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <label className="block font-semibold">
+                          작품별 페어링 이미지 URL (선택 · 미입력 시 공통 메뉴 이미지 또는 이미지 없이 표시)
+                        </label>
+                        <MediaUrlFieldActions
+                          compact
+                          category="images"
+                          hint={editingWork.code ? `${editingWork.code}-pairing` : 'pairing'}
+                          onToast={onToast}
+                          onSelect={(item) => {
+                            setEditingWork((prev) =>
+                              prev ? {...prev, pairingImageUrl: item.url} : prev
+                            );
+                            onDirtyChange(true);
+                          }}
+                        />
+                      </div>
                       <input
                         type="url"
                         value={editingWork.pairingImageUrl ?? ''}
@@ -2524,7 +2567,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                           onDirtyChange(true);
                         }}
                         placeholder="https://..."
-                        className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 dark:border-[#4A3226] dark:bg-[#241711]"
+                        className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 dark:border-[#4A3226] dark:bg-[#1B110C]"
                       />
                     </div>
 
