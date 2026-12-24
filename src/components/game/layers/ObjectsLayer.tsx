@@ -1,4 +1,4 @@
-import React, {useMemo} from 'react';
+import React, {useMemo, useState} from 'react';
 import {resolveSeasonalPlantSlot} from '../../../data/assets';
 import type {
   AssetSlot,
@@ -12,6 +12,7 @@ import type {
 import {
   resolveFurnitureLayouts,
   resolveMenuZoneLayouts,
+  resolveZoneLabelAlpha,
   resolveZoneLabelCoords,
 } from '../../../utils/cafeLayout';
 import {BrandLogoEmblem} from '../../common/BrandLogoEmblem';
@@ -72,6 +73,45 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
 }) => {
   const isEvening = timeOfDay === 'evening';
   const seasonalPlant = resolveSeasonalPlantSlot(assets, season);
+  const [hoveredLabelId, setHoveredLabelId] = useState<string | null>(null);
+  const {bgAlpha, borderAlpha} = useMemo(
+    () => resolveZoneLabelAlpha(spatialLayout),
+    [spatialLayout]
+  );
+
+  const getLabelSurfaceStyle = (
+    zoneId: string,
+    variant: 'primary' | 'secondary'
+  ): React.CSSProperties => {
+    const isHovered = hoveredLabelId === zoneId;
+    if (isHovered) {
+      return {
+        backgroundColor: 'rgba(113, 61, 22, 0.95)',
+        borderColor: variant === 'primary' ? 'rgba(212, 170, 86, 1)' : 'rgba(245, 223, 164, 1)',
+      };
+    }
+    const bgRgb = variant === 'primary' ? '36, 22, 15' : '43, 27, 20';
+    const borderRgb = variant === 'primary' ? '212, 170, 86' : '172, 125, 85';
+    return {
+      backgroundColor: `rgba(${bgRgb}, ${bgAlpha})`,
+      borderColor: `rgba(${borderRgb}, ${borderAlpha})`,
+    };
+  };
+
+  const getLabelSurfaceClasses = (zoneId: string): string => {
+    const isHovered = hoveredLabelId === zoneId;
+    const parts: string[] = [];
+    if (isHovered || bgAlpha > 0.02 || borderAlpha > 0.02) {
+      parts.push('shadow-md');
+    }
+    if (!isHovered && bgAlpha > 0.02) {
+      parts.push('backdrop-blur-[2px]');
+    }
+    if (!isHovered && bgAlpha < 0.35) {
+      parts.push('drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]');
+    }
+    return parts.join(' ');
+  };
 
   const visiblePageIds = useMemo(() => {
     if (!navMenuItems || navMenuItems.length === 0) return null;
@@ -213,17 +253,24 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
                 <button
                   type="button"
                   onClick={onEnterCafe}
-                  onMouseEnter={() =>
-                    onHoverTip(`어서 오세요! 출입문을 클릭해 ${brand.brandName} 안으로 입장하세요.`)
-                  }
-                  onMouseLeave={() => onHoverTip(null)}
+                  onMouseEnter={() => {
+                    setHoveredLabelId(extDoorZone.id);
+                    onHoverTip(`어서 오세요! 출입문을 클릭해 ${brand.brandName} 안으로 입장하세요.`);
+                  }}
+                  onMouseLeave={() => {
+                    setHoveredLabelId((prev) => (prev === extDoorZone.id ? null : prev));
+                    onHoverTip(null);
+                  }}
+                  onFocus={() => setHoveredLabelId(extDoorZone.id)}
+                  onBlur={() => setHoveredLabelId((prev) => (prev === extDoorZone.id ? null : prev))}
                   style={{
                     left: `${labelPos.xPct}%`,
                     top: `${labelPos.yPct}%`,
                     transform: labelPos.transform,
                     zIndex: 111,
+                    ...getLabelSurfaceStyle(extDoorZone.id, 'primary'),
                   }}
-                  className="pointer-events-auto absolute w-max whitespace-nowrap rounded-xs border-2 border-[#D4AA56]/75 bg-[#24160F]/55 px-3 py-1 font-pixel text-[11px] font-bold tracking-wider text-[#F8EEDD] opacity-85 shadow-md backdrop-blur-[2px] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#D4AA56] hover:bg-[#713D16]/95 hover:opacity-100 focus-visible:outline-none sm:px-3.5 sm:text-xs"
+                  className={`pointer-events-auto absolute w-max whitespace-nowrap rounded-xs border-2 px-3 py-1 font-pixel text-[11px] font-bold tracking-wider text-[#F8EEDD] transition-all duration-150 hover:-translate-y-0.5 focus-visible:outline-none sm:px-3.5 sm:text-xs ${getLabelSurfaceClasses(extDoorZone.id)}`}
                   aria-label="출입문을 클릭하여 카페 내부로 입장하기"
                 >
                   {extDoorZone.label}
@@ -256,15 +303,24 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenModal('menu')}
-                  onMouseEnter={() => onHoverTip(extMenuZone.baristaLine)}
-                  onMouseLeave={() => onHoverTip(null)}
+                  onMouseEnter={() => {
+                    setHoveredLabelId(extMenuZone.id);
+                    onHoverTip(extMenuZone.baristaLine);
+                  }}
+                  onMouseLeave={() => {
+                    setHoveredLabelId((prev) => (prev === extMenuZone.id ? null : prev));
+                    onHoverTip(null);
+                  }}
+                  onFocus={() => setHoveredLabelId(extMenuZone.id)}
+                  onBlur={() => setHoveredLabelId((prev) => (prev === extMenuZone.id ? null : prev))}
                   style={{
                     left: `${labelPos.xPct}%`,
                     top: `${labelPos.yPct}%`,
                     transform: labelPos.transform,
                     zIndex: 112,
+                    ...getLabelSurfaceStyle(extMenuZone.id, 'primary'),
                   }}
-                  className="pointer-events-auto absolute w-max whitespace-nowrap rounded-xs border-2 border-[#D4AA56]/75 bg-[#24160F]/55 px-3.5 py-1 font-pixel text-xs font-bold tracking-wider text-[#F5DFA4] opacity-85 shadow-md backdrop-blur-[2px] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#D4AA56] hover:bg-[#713D16]/95 hover:text-[#F8EEDD] hover:opacity-100 focus-visible:outline-none sm:px-4 sm:py-1.5 sm:text-sm"
+                  className={`pointer-events-auto absolute w-max whitespace-nowrap rounded-xs border-2 px-3.5 py-1 font-pixel text-xs font-bold tracking-wider text-[#F5DFA4] transition-all duration-150 hover:-translate-y-0.5 hover:text-[#F8EEDD] focus-visible:outline-none sm:px-4 sm:py-1.5 sm:text-sm ${getLabelSurfaceClasses(extMenuZone.id)}`}
                   aria-label="메뉴 입간판을 클릭하여 작품 목록 보기"
                 >
                   {extMenuZone.label}
@@ -431,7 +487,15 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
                 aria-label={`${zone.label} (${zone.subLabel}) 열기`}
               >
                 {!showLabelsOnMobile && !hideZoneLabels && (
-                  <span className="flex h-5 w-5 items-center justify-center rounded-xs border border-[#F8EEDD]/80 bg-[#713D16]/55 text-[10px] font-bold text-[#F8EEDD] shadow backdrop-blur-[2px] md:hidden">
+                  <span
+                    style={{
+                      backgroundColor: `rgba(113, 61, 22, ${bgAlpha})`,
+                      borderColor: `rgba(248, 238, 221, ${borderAlpha})`,
+                    }}
+                    className={`flex h-5 w-5 items-center justify-center rounded-xs border text-[10px] font-bold text-[#F8EEDD] md:hidden ${
+                      bgAlpha > 0.02 || borderAlpha > 0.02 ? 'shadow ' : ''
+                    }${bgAlpha > 0.02 ? 'backdrop-blur-[2px]' : 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]'}`}
+                  >
                     •
                   </span>
                 )}
@@ -441,21 +505,30 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenModal(zone.targetPage, zone.menuTab)}
-                  onMouseEnter={() => onHoverTip(zone.baristaLine)}
-                  onMouseLeave={() => onHoverTip(null)}
+                  onMouseEnter={() => {
+                    setHoveredLabelId(zone.id);
+                    onHoverTip(zone.baristaLine);
+                  }}
+                  onMouseLeave={() => {
+                    setHoveredLabelId((prev) => (prev === zone.id ? null : prev));
+                    onHoverTip(null);
+                  }}
+                  onFocus={() => setHoveredLabelId(zone.id)}
+                  onBlur={() => setHoveredLabelId((prev) => (prev === zone.id ? null : prev))}
                   style={{
                     left: `${labelPos.xPct}%`,
                     top: `${labelPos.yPct}%`,
                     transform: labelPos.transform,
                     zIndex: isMenuBoard ? 113 : 111,
+                    ...getLabelSurfaceStyle(zone.id, isMenuBoard ? 'primary' : 'secondary'),
                   }}
-                  className={`pointer-events-auto absolute w-max max-w-none shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xs opacity-85 shadow-md backdrop-blur-[2px] transition-all duration-150 hover:-translate-y-0.5 hover:opacity-100 focus-visible:outline-none ${
+                  className={`pointer-events-auto absolute w-max max-w-none shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xs transition-all duration-150 hover:-translate-y-0.5 focus-visible:outline-none ${
                     showLabelsOnMobile ? 'inline-flex' : 'hidden md:inline-flex'
                   } ${
                     isMenuBoard
-                      ? 'border-2 border-[#D4AA56]/75 bg-[#24160F]/55 px-3.5 py-1.5 text-[#F5DFA4] hover:border-[#D4AA56] hover:bg-[#713D16]/95 hover:text-[#F8EEDD]'
-                      : 'border border-[#AC7D55]/70 bg-[#2B1B14]/50 px-2.5 py-1 text-[#F8EEDD] hover:border-[#F5DFA4] hover:bg-[#713D16]/95'
-                  }`}
+                      ? 'border-2 px-3.5 py-1.5 text-[#F5DFA4] hover:text-[#F8EEDD]'
+                      : 'border px-2.5 py-1 text-[#F8EEDD]'
+                  } ${getLabelSurfaceClasses(zone.id)}`}
                   aria-label={`${zone.label} (${zone.subLabel}) 열기`}
                 >
                   <span className="shrink-0">{zoneIconById[zone.id]}</span>

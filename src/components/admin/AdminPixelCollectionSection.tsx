@@ -57,9 +57,12 @@ import {
   DEFAULT_FURNITURE_DEFINITIONS,
   DEFAULT_INTERIOR_ZONES,
   DEFAULT_SPATIAL_LAYOUT,
+  DEFAULT_ZONE_LABEL_BG_OPACITY,
+  DEFAULT_ZONE_LABEL_BORDER_OPACITY,
   getDefaultZoneLabelAnchor,
   resolveFurnitureLayouts,
   resolveMenuZoneLayouts,
+  resolveZoneLabelAlpha,
   resolveZoneLabelCoords,
   sanitizeSpatialLayout,
 } from '../../utils/cafeLayout';
@@ -472,6 +475,7 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
   );
   const [selectedZoneId, setSelectedZoneId] = useState<string>('zone-menu');
   const [showZoneOverlayInFurnitureMode, setShowZoneOverlayInFurnitureMode] = useState(true);
+  const [linkLabelOpacity, setLinkLabelOpacity] = useState(true);
 
   // Drag stage state for Decor Studio & Spatial Studio
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -1102,6 +1106,30 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
     () => resolveMenuZoneLayouts(spatialScene, spatialDraft),
     [spatialScene, spatialDraft]
   );
+
+  const zoneLabelAlpha = useMemo(
+    () => resolveZoneLabelAlpha(spatialDraft),
+    [spatialDraft]
+  );
+
+  const updateZoneLabelOpacity = (
+    target: 'bg' | 'border' | 'both',
+    valuePct: number
+  ) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(valuePct)));
+    setSpatialDraft((prev) => ({
+      ...prev,
+      zoneLabelBgOpacity:
+        target === 'bg' || target === 'both' || linkLabelOpacity
+          ? clamped
+          : resolveZoneLabelAlpha(prev).bgOpacityPct,
+      zoneLabelBorderOpacity:
+        target === 'border' || target === 'both' || linkLabelOpacity
+          ? clamped
+          : resolveZoneLabelAlpha(prev).borderOpacityPct,
+    }));
+    setHasSpatialDraftChanges(true);
+  };
 
   const selectedFurniture = useMemo(
     () =>
@@ -3031,6 +3059,138 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
               </div>
             </div>
 
+            {/* Menu Label Opacity Controls (Background & Border) */}
+            <div className="rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-3 text-xs dark:border-[#4A3226] dark:bg-[#241711]">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-bold text-[#713D16] dark:text-[#AC7D55]">
+                    메뉴 이름표 투명도 (배경 · 테두리)
+                  </span>
+                  <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#302019]/80 dark:text-[#DCC3A3]/80">
+                    <input
+                      type="checkbox"
+                      checked={linkLabelOpacity}
+                      onChange={(e) => setLinkLabelOpacity(e.target.checked)}
+                      className="accent-[#713D16]"
+                    />
+                    <span>배경·테두리 함께 조절</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => updateZoneLabelOpacity('both', 0)}
+                    className={`rounded-xs border px-2 py-0.5 text-[10px] font-semibold ${
+                      zoneLabelAlpha.bgOpacityPct === 0 && zoneLabelAlpha.borderOpacityPct === 0
+                        ? 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                        : 'border-[#DCC3A3] bg-[#F8EEDD] dark:border-[#4A3226] dark:bg-[#1B110C]'
+                    }`}
+                  >
+                    완전 투명 (0%)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSpatialDraft((prev) => ({
+                        ...prev,
+                        zoneLabelBgOpacity: DEFAULT_ZONE_LABEL_BG_OPACITY,
+                        zoneLabelBorderOpacity: DEFAULT_ZONE_LABEL_BORDER_OPACITY,
+                      }));
+                      setHasSpatialDraftChanges(true);
+                    }}
+                    className={`rounded-xs border px-2 py-0.5 text-[10px] font-semibold ${
+                      zoneLabelAlpha.bgOpacityPct === DEFAULT_ZONE_LABEL_BG_OPACITY &&
+                      zoneLabelAlpha.borderOpacityPct === DEFAULT_ZONE_LABEL_BORDER_OPACITY
+                        ? 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                        : 'border-[#DCC3A3] bg-[#F8EEDD] dark:border-[#4A3226] dark:bg-[#1B110C]'
+                    }`}
+                  >
+                    기본 반투명 ({DEFAULT_ZONE_LABEL_BG_OPACITY}%)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateZoneLabelOpacity('both', 95)}
+                    className={`rounded-xs border px-2 py-0.5 text-[10px] font-semibold ${
+                      zoneLabelAlpha.bgOpacityPct === 95 && zoneLabelAlpha.borderOpacityPct === 95
+                        ? 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                        : 'border-[#DCC3A3] bg-[#F8EEDD] dark:border-[#4A3226] dark:bg-[#1B110C]'
+                    }`}
+                  >
+                    선명하게 (95%)
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 items-center gap-3 md:grid-cols-12">
+                <div className="space-y-1 md:col-span-4">
+                  <div className="flex items-center justify-between text-[11px] font-semibold">
+                    <span>배경 불투명도</span>
+                    <span className="font-mono-tabular text-[#713D16] dark:text-[#F5DFA4]">
+                      {zoneLabelAlpha.bgOpacityPct}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={zoneLabelAlpha.bgOpacityPct}
+                    onChange={(e) => updateZoneLabelOpacity('bg', Number(e.target.value))}
+                    className="w-full accent-[#713D16]"
+                    aria-label="메뉴 이름표 배경 불투명도"
+                  />
+                </div>
+
+                <div className="space-y-1 md:col-span-4">
+                  <div className="flex items-center justify-between text-[11px] font-semibold">
+                    <span>테두리 불투명도</span>
+                    <span className="font-mono-tabular text-[#713D16] dark:text-[#F5DFA4]">
+                      {zoneLabelAlpha.borderOpacityPct}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={zoneLabelAlpha.borderOpacityPct}
+                    onChange={(e) => updateZoneLabelOpacity('border', Number(e.target.value))}
+                    className="w-full accent-[#713D16]"
+                    aria-label="메뉴 이름표 테두리 불투명도"
+                  />
+                </div>
+
+                <div className="flex items-center justify-center gap-2 rounded-xs border border-[#DCC3A3] bg-gradient-to-r from-[#5B3A26] via-[#7A5236] to-[#463022] px-3 py-2 md:col-span-4 dark:border-[#4A3226]">
+                  <span
+                    style={{
+                      backgroundColor: `rgba(36, 22, 15, ${zoneLabelAlpha.bgAlpha})`,
+                      borderColor: `rgba(212, 170, 86, ${zoneLabelAlpha.borderAlpha})`,
+                    }}
+                    className={`rounded-xs border-2 px-2.5 py-1 font-pixel text-[10px] font-bold leading-none text-[#F5DFA4] ${
+                      zoneLabelAlpha.bgAlpha > 0.02 ? 'backdrop-blur-[2px]' : 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]'
+                    }`}
+                  >
+                    MENU BOARD
+                  </span>
+                  <span
+                    style={{
+                      backgroundColor: `rgba(43, 27, 20, ${zoneLabelAlpha.bgAlpha})`,
+                      borderColor: `rgba(172, 125, 85, ${zoneLabelAlpha.borderAlpha})`,
+                    }}
+                    className={`rounded-xs border px-2 py-1 font-pixel text-[9px] font-semibold leading-none text-[#F8EEDD] ${
+                      zoneLabelAlpha.bgAlpha > 0.02 ? 'backdrop-blur-[2px]' : 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]'
+                    }`}
+                  >
+                    ROASTING
+                  </span>
+                </div>
+              </div>
+              <p className="mt-2 text-[10px] text-[#302019]/70 dark:text-[#DCC3A3]/70">
+                실내/실외 메뉴 간판과 모바일 점 표시(•)에 함께 적용됩니다. 0%로 낮춰도 글자 그림자가 유지되며 마우스를 올리면 선명하게 강조됩니다.
+              </p>
+            </div>
+
             {/* Admin Viewport Zoom Bar for Spatial Layout Studio */}
             <AdminStageZoomToolbar
               displayZoomPct={spatialStageViewport.displayZoomPct}
@@ -3303,13 +3463,27 @@ export const AdminPixelCollectionSection: React.FC<AdminPixelCollectionSectionPr
                             top: `${labelPos.yPct}%`,
                             transform: labelPos.transform,
                             zIndex: isSelected ? 65 : isMenuBoard ? 58 : 50,
+                            backgroundColor: isMenuBoard
+                              ? `rgba(36, 22, 15, ${zoneLabelAlpha.bgAlpha})`
+                              : `rgba(43, 27, 20, ${zoneLabelAlpha.bgAlpha})`,
+                            borderColor: isMenuBoard
+                              ? `rgba(212, 170, 86, ${zoneLabelAlpha.borderAlpha})`
+                              : `rgba(172, 125, 85, ${zoneLabelAlpha.borderAlpha})`,
                           }}
-                          className={`absolute inline-flex w-max whitespace-nowrap rounded-xs font-pixel leading-none tracking-wide shadow-md touch-none focus:outline-none ${
+                          className={`absolute inline-flex w-max whitespace-nowrap rounded-xs font-pixel leading-none tracking-wide touch-none focus:outline-none ${
                             isDraggingLabel ? 'cursor-grabbing' : 'cursor-move'
                           } ${
+                            zoneLabelAlpha.bgAlpha > 0.02 || zoneLabelAlpha.borderAlpha > 0.02
+                              ? 'shadow-md '
+                              : ''
+                          }${
+                            zoneLabelAlpha.bgAlpha > 0.02
+                              ? 'backdrop-blur-[2px] '
+                              : 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] '
+                          }${
                             isMenuBoard
-                              ? 'border-2 border-[#D4AA56] bg-[#24160F]/96 px-2.5 py-1 text-[10px] font-bold text-[#F5DFA4]'
-                              : 'border border-[#AC7D55] bg-[#2B1B14]/94 px-2 py-0.5 text-[9px] font-semibold text-[#F8EEDD]'
+                              ? 'border-2 px-2.5 py-1 text-[10px] font-bold text-[#F5DFA4]'
+                              : 'border px-2 py-0.5 text-[9px] font-semibold text-[#F8EEDD]'
                           } ${
                             isSelected ? 'ring-2 ring-[#F5DFA4] ring-offset-1 ring-offset-[#1A100C]' : ''
                           } ${!zone.isVisible ? 'opacity-50' : ''}`}

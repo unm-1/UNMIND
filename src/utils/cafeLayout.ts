@@ -550,9 +550,14 @@ export const DEFAULT_EXTERIOR_ZONES: DefaultMenuZoneDefinition[] = [
   },
 ];
 
+export const DEFAULT_ZONE_LABEL_BG_OPACITY = 55;
+export const DEFAULT_ZONE_LABEL_BORDER_OPACITY = 55;
+
 export const DEFAULT_SPATIAL_LAYOUT: CafeSpatialLayoutConfig = {
   interiorBgMode: 'default',
   autoLinkZones: true,
+  zoneLabelBgOpacity: DEFAULT_ZONE_LABEL_BG_OPACITY,
+  zoneLabelBorderOpacity: DEFAULT_ZONE_LABEL_BORDER_OPACITY,
   furnitureOverrides: {},
   zoneOverrides: {},
 };
@@ -561,6 +566,34 @@ function clampNumber(val: unknown, min: number, max: number, fallback: number): 
   const num = Number(val);
   if (!Number.isFinite(num)) return fallback;
   return Math.round(Math.max(min, Math.min(max, num)) * 10) / 10;
+}
+
+function clampOpacityPct(val: unknown, fallback: number): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(num)));
+}
+
+export function resolveZoneLabelAlpha(spatialLayout?: CafeSpatialLayoutConfig): {
+  bgOpacityPct: number;
+  borderOpacityPct: number;
+  bgAlpha: number;
+  borderAlpha: number;
+} {
+  const bgOpacityPct = clampOpacityPct(
+    spatialLayout?.zoneLabelBgOpacity,
+    DEFAULT_ZONE_LABEL_BG_OPACITY
+  );
+  const borderOpacityPct = clampOpacityPct(
+    spatialLayout?.zoneLabelBorderOpacity,
+    DEFAULT_ZONE_LABEL_BORDER_OPACITY
+  );
+  return {
+    bgOpacityPct,
+    borderOpacityPct,
+    bgAlpha: bgOpacityPct / 100,
+    borderAlpha: borderOpacityPct / 100,
+  };
 }
 
 const VALID_LABEL_ANCHORS: ReadonlySet<MenuZoneLabelAnchor> = new Set([
@@ -647,6 +680,8 @@ export function sanitizeSpatialLayout(raw?: unknown): CafeSpatialLayoutConfig {
     return {
       interiorBgMode: 'default',
       autoLinkZones: true,
+      zoneLabelBgOpacity: DEFAULT_ZONE_LABEL_BG_OPACITY,
+      zoneLabelBorderOpacity: DEFAULT_ZONE_LABEL_BORDER_OPACITY,
       furnitureOverrides: {},
       zoneOverrides: {},
     };
@@ -654,6 +689,14 @@ export function sanitizeSpatialLayout(raw?: unknown): CafeSpatialLayoutConfig {
   const src = raw as Partial<CafeSpatialLayoutConfig>;
   const interiorBgMode = src.interiorBgMode === 'empty' ? 'empty' : 'default';
   const autoLinkZones = src.autoLinkZones !== false;
+  const zoneLabelBgOpacity = clampOpacityPct(
+    src.zoneLabelBgOpacity,
+    DEFAULT_ZONE_LABEL_BG_OPACITY
+  );
+  const zoneLabelBorderOpacity = clampOpacityPct(
+    src.zoneLabelBorderOpacity,
+    DEFAULT_ZONE_LABEL_BORDER_OPACITY
+  );
 
   const furnitureOverrides: Record<string, BuiltInFurnitureOverride> = {};
   if (src.furnitureOverrides && typeof src.furnitureOverrides === 'object') {
@@ -710,6 +753,8 @@ export function sanitizeSpatialLayout(raw?: unknown): CafeSpatialLayoutConfig {
   return {
     interiorBgMode,
     autoLinkZones,
+    zoneLabelBgOpacity,
+    zoneLabelBorderOpacity,
     furnitureOverrides,
     zoneOverrides,
   };

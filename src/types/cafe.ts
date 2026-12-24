@@ -432,6 +432,8 @@ export interface MenuZoneOverride {
 export interface CafeSpatialLayoutConfig {
   interiorBgMode: CafeInteriorBackgroundMode;
   autoLinkZones: boolean;
+  zoneLabelBgOpacity?: number;
+  zoneLabelBorderOpacity?: number;
   furnitureOverrides: Record<string, BuiltInFurnitureOverride>;
   zoneOverrides: Record<string, MenuZoneOverride>;
 }
