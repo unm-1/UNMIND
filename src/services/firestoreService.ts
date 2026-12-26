@@ -43,6 +43,7 @@ import type {
   ContentBackupBundle,
   DbConnectionState,
   LegacySecuritySyncStatus,
+  LetterAttachment,
   LetterPolicyConfig,
   LettersBackupBundle,
   LetterStatus,
@@ -109,6 +110,8 @@ export const DEFAULT_ENVIRONMENT_CONFIG: CafeEnvironmentConfig = {
 
 export const DEFAULT_LETTER_POLICY: LetterPolicyConfig = {
   acceptingLetters: false,
+  allowAttachments: true,
+  fanartQuotaMb: 2048,
   intervalSeconds: 60,
   dailyPerIpLimit: 5,
   dailyGlobalLimit: 1000,
@@ -3326,6 +3329,8 @@ export const firestoreService = {
     try {
       const payload = {
         acceptingLetters: Boolean(policy.acceptingLetters),
+        allowAttachments: policy.allowAttachments !== false,
+        fanartQuotaMb: Math.max(50, Math.min(8192, Math.round(Number(policy.fanartQuotaMb) || 2048))),
         intervalSeconds: Math.max(5, Math.min(86400, Number(policy.intervalSeconds) || 60)),
         dailyPerIpLimit: Math.max(1, Math.min(100, Number(policy.dailyPerIpLimit) || 5)),
         dailyGlobalLimit: Math.max(1, Math.min(10000, Number(policy.dailyGlobalLimit) || 1000)),
@@ -3334,14 +3339,14 @@ export const firestoreService = {
         updatedAt: serverTimestamp(),
       };
       await setDoc(ref, payload);
-      await this.appendAuditLog('UPDATE_LETTER_POLICY', 'private_config', '익명 쪽지 수신/스팸 제한 설정');
+      await this.appendAuditLog('UPDATE_LETTER_POLICY', 'private_config', '익명 쪽지 수신/첨부/스팸 제한 설정');
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'private_config/letter_policy');
     }
   },
 
   async listLettersPage(options: {
-    folder: 'all' | 'unread' | 'starred' | 'archived' | 'trash';
+    folder: 'all' | 'unread' | 'fanart' | 'starred' | 'archived' | 'trash';
     pageSize?: number;
     cursorDoc?: QueryDocumentSnapshot<DocumentData> | null;
   }): Promise<{
@@ -3349,12 +3354,37 @@ export const firestoreService = {
     lastDoc: QueryDocumentSnapshot<DocumentData> | null;
     hasMore: boolean;
   }> {
+    const parseAttachments = (raw: unknown): LetterAttachment[] => {
+      if (!Array.isArray(raw)) return [];
+      const out: LetterAttachment[] = [];
+      for (const entry of raw.slice(0, 3)) {
+        if (!entry || typeof entry !== 'object') continue;
+        const rec = entry as Record<string, unknown>;
+        const key = typeof rec.key === 'string' ? rec.key : '';
+        if (!key) continue;
+        const mime =
+          rec.mimeType === 'image/png' || rec.mimeType === 'image/webp'
+            ? rec.mimeType
+            : 'image/jpeg';
+        out.push({
+          id: typeof rec.id === 'string' ? rec.id : `att_${out.length + 1}`,
+          key,
+          name: typeof rec.name === 'string' ? rec.name : 'fanart',
+          mimeType: mime,
+          size: Number(rec.size) || 0,
+        });
+      }
+      return out;
+    };
+
     const pageSize = options.pageSize ?? 20;
     const colRef = collection(db, 'letters');
     const constraints = [];
 
     if (options.folder === 'unread') {
       constraints.push(where('status', '==', 'unread'));
+    } else if (options.folder === 'fanart') {
+      constraints.push(where('hasAttachments', '==', true));
     } else if (options.folder === 'archived') {
       constraints.push(where('status', '==', 'archived'));
     } else if (options.folder === 'trash') {
@@ -3376,11 +3406,14 @@ export const firestoreService = {
       const items: AdminLetterItem[] = sliced
         .map((d) => {
           const data = d.data();
+          const attachments = parseAttachments(data.attachments);
           return {
             id: String(data.id),
             nickname: String(data.nickname ?? '익명의 손님'),
             topic: String(data.topic ?? ''),
             message: String(data.message ?? ''),
+            attachments,
+            hasAttachments: Boolean(data.hasAttachments || attachments.length > 0),
             status: (data.status as LetterStatus) || 'unread',
             isStarred: Boolean(data.isStarred),
             senderHash: data.senderHash ? String(data.senderHash) : undefined,
@@ -3389,7 +3422,9 @@ export const firestoreService = {
             updatedAtMs: toMillis(data.updatedAt),
           };
         })
-        .filter((item) => (options.folder === 'all' ? item.status !== 'trash' : true));
+        .filter((item) =>
+          options.folder === 'all' || options.folder === 'fanart' ? item.status !== 'trash' : true
+        );
 
       return {
         items,
@@ -3403,6 +3438,8 @@ export const firestoreService = {
           const simpleConstraints = [];
           if (options.folder === 'unread') {
             simpleConstraints.push(where('status', '==', 'unread'));
+          } else if (options.folder === 'fanart') {
+            simpleConstraints.push(where('hasAttachments', '==', true));
           } else if (options.folder === 'archived') {
             simpleConstraints.push(where('status', '==', 'archived'));
           } else if (options.folder === 'trash') {
@@ -3415,11 +3452,14 @@ export const firestoreService = {
           const items: AdminLetterItem[] = fallbackSnap.docs
             .map((d) => {
               const data = d.data();
+              const attachments = parseAttachments(data.attachments);
               return {
                 id: String(data.id),
                 nickname: String(data.nickname ?? '익명의 손님'),
                 topic: String(data.topic ?? ''),
                 message: String(data.message ?? ''),
+                attachments,
+                hasAttachments: Boolean(data.hasAttachments || attachments.length > 0),
                 status: (data.status as LetterStatus) || 'unread',
                 isStarred: Boolean(data.isStarred),
                 senderHash: data.senderHash ? String(data.senderHash) : undefined,
@@ -3428,7 +3468,9 @@ export const firestoreService = {
                 updatedAtMs: toMillis(data.updatedAt),
               };
             })
-            .filter((item) => (options.folder === 'all' ? item.status !== 'trash' : true))
+            .filter((item) =>
+              options.folder === 'all' || options.folder === 'fanart' ? item.status !== 'trash' : true
+            )
             .sort((a, b) => b.createdAtMs - a.createdAtMs)
             .slice(0, pageSize);
           return {items, lastDoc: null, hasMore: false};
@@ -3941,7 +3983,24 @@ export const firestoreService = {
     try {
       for (const item of bundle.letters.slice(0, 200)) {
         const id = String(item.id ?? '').replace(/[^a-zA-Z0-9_-]/g, '') || makeSafeDocId('ltr');
-        const message = sanitizeText(item.message, 500);
+        const message = Array.from(
+          String(item.message ?? '')
+            .replace(/\r\n?/g, '\n')
+            .replace(/</g, '')
+            .split('\n')
+            .map((line) => {
+              const quoteMatch = line.match(/^(\s*>+\s?)(.*)$/);
+              if (quoteMatch) {
+                return `${quoteMatch[1]}${quoteMatch[2].replace(/>/g, '')}`;
+              }
+              return line.replace(/>/g, '');
+            })
+            .join('\n')
+            .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+            .trim()
+        )
+          .slice(0, 1000)
+          .join('');
         if (!message) continue;
         const ref = doc(db, 'letters', id);
         const snap = await getDoc(ref);

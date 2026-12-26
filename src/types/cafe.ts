@@ -495,11 +495,21 @@ export interface LegacySecuritySyncStatus {
 
 export type LetterStatus = 'unread' | 'read' | 'archived' | 'trash';
 
+export interface LetterAttachment {
+  id: string;
+  key: string;
+  name: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  size: number;
+}
+
 export interface AdminLetterItem {
   id: string;
   nickname: string;
   topic: string;
   message: string;
+  attachments?: LetterAttachment[];
+  hasAttachments?: boolean;
   status: LetterStatus;
   isStarred: boolean;
   senderHash?: string;
@@ -510,6 +520,8 @@ export interface AdminLetterItem {
 
 export interface LetterPolicyConfig {
   acceptingLetters: boolean;
+  allowAttachments?: boolean;
+  fanartQuotaMb?: number;
   intervalSeconds: number;
   dailyPerIpLimit: number;
   dailyGlobalLimit: number;

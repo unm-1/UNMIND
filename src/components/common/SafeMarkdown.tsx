@@ -1,4 +1,5 @@
-import React from 'react';
+import React, {useState} from 'react';
+import {Image as ImageIcon} from 'lucide-react';
 import {sanitizeCatalogUrl} from '../../utils/workCatalog';
 import {SafeImage} from './SafeImage';
 
@@ -44,10 +45,69 @@ function isSafeMarkdownUrl(raw: string): string {
   return cleaned;
 }
 
+function isExternalImageUrl(src: string): boolean {
+  if (!/^https?:\/\//i.test(src)) return false;
+  if (typeof window === 'undefined') return true;
+  try {
+    return new URL(src).origin !== window.location.origin;
+  } catch {
+    return true;
+  }
+}
+
+function getDisplayHost(src: string): string {
+  try {
+    return new URL(src).hostname;
+  } catch {
+    return '외부 주소';
+  }
+}
+
+const DeferredExternalImage: React.FC<{
+  src: string;
+  alt: string;
+  block?: boolean;
+}> = ({src, alt, block = false}) => {
+  const [loaded, setLoaded] = useState(false);
+
+  if (loaded) {
+    return (
+      <SafeImage
+        src={src}
+        alt={alt || '첨부 이미지'}
+        fallbackTitle={alt || '이미지'}
+        loading="lazy"
+        className="block h-auto w-full rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] dark:border-[#4A3226] dark:bg-[#1B110C]"
+      />
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => setLoaded(true)}
+      className={`${
+        block ? 'flex w-full' : 'inline-flex'
+      } items-center gap-2 rounded-sm border border-dashed border-[#AC7D55] bg-[#F3E6D0]/70 px-3 py-2 text-left text-xs text-[#302019] transition-colors hover:border-[#713D16] hover:bg-[#EFE0C7] dark:border-[#6A4835] dark:bg-[#241711] dark:text-[#DCC3A3] dark:hover:border-[#AC7D55]`}
+    >
+      <ImageIcon className="h-4 w-4 shrink-0 text-[#713D16] dark:text-[#F5DFA4]" />
+      <span className="min-w-0">
+        <span className="block font-semibold">
+          외부 이미지 보기 (클릭 시 불러오기)
+        </span>
+        <span className="block truncate text-[10px] opacity-75">
+          {getDisplayHost(src)} · 개인정보 보호를 위해 자동 로드하지 않음
+        </span>
+      </span>
+    </button>
+  );
+};
+
 function parseInlineMarkdown(
   text: string,
   keyPrefix: string,
-  allowImages: boolean
+  allowImages: boolean,
+  deferExternalImages: boolean
 ): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   let cursor = 0;
@@ -79,15 +139,20 @@ function parseInlineMarkdown(
       const alt = imgMatch[1].trim();
       const safeSrc = allowImages ? isSafeMarkdownUrl(imgMatch[2]) : '';
       if (safeSrc) {
+        const shouldDefer = deferExternalImages && isExternalImageUrl(safeSrc);
         nodes.push(
           <span key={`${keyPrefix}-img-${tokenIdx++}`} className="my-2 block w-full">
-            <SafeImage
-              src={safeSrc}
-              alt={alt || '첨부 이미지'}
-              fallbackTitle={alt || '이미지'}
-              loading="lazy"
-              className="block h-auto w-full rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] dark:border-[#4A3226] dark:bg-[#1B110C]"
-            />
+            {shouldDefer ? (
+              <DeferredExternalImage src={safeSrc} alt={alt || '외부 이미지'} block />
+            ) : (
+              <SafeImage
+                src={safeSrc}
+                alt={alt || '첨부 이미지'}
+                fallbackTitle={alt || '이미지'}
+                loading="lazy"
+                className="block h-auto w-full rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] dark:border-[#4A3226] dark:bg-[#1B110C]"
+              />
+            )}
             {alt && (
               <span className="mt-1 block text-xs text-[#713D16]/75 dark:text-[#DCC3A3]/75">
                 {alt}
@@ -116,7 +181,7 @@ function parseInlineMarkdown(
             rel={safeHref.startsWith('/') ? undefined : 'noopener noreferrer'}
             className="font-medium text-[#713D16] underline decoration-[#AC7D55] underline-offset-2 hover:text-[#5B3010] dark:text-[#F5DFA4] dark:hover:text-[#F8EEDD]"
           >
-            {parseInlineMarkdown(label, `${keyPrefix}-l${tokenIdx}`, allowImages)}
+            {parseInlineMarkdown(label, `${keyPrefix}-l${tokenIdx}`, allowImages, deferExternalImages)}
           </a>
         );
       } else {
@@ -131,7 +196,7 @@ function parseInlineMarkdown(
     if (boldItalicMatch) {
       nodes.push(
         <strong key={`${keyPrefix}-bi-${tokenIdx++}`} className="font-bold italic">
-          {parseInlineMarkdown(boldItalicMatch[1], `${keyPrefix}-bi${tokenIdx}`, allowImages)}
+          {parseInlineMarkdown(boldItalicMatch[1], `${keyPrefix}-bi${tokenIdx}`, allowImages, deferExternalImages)}
         </strong>
       );
       cursor += boldItalicMatch[0].length;
@@ -143,7 +208,7 @@ function parseInlineMarkdown(
     if (boldMatch) {
       nodes.push(
         <strong key={`${keyPrefix}-b-${tokenIdx++}`} className="font-bold">
-          {parseInlineMarkdown(boldMatch[1], `${keyPrefix}-b${tokenIdx}`, allowImages)}
+          {parseInlineMarkdown(boldMatch[1], `${keyPrefix}-b${tokenIdx}`, allowImages, deferExternalImages)}
         </strong>
       );
       cursor += boldMatch[0].length;
@@ -153,7 +218,7 @@ function parseInlineMarkdown(
     if (boldUnderMatch && (cursor === 0 || !/[A-Za-z0-9]/.test(text[cursor - 1]))) {
       nodes.push(
         <strong key={`${keyPrefix}-bu-${tokenIdx++}`} className="font-bold">
-          {parseInlineMarkdown(boldUnderMatch[1], `${keyPrefix}-bu${tokenIdx}`, allowImages)}
+          {parseInlineMarkdown(boldUnderMatch[1], `${keyPrefix}-bu${tokenIdx}`, allowImages, deferExternalImages)}
         </strong>
       );
       cursor += boldUnderMatch[0].length;
@@ -165,7 +230,7 @@ function parseInlineMarkdown(
     if (italicMatch) {
       nodes.push(
         <em key={`${keyPrefix}-i-${tokenIdx++}`} className="italic">
-          {parseInlineMarkdown(italicMatch[1], `${keyPrefix}-i${tokenIdx}`, allowImages)}
+          {parseInlineMarkdown(italicMatch[1], `${keyPrefix}-i${tokenIdx}`, allowImages, deferExternalImages)}
         </em>
       );
       cursor += italicMatch[0].length;
@@ -175,7 +240,7 @@ function parseInlineMarkdown(
     if (italicUnderMatch && (cursor === 0 || !/[A-Za-z0-9]/.test(text[cursor - 1]))) {
       nodes.push(
         <em key={`${keyPrefix}-iu-${tokenIdx++}`} className="italic">
-          {parseInlineMarkdown(italicUnderMatch[1], `${keyPrefix}-iu${tokenIdx}`, allowImages)}
+          {parseInlineMarkdown(italicUnderMatch[1], `${keyPrefix}-iu${tokenIdx}`, allowImages, deferExternalImages)}
         </em>
       );
       cursor += italicUnderMatch[0].length;
@@ -187,7 +252,7 @@ function parseInlineMarkdown(
     if (strikeMatch) {
       nodes.push(
         <del key={`${keyPrefix}-s-${tokenIdx++}`} className="opacity-75 line-through">
-          {parseInlineMarkdown(strikeMatch[1], `${keyPrefix}-s${tokenIdx}`, allowImages)}
+          {parseInlineMarkdown(strikeMatch[1], `${keyPrefix}-s${tokenIdx}`, allowImages, deferExternalImages)}
         </del>
       );
       cursor += strikeMatch[0].length;
@@ -210,14 +275,15 @@ function parseInlineMarkdown(
 function renderTextWithLineBreaks(
   lines: string[],
   keyPrefix: string,
-  allowImages: boolean
+  allowImages: boolean,
+  deferExternalImages: boolean
 ): React.ReactNode[] {
   const out: React.ReactNode[] = [];
   lines.forEach((line, idx) => {
     if (idx > 0) {
       out.push(<br key={`${keyPrefix}-br-${idx}`} />);
     }
-    out.push(...parseInlineMarkdown(line, `${keyPrefix}-ln-${idx}`, allowImages));
+    out.push(...parseInlineMarkdown(line, `${keyPrefix}-ln-${idx}`, allowImages, deferExternalImages));
   });
   return out;
 }
@@ -226,6 +292,7 @@ interface SafeMarkdownProps {
   content: string;
   className?: string;
   allowImages?: boolean;
+  deferExternalImages?: boolean;
 }
 
 /**
@@ -238,6 +305,7 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
   content,
   className = '',
   allowImages = true,
+  deferExternalImages = false,
 }) => {
   const normalized = String(content ?? '').replace(/\r\n?/g, '\n');
   if (!normalized.trim()) {
@@ -308,7 +376,7 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
       const level = headingMatch[1].length;
       const headingText = headingMatch[2];
       const key = `md-h-${blockKey++}`;
-      const children = parseInlineMarkdown(headingText, key, allowImages);
+      const children = parseInlineMarkdown(headingText, key, allowImages, deferExternalImages);
 
       if (level === 1) {
         blocks.push(
@@ -357,15 +425,20 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
       const alt = standaloneImgMatch[1].trim();
       const safeSrc = allowImages ? isSafeMarkdownUrl(standaloneImgMatch[2]) : '';
       if (safeSrc) {
+        const shouldDefer = deferExternalImages && isExternalImageUrl(safeSrc);
         blocks.push(
           <figure key={`md-fig-${blockKey++}`} className="my-2 w-full">
-            <SafeImage
-              src={safeSrc}
-              alt={alt || '첨부 이미지'}
-              fallbackTitle={alt || '이미지'}
-              loading="lazy"
-              className="block h-auto w-full rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] dark:border-[#4A3226] dark:bg-[#1B110C]"
-            />
+            {shouldDefer ? (
+              <DeferredExternalImage src={safeSrc} alt={alt || '외부 이미지'} block />
+            ) : (
+              <SafeImage
+                src={safeSrc}
+                alt={alt || '첨부 이미지'}
+                fallbackTitle={alt || '이미지'}
+                loading="lazy"
+                className="block h-auto w-full rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] dark:border-[#4A3226] dark:bg-[#1B110C]"
+              />
+            )}
             {alt && (
               <figcaption className="mt-1.5 text-xs text-[#713D16]/75 dark:text-[#DCC3A3]/75">
                 {alt}
@@ -391,7 +464,7 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
           key={key}
           className="rounded-r-xs border-l-4 border-[#AC7D55] bg-[#F3E6D0]/70 px-3.5 py-2 text-[#302019]/90 dark:bg-[#1B110C]/80 dark:text-[#DCC3A3]"
         >
-          {renderTextWithLineBreaks(quoteLines, key, allowImages)}
+          {renderTextWithLineBreaks(quoteLines, key, allowImages, deferExternalImages)}
         </blockquote>
       );
       continue;
@@ -409,7 +482,7 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
         <ul key={key} className="list-disc space-y-1 pl-5">
           {listItems.map((item, idx) => (
             <li key={`${key}-${idx}`}>
-              {parseInlineMarkdown(item, `${key}-${idx}`, allowImages)}
+              {parseInlineMarkdown(item, `${key}-${idx}`, allowImages, deferExternalImages)}
             </li>
           ))}
         </ul>
@@ -429,7 +502,7 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
         <ol key={key} className="list-decimal space-y-1 pl-5">
           {listItems.map((item, idx) => (
             <li key={`${key}-${idx}`}>
-              {parseInlineMarkdown(item, `${key}-${idx}`, allowImages)}
+              {parseInlineMarkdown(item, `${key}-${idx}`, allowImages, deferExternalImages)}
             </li>
           ))}
         </ol>
@@ -460,7 +533,7 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
     const key = `md-p-${blockKey++}`;
     blocks.push(
       <p key={key} className="break-words leading-relaxed">
-        {renderTextWithLineBreaks(paraLines, key, allowImages)}
+        {renderTextWithLineBreaks(paraLines, key, allowImages, deferExternalImages)}
       </p>
     );
   }

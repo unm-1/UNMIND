@@ -7,7 +7,9 @@ import {
   Disc3,
   ExternalLink,
   FileText,
+  ImagePlus,
   ListMusic,
+  Loader2,
   Pause,
   Play,
   Repeat,
@@ -17,6 +19,7 @@ import {
   SkipBack,
   SkipForward,
   Volume2,
+  X,
 } from 'lucide-react';
 import type {
   AssetSlot,
@@ -28,6 +31,7 @@ import type {
   WorkItem,
 } from '../../types/cafe';
 import {SafeMarkdown} from '../common/SafeMarkdown';
+import {MarkdownComposer} from '../common/MarkdownComposer';
 import {ALL_OST_PLAYLIST_KEY, buildOstPlaylistGroups} from '../../utils/ostPlaylists';
 import {sanitizeCatalogUrl} from '../../utils/workCatalog';
 import {BrandLogoEmblem} from '../common/BrandLogoEmblem';
@@ -182,11 +186,31 @@ interface LetterServerStatus {
   loading: boolean;
   configured: boolean;
   acceptingLetters: boolean;
+  allowAttachments: boolean;
   limits?: {
     intervalSeconds: number;
     dailyPerIpLimit: number;
     dailyGlobalLimit: number;
+    maxAttachments?: number;
+    maxAttachmentBytes?: number;
   };
+}
+
+interface PendingFanartFile {
+  id: string;
+  file: File;
+  previewUrl: string;
+}
+
+const FANART_MAX_COUNT = 3;
+const FANART_MAX_BYTES = 5 * 1024 * 1024;
+const FANART_ALLOWED_EXT_REGEX = /\.(jpg|jpeg|png|webp)$/i;
+const FANART_ALLOWED_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+function formatFanartSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function makeClientRequestId(): string {
@@ -214,6 +238,9 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
   const [turnstileLoadError, setTurnstileLoadError] = useState(false);
   const [turnstileErrorCode, setTurnstileErrorCode] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [pendingFiles, setPendingFiles] = useState<PendingFanartFile[]>([]);
+  const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const [submitFeedback, setSubmitFeedback] = useState<{
     kind: 'success' | 'error';
     text: string;
@@ -224,10 +251,21 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
     loading: true,
     configured: false,
     acceptingLetters: false,
+    allowAttachments: false,
   });
 
   const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
   const turnstileWidgetIdRef = useRef<string | null>(null);
+  const fanartInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingFilesRef = useRef<PendingFanartFile[]>([]);
+  useEffect(() => {
+    pendingFilesRef.current = pendingFiles;
+  }, [pendingFiles]);
+  useEffect(() => {
+    return () => {
+      pendingFilesRef.current.forEach((pf) => URL.revokeObjectURL(pf.previewUrl));
+    };
+  }, []);
 
   const turnstileSiteKey = (import.meta.env.VITE_TURNSTILE_SITE_KEY ?? '')
     .trim()
@@ -244,13 +282,19 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
         });
         if (!res.ok) {
           if (!cancelled) {
-            setServerStatus({loading: false, configured: false, acceptingLetters: false});
+            setServerStatus({
+              loading: false,
+              configured: false,
+              acceptingLetters: false,
+              allowAttachments: false,
+            });
           }
           return;
         }
         const data = (await res.json()) as {
           configured?: boolean;
           acceptingLetters?: boolean;
+          allowAttachments?: boolean;
           limits?: LetterServerStatus['limits'];
         };
         if (!cancelled) {
@@ -258,12 +302,18 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
             loading: false,
             configured: Boolean(data.configured),
             acceptingLetters: Boolean(data.acceptingLetters),
+            allowAttachments: Boolean(data.allowAttachments),
             limits: data.limits,
           });
         }
       } catch {
         if (!cancelled) {
-          setServerStatus({loading: false, configured: false, acceptingLetters: false});
+          setServerStatus({
+            loading: false,
+            configured: false,
+            acceptingLetters: false,
+            allowAttachments: false,
+          });
         }
       }
     };
@@ -279,6 +329,81 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
     serverStatus.configured &&
     serverStatus.acceptingLetters &&
     Boolean(turnstileSiteKey);
+
+  const canAttachFanart = canSendLive && serverStatus.allowAttachments;
+  const maxAttachCount = serverStatus.limits?.maxAttachments ?? FANART_MAX_COUNT;
+  const maxAttachBytes = serverStatus.limits?.maxAttachmentBytes ?? FANART_MAX_BYTES;
+
+  const handleSelectFanartFiles = (fileList: FileList | null) => {
+    if (!fileList || !canAttachFanart) return;
+    setAttachmentNotice(null);
+    const incoming = Array.from(fileList);
+    if (incoming.length === 0) return;
+
+    const currentCount = pendingFiles.length;
+    const remainingSlots = Math.max(0, maxAttachCount - currentCount);
+    if (remainingSlots <= 0) {
+      setAttachmentNotice(`이미지는 쪽지당 최대 ${maxAttachCount}장까지 첨부할 수 있습니다.`);
+      if (fanartInputRef.current) fanartInputRef.current.value = '';
+      return;
+    }
+
+    const errors: string[] = [];
+    const accepted: PendingFanartFile[] = [];
+
+    for (const file of incoming) {
+      if (accepted.length >= remainingSlots) {
+        errors.push(`최대 ${maxAttachCount}장까지만 선택할 수 있어 초과 파일은 제외되었습니다.`);
+        break;
+      }
+      const extOk = FANART_ALLOWED_EXT_REGEX.test(file.name);
+      const mimeOk = !file.type || FANART_ALLOWED_MIMES.has(file.type.toLowerCase());
+      if (!extOk || !mimeOk) {
+        errors.push(`"${file.name}" — JPG·JPEG·PNG·WEBP 파일만 첨부할 수 있습니다.`);
+        continue;
+      }
+      if (file.size <= 0) {
+        errors.push(`"${file.name}" — 빈 파일은 첨부할 수 없습니다.`);
+        continue;
+      }
+      if (file.size > maxAttachBytes) {
+        errors.push(`"${file.name}" — 장당 최대 5MB까지만 첨부할 수 있습니다.`);
+        continue;
+      }
+      accepted.push({
+        id: `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+        file,
+        previewUrl: URL.createObjectURL(file),
+      });
+    }
+
+    if (accepted.length > 0) {
+      setPendingFiles((prev) => [...prev, ...accepted]);
+    }
+    if (errors.length > 0) {
+      setAttachmentNotice(errors.join(' '));
+    }
+    if (fanartInputRef.current) {
+      fanartInputRef.current.value = '';
+    }
+  };
+
+  const handleRemovePendingFile = (id: string) => {
+    setAttachmentNotice(null);
+    setPendingFiles((prev) => {
+      const target = prev.find((pf) => pf.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((pf) => pf.id !== id);
+    });
+  };
+
+  const clearPendingFiles = () => {
+    setPendingFiles((prev) => {
+      prev.forEach((pf) => URL.revokeObjectURL(pf.previewUrl));
+      return [];
+    });
+    setAttachmentNotice(null);
+  };
 
   useEffect(() => {
     if (!canSendLive || !turnstileContainerRef.current) {
@@ -403,8 +528,8 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
       setSubmitFeedback({kind: 'error', text: '쪽지 내용을 입력해 주세요.'});
       return;
     }
-    if (Array.from(trimmedMsg).length > 500) {
-      setSubmitFeedback({kind: 'error', text: '쪽지는 최대 500자까지 작성할 수 있습니다.'});
+    if (Array.from(trimmedMsg).length > 1000) {
+      setSubmitFeedback({kind: 'error', text: '쪽지는 최대 1,000자까지 작성할 수 있습니다.'});
       return;
     }
     if (!turnstileToken) {
@@ -413,26 +538,76 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
     }
 
     setSubmitting(true);
+    setUploadProgress(pendingFiles.length > 0 ? 0 : null);
     setSubmitFeedback(null);
+    setAttachmentNotice(null);
     try {
-      const res = await fetch('/api/letters', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          nickname: senderNick.trim(),
-          topic,
-          message: trimmedMsg,
-          turnstileToken,
-          clientRequestId,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        message?: string;
-        error?: string;
-      };
+      let ok = false;
+      let data: {ok?: boolean; message?: string; error?: string} = {};
 
-      if (!res.ok || !data.ok) {
+      if (pendingFiles.length > 0) {
+        const formData = new FormData();
+        formData.append('nickname', senderNick.trim());
+        formData.append('topic', topic);
+        formData.append('message', trimmedMsg);
+        formData.append('turnstileToken', turnstileToken);
+        formData.append('clientRequestId', clientRequestId);
+        pendingFiles.forEach((pf) => {
+          formData.append('attachments', pf.file, pf.file.name);
+        });
+
+        const xhrResult = await new Promise<{
+          status: number;
+          body: {ok?: boolean; message?: string; error?: string};
+        }>((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', '/api/letters');
+          xhr.upload.onprogress = (ev) => {
+            if (ev.lengthComputable && ev.total > 0) {
+              setUploadProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+            }
+          };
+          xhr.onload = () => {
+            let parsed: {ok?: boolean; message?: string; error?: string} = {};
+            try {
+              parsed = JSON.parse(xhr.responseText || '{}') as {
+                ok?: boolean;
+                message?: string;
+                error?: string;
+              };
+            } catch {
+              parsed = {};
+            }
+            resolve({status: xhr.status, body: parsed});
+          };
+          xhr.onerror = () => reject(new Error('network_error'));
+          xhr.send(formData);
+        });
+
+        ok = xhrResult.status >= 200 && xhrResult.status < 300 && Boolean(xhrResult.body.ok);
+        data = xhrResult.body;
+        setUploadProgress(ok ? 100 : null);
+      } else {
+        const res = await fetch('/api/letters', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            nickname: senderNick.trim(),
+            topic,
+            message: trimmedMsg,
+            turnstileToken,
+            clientRequestId,
+          }),
+        });
+        data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          message?: string;
+          error?: string;
+        };
+        ok = res.ok && Boolean(data.ok);
+      }
+
+      if (!ok) {
         setSubmitFeedback({
           kind: 'error',
           text: data.error || '쪽지를 전송하지 못했습니다. 잠시 후 다시 시도해 주세요.',
@@ -442,6 +617,7 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
       }
 
       setMessage('');
+      clearPendingFiles();
       setClientRequestId(makeClientRequestId());
       resetTurnstileWidget();
       setSubmitFeedback({
@@ -456,6 +632,7 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
       resetTurnstileWidget();
     } finally {
       setSubmitting(false);
+      window.setTimeout(() => setUploadProgress(null), 600);
     }
   };
 
@@ -513,7 +690,7 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
             </p>
             <p className="mt-1">{activeForbiddenNotice}</p>
             <p className="mt-1.5 text-[11px] opacity-80">
-              • 텍스트 전용 (최대 500자, 이미지·파일 첨부 불가)
+              • 최대 1,000자 (마크다운 형식 지원)
             </p>
           </div>
 
@@ -576,28 +753,107 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
               </div>
             </div>
 
-            <div>
-              <div className="flex items-center justify-between">
-                <label
-                  htmlFor="letter-body"
-                  className="block text-xs font-semibold text-[#302019] dark:text-[#DCC3A3]"
-                >
-                  편지 내용 (텍스트 전용)
-                </label>
-                <span className="font-mono-tabular text-[11px] text-[#713D16] dark:text-[#AC7D55]">
-                  {message.length} / 500
-                </span>
+            <MarkdownComposer
+              id="letter-body"
+              label="편지 내용 (마크다운)"
+              rows={8}
+              maxLength={1000}
+              value={message}
+              onChange={setMessage}
+              allowBlockquote
+              allowImagesInPreview
+              placeholder="마음에 남았던 장면이나 바리스타에게 전하고 싶은 이야기를 적어주세요."
+            />
+
+            {canAttachFanart && (
+              <div className="space-y-2.5 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3.5 dark:border-[#4A3226] dark:bg-[#1B110C]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={fanartInputRef}
+                      type="file"
+                      accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                      multiple
+                      disabled={submitting || pendingFiles.length >= maxAttachCount}
+                      onChange={(e) => handleSelectFanartFiles(e.target.files)}
+                      className="hidden"
+                      aria-hidden="true"
+                      tabIndex={-1}
+                    />
+                    <button
+                      type="button"
+                      disabled={submitting || pendingFiles.length >= maxAttachCount}
+                      onClick={() => fanartInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 rounded-sm border border-[#713D16]/60 bg-[#FBF5EA] px-3 py-1.5 text-xs font-semibold text-[#713D16] transition-colors hover:bg-[#713D16] hover:text-[#F8EEDD] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#AC7D55]/60 dark:bg-[#241711] dark:text-[#F5DFA4] dark:hover:bg-[#AC7D55] dark:hover:text-[#1A100C]"
+                    >
+                      <ImagePlus className="h-3.5 w-3.5" />
+                      <span>이미지 첨부 ({pendingFiles.length}/{maxAttachCount})</span>
+                    </button>
+                    <span className="text-[11px] text-[#713D16]/85 dark:text-[#DCC3A3]/80">
+                      팬아트 첨부 가능 · 최대 3장 / 장당 5MB
+                    </span>
+                  </div>
+                </div>
+
+                {attachmentNotice && (
+                  <p className="text-[11px] text-[#8C2B22] dark:text-[#F4ACA4]" role="alert">
+                    {attachmentNotice}
+                  </p>
+                )}
+
+                {pendingFiles.length > 0 && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {pendingFiles.map((pf) => (
+                      <div
+                        key={pf.id}
+                        className="relative overflow-hidden rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] dark:border-[#4A3226] dark:bg-[#241711]"
+                      >
+                        <img
+                          src={pf.previewUrl}
+                          alt={pf.file.name}
+                          className="h-24 w-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => handleRemovePendingFile(pf.id)}
+                          aria-label={`${pf.file.name} 첨부 취소`}
+                          className="absolute right-1 top-1 rounded-xs bg-[#1A100C]/80 p-1 text-[#F8EEDD] hover:bg-[#8C2B22] disabled:opacity-50"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                        <div className="px-2 py-1.5 text-[10px]">
+                          <p className="truncate font-semibold text-[#302019] dark:text-[#F8EEDD]">
+                            {pf.file.name}
+                          </p>
+                          <p className="font-mono-tabular text-[#713D16]/80 dark:text-[#AC7D55]">
+                            {formatFanartSize(pf.file.size)}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {uploadProgress !== null && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-[#713D16] dark:text-[#F5DFA4]">
+                      <span className="inline-flex items-center gap-1">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <span>이미지 업로드 중...</span>
+                      </span>
+                      <span className="font-mono-tabular">{uploadProgress}%</span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-xs bg-[#DCC3A3] dark:bg-[#3A251B]">
+                      <div
+                        className="h-full bg-[#713D16] transition-all duration-150 dark:bg-[#AC7D55]"
+                        style={{width: `${uploadProgress}%`}}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
-              <textarea
-                id="letter-body"
-                rows={6}
-                maxLength={500}
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                placeholder="마음에 남았던 장면이나 바리스타에게 전하고 싶은 이야기를 적어주세요."
-                className="mt-1.5 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3.5 text-sm leading-relaxed text-[#302019] placeholder:text-[#713D16]/50 focus:border-[#713D16] focus:outline-none dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#F8EEDD]"
-              />
-            </div>
+            )}
 
             {canSendLive && (
               <div className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3 dark:border-[#4A3226] dark:bg-[#1B110C]">

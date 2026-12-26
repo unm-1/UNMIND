@@ -265,7 +265,13 @@
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "nickname": { "type": "string", "maxLength": 32 },
         "topic": { "type": "string", "maxLength": 48 },
-        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "attachments": {
+          "type": "array",
+          "maxItems": 3,
+          "description": "Metadata references to private R2 objects in unmind-fanart (no public URLs)"
+        },
+        "hasAttachments": { "type": "boolean" },
         "status": { "type": "string", "enum": ["unread", "read", "archived", "trash"], "maxLength": 16 },
         "isStarred": { "type": "boolean" },
         "senderHash": { "type": "string", "maxLength": 64 },
@@ -277,10 +283,12 @@
     },
     "LetterPolicy": {
       "title": "LetterPolicy",
-      "description": "Private server/admin configuration for anonymous letter rate limits and reception",
+      "description": "Private server/admin configuration for anonymous letter rate limits, fanart attachments, and reception",
       "type": "object",
       "properties": {
         "acceptingLetters": { "type": "boolean" },
+        "allowAttachments": { "type": "boolean" },
+        "fanartQuotaMb": { "type": "number" },
         "intervalSeconds": { "type": "number" },
         "dailyPerIpLimit": { "type": "number" },
         "dailyGlobalLimit": { "type": "number" },
@@ -289,6 +297,17 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["acceptingLetters", "intervalSeconds", "dailyPerIpLimit", "dailyGlobalLimit", "retentionDays", "forbiddenNotice", "updatedAt"]
+    },
+    "FanartUsage": {
+      "title": "FanartUsage",
+      "description": "Server-maintained usage counter for private unmind-fanart R2 bucket quota enforcement",
+      "type": "object",
+      "properties": {
+        "totalFiles": { "type": "number" },
+        "totalBytes": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["totalFiles", "totalBytes", "updatedAt"]
     },
     "RateLimitLog": {
       "title": "RateLimitLog",

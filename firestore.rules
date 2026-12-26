@@ -301,12 +301,15 @@ service cloud.firestore {
             'id', 'nickname', 'topic', 'message', 'status', 'isStarred', 'source', 'createdAt', 'updatedAt'
           ]) &&
           data.keys().hasOnly([
-            'id', 'nickname', 'topic', 'message', 'status', 'isStarred', 'senderHash', 'source', 'createdAt', 'updatedAt'
+            'id', 'nickname', 'topic', 'message', 'attachments', 'hasAttachments',
+            'status', 'isStarred', 'senderHash', 'source', 'createdAt', 'updatedAt'
           ]) &&
           data.id is string && data.id == letterId && data.id.size() <= 128 &&
           data.nickname is string && data.nickname.size() <= 32 &&
           data.topic is string && data.topic.size() <= 48 &&
-          data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+          data.message is string && data.message.size() >= 1 && data.message.size() <= 1000 &&
+          (!('hasAttachments' in data) || data.hasAttachments is bool) &&
+          (!('attachments' in data) || (data.attachments is list && data.attachments.size() <= 3)) &&
           data.status in ['unread', 'read', 'archived', 'trash'] &&
           data.isStarred is bool &&
           (!('senderHash' in data) || (data.senderHash is string && data.senderHash.size() <= 64)) &&
@@ -325,7 +328,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(letterId);
     }
 
-    // Private configuration ('letter_policy', 'catalog_meta')
+    // Private configuration ('letter_policy', 'catalog_meta', 'fanart_usage')
     match /private_config/{docId} {
       function isValidLetterPolicy(data) {
         return data.keys().hasAll([
@@ -333,10 +336,13 @@ service cloud.firestore {
             'dailyGlobalLimit', 'retentionDays', 'forbiddenNotice', 'updatedAt'
           ]) &&
           data.keys().hasOnly([
-            'acceptingLetters', 'intervalSeconds', 'dailyPerIpLimit',
-            'dailyGlobalLimit', 'retentionDays', 'forbiddenNotice', 'updatedAt'
+            'acceptingLetters', 'allowAttachments', 'fanartQuotaMb',
+            'intervalSeconds', 'dailyPerIpLimit', 'dailyGlobalLimit',
+            'retentionDays', 'forbiddenNotice', 'updatedAt'
           ]) &&
           data.acceptingLetters is bool &&
+          (!('allowAttachments' in data) || data.allowAttachments is bool) &&
+          (!('fanartQuotaMb' in data) || (data.fanartQuotaMb is number && data.fanartQuotaMb >= 50 && data.fanartQuotaMb <= 8192)) &&
           data.intervalSeconds is number && data.intervalSeconds >= 5 && data.intervalSeconds <= 86400 &&
           data.dailyPerIpLimit is number && data.dailyPerIpLimit >= 1 && data.dailyPerIpLimit <= 100 &&
           data.dailyGlobalLimit is number && data.dailyGlobalLimit >= 1 && data.dailyGlobalLimit <= 10000 &&

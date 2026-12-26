@@ -7,11 +7,33 @@
  * - Runs a Firestore readWrite transaction enforcing:
  *   1) Admin reception policy ON (both site_settings.lettersEnabled & letter_policy.acceptingLetters)
  *   2) Same-visitor cooldown interval (default 60s), daily IP cap (default 5), daily global cap (default 1000)
- *   3) Idempotent deduplication & strict text-only 500-char limit (zero file attachments)
+ *   3) Idempotent deduplication & strict text/Markdown 1,000-char limit (zero file attachments)
  * - Fails closed if required Cloudflare Secrets are not yet configured
  */
 
+interface R2HttpMetadata {
+  contentType?: string;
+}
+
+interface R2ObjectLike {
+  key: string;
+  size: number;
+}
+
+interface R2BucketLike {
+  put(
+    key: string,
+    value: ArrayBuffer | ArrayBufferView | Uint8Array | string | ReadableStream | Blob | null,
+    options?: {
+      httpMetadata?: R2HttpMetadata;
+      customMetadata?: Record<string, string>;
+    }
+  ): Promise<R2ObjectLike>;
+  delete(keys: string | string[]): Promise<void>;
+}
+
 interface CfEnv {
+  FANART?: R2BucketLike;
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_SECRET_KEY?: string;
   FIREBASE_SERVICE_ACCOUNT_JSON?: string;
@@ -67,8 +89,81 @@ const ALLOWED_TOPICS = new Set([
   '기타 문의',
 ]);
 const MAX_REQUEST_BYTES = 16_384;
-const MAX_MESSAGE_CHARS = 500;
+const MAX_MULTIPART_REQUEST_BYTES = 17 * 1024 * 1024; // 3 * 5MB + overhead
+const MAX_MESSAGE_CHARS = 1000;
 const MAX_NICKNAME_CHARS = 32;
+const MAX_ATTACHMENTS = 3;
+const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB
+const DEFAULT_FANART_QUOTA_MB = 2048; // 2 GB separate cap within 8 GB account budget
+
+type FanartExt = 'jpg' | 'png' | 'webp';
+type FanartMime = 'image/jpeg' | 'image/png' | 'image/webp';
+
+interface ValidatedFanartFile {
+  id: string;
+  name: string;
+  ext: FanartExt;
+  mimeType: FanartMime;
+  bytes: Uint8Array;
+  size: number;
+}
+
+const FANART_EXT_TO_MIME: Record<FanartExt, FanartMime> = {
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+};
+
+function detectFanartImageExt(bytes: Uint8Array): FanartExt | null {
+  if (bytes.length < 12) return null;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return 'png';
+  }
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'jpg';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'webp';
+  }
+  return null;
+}
+
+function getFilenameFanartExt(name: string): FanartExt | null {
+  const m = name.trim().toLowerCase().match(/\.(jpg|jpeg|png|webp)$/);
+  if (!m) return null;
+  return m[1] === 'jpeg' ? 'jpg' : (m[1] as FanartExt);
+}
+
+function sanitizeDisplayFilename(raw: string, ext: FanartExt): string {
+  const cleaned = raw
+    .replace(/[\r\n\u0000-\u001F\u007F<>\\/"':|?*]+/g, '_')
+    .trim()
+    .slice(0, 100);
+  if (!cleaned) return `fanart.${ext}`;
+  if (/\.(jpg|jpeg|png|webp)$/i.test(cleaned)) return cleaned;
+  return `${cleaned}.${ext}`;
+}
 
 const textEncoder = new TextEncoder();
 
@@ -102,6 +197,25 @@ function sanitizeText(raw: string, maxLen: number): string {
   const cleaned = raw
     .replace(/\r\n?/g, '\n')
     .replace(/[<>]/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .trim();
+  return Array.from(cleaned).slice(0, maxLen).join('');
+}
+
+function sanitizeMarkdownMessage(raw: string, maxLen: number): string {
+  // Strip '<' entirely and keep leading '>' on blockquote lines so Markdown quotes work safely
+  const cleaned = raw
+    .replace(/\r\n?/g, '\n')
+    .replace(/</g, '')
+    .split('\n')
+    .map((line) => {
+      const quoteMatch = line.match(/^(\s*>+\s?)(.*)$/);
+      if (quoteMatch) {
+        return `${quoteMatch[1]}${quoteMatch[2].replace(/>/g, '')}`;
+      }
+      return line.replace(/>/g, '');
+    })
+    .join('\n')
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
     .trim();
   return Array.from(cleaned).slice(0, maxLen).join('');
@@ -353,6 +467,8 @@ function parseReceptionPolicy(
   letterPolicyDoc?: FirestoreDocument
 ): {
   acceptingLetters: boolean;
+  allowAttachments: boolean;
+  fanartQuotaMb: number;
   intervalSeconds: number;
   dailyPerIpLimit: number;
   dailyGlobalLimit: number;
@@ -361,10 +477,19 @@ function parseReceptionPolicy(
   const settingsPayload = readFsMap(siteSettingsDoc?.fields, 'payload');
   const lettersEnabled = readFsBool(settingsPayload, 'lettersEnabled', false);
   const policyAccepting = readFsBool(letterPolicyDoc?.fields, 'acceptingLetters', false);
+  const allowAttachments = readFsBool(letterPolicyDoc?.fields, 'allowAttachments', true);
+  const fanartQuotaMb = clampInt(
+    readFsNumber(letterPolicyDoc?.fields, 'fanartQuotaMb', DEFAULT_FANART_QUOTA_MB),
+    DEFAULT_FANART_QUOTA_MB,
+    50,
+    8192
+  );
 
   return {
     // Both site_settings.lettersEnabled AND private_config/letter_policy.acceptingLetters must be explicitly true
     acceptingLetters: Boolean(siteSettingsDoc && letterPolicyDoc && lettersEnabled && policyAccepting),
+    allowAttachments,
+    fanartQuotaMb,
     intervalSeconds: clampInt(readFsNumber(letterPolicyDoc?.fields, 'intervalSeconds', 60), 60, 5, 86400),
     dailyPerIpLimit: clampInt(readFsNumber(letterPolicyDoc?.fields, 'dailyPerIpLimit', 5), 5, 1, 100),
     dailyGlobalLimit: clampInt(readFsNumber(letterPolicyDoc?.fields, 'dailyGlobalLimit', 1000), 1000, 1, 10000),
@@ -450,6 +575,7 @@ export const onRequestGet = async (context: CfEventContext): Promise<Response> =
         documents: [
           `${docsPath}/public_config/site_settings`,
           `${docsPath}/private_config/letter_policy`,
+          `${docsPath}/private_config/fanart_usage`,
         ],
       }
     );
@@ -458,6 +584,8 @@ export const onRequestGet = async (context: CfEventContext): Promise<Response> =
       return jsonResponse(200, {
         configured: false,
         acceptingLetters: false,
+        allowAttachments: false,
+        fanartConfigured: Boolean(context.env.FANART),
         turnstileRequired: true,
         reason: 'db_access_error',
       });
@@ -469,23 +597,39 @@ export const onRequestGet = async (context: CfEventContext): Promise<Response> =
     const letterPolicyDoc = batchRes.data.find((item) =>
       item.found?.name.endsWith('/private_config/letter_policy')
     )?.found;
+    const fanartUsageDoc = batchRes.data.find((item) =>
+      item.found?.name.endsWith('/private_config/fanart_usage')
+    )?.found;
 
     const policy = parseReceptionPolicy(siteSettingsDoc, letterPolicyDoc);
+    const fanartConfigured = Boolean(context.env.FANART);
+    const usedBytes = readFsNumber(fanartUsageDoc?.fields, 'totalBytes', 0);
+    const quotaBytes = policy.fanartQuotaMb * 1024 * 1024;
+    const quotaAvailable = usedBytes < quotaBytes;
 
     return jsonResponse(200, {
       configured: true,
       acceptingLetters: policy.acceptingLetters,
+      fanartConfigured,
+      fanartPolicyEnabled: policy.allowAttachments,
+      allowAttachments: Boolean(
+        policy.acceptingLetters && policy.allowAttachments && fanartConfigured && quotaAvailable
+      ),
       turnstileRequired: true,
       limits: {
         intervalSeconds: policy.intervalSeconds,
         dailyPerIpLimit: policy.dailyPerIpLimit,
         dailyGlobalLimit: policy.dailyGlobalLimit,
+        maxAttachments: MAX_ATTACHMENTS,
+        maxAttachmentBytes: MAX_ATTACHMENT_BYTES,
       },
     });
   } catch {
     return jsonResponse(200, {
       configured: false,
       acceptingLetters: false,
+      allowAttachments: false,
+      fanartConfigured: Boolean(context.env.FANART),
       turnstileRequired: true,
       reason: 'db_auth_error',
     });
@@ -538,69 +682,177 @@ export const onRequestPost = async (context: CfEventContext): Promise<Response> 
     }
   }
 
-  // 3. Enforce JSON text-only request & strict size limit (zero attachments)
+  // 3. Parse either JSON (text/Markdown only) OR multipart/form-data (with up to 3 fanart images)
   const contentType = (request.headers.get('Content-Type') ?? '').toLowerCase();
-  if (!contentType.includes('application/json')) {
-    return jsonResponse(415, {error: '텍스트(JSON) 형식의 요청만 허용됩니다.'});
+  const isMultipart = contentType.includes('multipart/form-data');
+  const isJson = contentType.includes('application/json');
+
+  if (!isJson && !isMultipart) {
+    return jsonResponse(415, {error: '지원하지 않는 요청 형식입니다.'});
   }
 
-  const contentLengthHeader = request.headers.get('Content-Length');
-  if (contentLengthHeader && Number(contentLengthHeader) > MAX_REQUEST_BYTES) {
-    return jsonResponse(413, {error: '요청 크기가 허용 한도를 초과했습니다.'});
+  let rawTopic = '';
+  let rawNickname = '';
+  let rawMessage = '';
+  let rawTurnstileToken = '';
+  let rawClientRequestId = '';
+  const validatedFiles: ValidatedFanartFile[] = [];
+
+  if (isJson) {
+    const contentLengthHeader = request.headers.get('Content-Length');
+    if (contentLengthHeader && Number(contentLengthHeader) > MAX_REQUEST_BYTES) {
+      return jsonResponse(413, {error: '요청 크기가 허용 한도를 초과했습니다.'});
+    }
+
+    let rawBody = '';
+    try {
+      rawBody = await request.text();
+    } catch {
+      return jsonResponse(400, {error: '요청 본문을 읽을 수 없습니다.'});
+    }
+    if (rawBody.length > MAX_REQUEST_BYTES) {
+      return jsonResponse(413, {error: '요청 크기가 허용 한도를 초과했습니다.'});
+    }
+
+    let parsedBody: unknown;
+    try {
+      parsedBody = JSON.parse(rawBody);
+    } catch {
+      return jsonResponse(400, {error: '올바른 JSON 형식이 아닙니다.'});
+    }
+    if (typeof parsedBody !== 'object' || parsedBody === null || Array.isArray(parsedBody)) {
+      return jsonResponse(400, {error: '잘못된 요청 형식입니다.'});
+    }
+
+    const body = parsedBody as Record<string, unknown>;
+    if (
+      'attachments' in body ||
+      'attachment' in body ||
+      'files' in body ||
+      'file' in body ||
+      'image' in body ||
+      'media' in body
+    ) {
+      return jsonResponse(400, {error: '이미지 파일은 multipart 업로드 방식으로 전송해 주세요.'});
+    }
+
+    if (
+      typeof body.message !== 'string' ||
+      typeof body.topic !== 'string' ||
+      typeof body.turnstileToken !== 'string' ||
+      (body.nickname !== undefined && typeof body.nickname !== 'string') ||
+      (body.clientRequestId !== undefined && typeof body.clientRequestId !== 'string')
+    ) {
+      return jsonResponse(400, {error: '입력값 형식이 올바르지 않습니다.'});
+    }
+
+    rawTopic = body.topic;
+    rawNickname = body.nickname ?? '';
+    rawMessage = body.message;
+    rawTurnstileToken = body.turnstileToken;
+    rawClientRequestId = body.clientRequestId ?? '';
+  } else {
+    const contentLengthHeader = request.headers.get('Content-Length');
+    if (contentLengthHeader && Number(contentLengthHeader) > MAX_MULTIPART_REQUEST_BYTES) {
+      return jsonResponse(413, {error: '전체 첨부 요청 크기가 허용 한도(17MB)를 초과했습니다.'});
+    }
+
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch {
+      return jsonResponse(400, {error: '첨부 폼 데이터를 읽을 수 없습니다.'});
+    }
+
+    const topicVal = formData.get('topic');
+    const nickVal = formData.get('nickname');
+    const msgVal = formData.get('message');
+    const tsVal = formData.get('turnstileToken');
+    const reqIdVal = formData.get('clientRequestId');
+
+    if (
+      typeof topicVal !== 'string' ||
+      typeof msgVal !== 'string' ||
+      typeof tsVal !== 'string' ||
+      (nickVal !== null && typeof nickVal !== 'string') ||
+      (reqIdVal !== null && typeof reqIdVal !== 'string')
+    ) {
+      return jsonResponse(400, {error: '입력값 형식이 올바르지 않습니다.'});
+    }
+
+    rawTopic = topicVal;
+    rawNickname = nickVal ?? '';
+    rawMessage = msgVal;
+    rawTurnstileToken = tsVal;
+    rawClientRequestId = reqIdVal ?? '';
+
+    const rawAttachments = formData.getAll('attachments');
+    if (rawAttachments.length > MAX_ATTACHMENTS) {
+      return jsonResponse(400, {
+        error: `이미지는 쪽지당 최대 ${MAX_ATTACHMENTS}장까지 첨부할 수 있습니다.`,
+      });
+    }
+
+    if (rawAttachments.length > 0 && !env.FANART) {
+      return jsonResponse(503, {
+        code: 'FANART_NOT_CONFIGURED',
+        error: '팬아트 전용 저장소(unmind-fanart)가 아직 연결되지 않아 이미지를 첨부할 수 없습니다.',
+      });
+    }
+
+    for (let idx = 0; idx < rawAttachments.length; idx++) {
+      const entry = rawAttachments[idx];
+      if (!(entry instanceof File)) {
+        return jsonResponse(400, {error: '올바른 이미지 파일 형식이 아닙니다.'});
+      }
+      if (entry.size <= 0) {
+        return jsonResponse(400, {error: '빈 파일은 첨부할 수 없습니다.'});
+      }
+      if (entry.size > MAX_ATTACHMENT_BYTES) {
+        return jsonResponse(413, {
+          error: `이미지("${entry.name}")가 장당 최대 용량(5MB)을 초과했습니다.`,
+        });
+      }
+
+      const extFromName = getFilenameFanartExt(entry.name);
+      if (!extFromName) {
+        return jsonResponse(400, {
+          error: 'JPG, JPEG, PNG, WEBP 이미지 파일만 첨부할 수 있습니다. (SVG·실행 파일 차단)',
+        });
+      }
+
+      const bytes = new Uint8Array(await entry.arrayBuffer());
+      if (bytes.length <= 0 || bytes.length > MAX_ATTACHMENT_BYTES) {
+        return jsonResponse(413, {error: '이미지 크기가 허용 한도(5MB)를 초과했습니다.'});
+      }
+
+      const detectedExt = detectFanartImageExt(bytes);
+      if (!detectedExt || detectedExt !== extFromName) {
+        return jsonResponse(400, {
+          error: `파일("${entry.name}")의 실제 이미지 형식이 허용되지 않거나 확장자와 일치하지 않습니다.`,
+        });
+      }
+
+      validatedFiles.push({
+        id: `att_${idx + 1}`,
+        name: sanitizeDisplayFilename(entry.name, detectedExt),
+        ext: detectedExt,
+        mimeType: FANART_EXT_TO_MIME[detectedExt],
+        bytes,
+        size: bytes.length,
+      });
+    }
   }
 
-  let rawBody = '';
-  try {
-    rawBody = await request.text();
-  } catch {
-    return jsonResponse(400, {error: '요청 본문을 읽을 수 없습니다.'});
-  }
-  if (rawBody.length > MAX_REQUEST_BYTES) {
-    return jsonResponse(413, {error: '요청 크기가 허용 한도를 초과했습니다.'});
-  }
+  const totalAttachmentBytes = validatedFiles.reduce((sum, f) => sum + f.size, 0);
 
-  let parsedBody: unknown;
-  try {
-    parsedBody = JSON.parse(rawBody);
-  } catch {
-    return jsonResponse(400, {error: '올바른 JSON 형식이 아닙니다.'});
-  }
-
-  if (typeof parsedBody !== 'object' || parsedBody === null || Array.isArray(parsedBody)) {
-    return jsonResponse(400, {error: '잘못된 요청 형식입니다.'});
-  }
-
-  const body = parsedBody as Record<string, unknown>;
-
-  // Block any attachment/media fields explicitly
-  if (
-    'attachments' in body ||
-    'attachment' in body ||
-    'files' in body ||
-    'file' in body ||
-    'image' in body ||
-    'media' in body
-  ) {
-    return jsonResponse(400, {error: '익명 쪽지는 텍스트 전용이며 이미지나 파일 첨부는 허용되지 않습니다.'});
-  }
-
-  if (
-    typeof body.message !== 'string' ||
-    typeof body.topic !== 'string' ||
-    typeof body.turnstileToken !== 'string' ||
-    (body.nickname !== undefined && typeof body.nickname !== 'string') ||
-    (body.clientRequestId !== undefined && typeof body.clientRequestId !== 'string')
-  ) {
-    return jsonResponse(400, {error: '입력값 형식이 올바르지 않습니다.'});
-  }
-
-  const cleanTopic = sanitizeText(body.topic, 48);
+  const cleanTopic = sanitizeText(rawTopic, 48);
   if (!ALLOWED_TOPICS.has(cleanTopic)) {
     return jsonResponse(400, {error: '유효하지 않은 편지 주제입니다.'});
   }
 
-  const cleanNickname = sanitizeText(body.nickname ?? '', MAX_NICKNAME_CHARS) || '익명의 단골 손님';
-  const cleanMessage = sanitizeText(body.message, MAX_MESSAGE_CHARS + 1);
+  const cleanNickname = sanitizeText(rawNickname, MAX_NICKNAME_CHARS) || '익명의 단골 손님';
+  const cleanMessage = sanitizeMarkdownMessage(rawMessage, MAX_MESSAGE_CHARS + 1);
   const messageChars = Array.from(cleanMessage);
   if (messageChars.length === 0) {
     return jsonResponse(400, {error: '쪽지 내용을 입력해 주세요.'});
@@ -609,12 +861,12 @@ export const onRequestPost = async (context: CfEventContext): Promise<Response> 
     return jsonResponse(400, {error: `쪽지는 최대 ${MAX_MESSAGE_CHARS}자까지 작성할 수 있습니다.`});
   }
 
-  const turnstileToken = body.turnstileToken.trim();
+  const turnstileToken = rawTurnstileToken.trim();
   if (turnstileToken.length < 10 || turnstileToken.length > 4096) {
     return jsonResponse(400, {error: '보안 검증 토큰이 누락되었거나 올바르지 않습니다.'});
   }
 
-  const rawRequestId = (body.clientRequestId ?? '').trim();
+  const rawRequestId = rawClientRequestId.trim();
   const clientRequestId = /^[a-zA-Z0-9_-]{8,64}$/.test(rawRequestId) ? rawRequestId : '';
 
   // 4. Verify Cloudflare Turnstile token + hostname server-side
@@ -656,11 +908,152 @@ export const onRequestPost = async (context: CfEventContext): Promise<Response> 
     letterId = `ltr_${nowMs.toString(36)}_${rand}`;
   }
 
-  // 6. Execute transactional policy + rate limit check + atomic commit on existing Firestore DB
+  // 6. Execute transactional policy + rate limit + fanart quota check + R2 upload with rollback cleanup
+  const uploadedR2Keys: string[] = [];
+  const cleanupUploadedFanart = async () => {
+    if (uploadedR2Keys.length === 0 || !env.FANART) return;
+    try {
+      await env.FANART.delete(uploadedR2Keys);
+    } catch {
+      // best-effort cleanup
+    }
+    uploadedR2Keys.length = 0;
+  };
+
   try {
     const accessToken = await getGoogleAccessToken(sa);
     const dbBasePath = buildDbBasePath(dbIds.projectId, dbIds.databaseId);
     const docsPath = `${dbBasePath}/documents`;
+
+    // Pre-check policy, rate limits, and fanart quota before uploading binary files to R2
+    if (validatedFiles.length > 0) {
+      const preRes = await firestoreRequest<BatchGetResponseItem[]>(
+        accessToken,
+        dbBasePath,
+        'documents:batchGet',
+        {
+          documents: [
+            `${docsPath}/public_config/site_settings`,
+            `${docsPath}/private_config/letter_policy`,
+            `${docsPath}/private_config/fanart_usage`,
+            `${docsPath}/rate_limits/${ipBucketId}`,
+            `${docsPath}/rate_limits/${globalBucketId}`,
+          ],
+        }
+      );
+      if (!preRes.ok || !Array.isArray(preRes.data)) {
+        return jsonResponse(503, {error: '쪽지 수신 및 저장 용량 정책을 확인하지 못했습니다.'});
+      }
+      const findPreDoc = (suffix: string) =>
+        preRes.data!.find((item) => item.found?.name.endsWith(suffix))?.found;
+
+      const prePolicy = parseReceptionPolicy(
+        findPreDoc('/public_config/site_settings'),
+        findPreDoc('/private_config/letter_policy')
+      );
+      if (!prePolicy.acceptingLetters) {
+        return jsonResponse(403, {
+          code: 'LETTERS_DISABLED',
+          error: '현재 관리자가 익명 쪽지 수신을 일시 중단해 두었습니다.',
+        });
+      }
+      if (!prePolicy.allowAttachments) {
+        return jsonResponse(403, {
+          code: 'ATTACHMENTS_DISABLED',
+          error: '현재 이미지 첨부 기능이 비활성화되어 있습니다.',
+        });
+      }
+      const preIpDoc = findPreDoc(`/rate_limits/${ipBucketId}`);
+      if (preIpDoc && readFsString(preIpDoc.fields, 'dateKey') === kstDateKey) {
+        const prevReqId = readFsString(preIpDoc.fields, 'lastClientRequestId');
+        if (clientRequestId && prevReqId && prevReqId === clientRequestId) {
+          return jsonResponse(409, {
+            code: 'DUPLICATE_REQUEST',
+            error: '이미 접수된 쪽지입니다. 중복 전송이 방지되었습니다.',
+          });
+        }
+        const lastSentAtMs = readFsNumber(preIpDoc.fields, 'lastSentAtMs', 0);
+        const elapsedMs = Date.now() - lastSentAtMs;
+        const intervalMs = prePolicy.intervalSeconds * 1000;
+        if (lastSentAtMs > 0 && elapsedMs < intervalMs) {
+          const waitSec = Math.max(1, Math.ceil((intervalMs - elapsedMs) / 1000));
+          return jsonResponse(
+            429,
+            {
+              code: 'COOLDOWN_ACTIVE',
+              retryAfterSeconds: waitSec,
+              error: `연속 전송 제한 중입니다. ${waitSec}초 후 다시 전송해 주세요.`,
+            },
+            {'Retry-After': String(waitSec)}
+          );
+        }
+        if (readFsNumber(preIpDoc.fields, 'count', 0) >= prePolicy.dailyPerIpLimit) {
+          return jsonResponse(429, {
+            code: 'DAILY_IP_LIMIT',
+            error: `하루 최대 전송 가능 건수(${prePolicy.dailyPerIpLimit}건)를 초과했습니다. 내일 다시 이용해 주세요.`,
+          });
+        }
+      }
+      const preGlobalDoc = findPreDoc(`/rate_limits/${globalBucketId}`);
+      if (
+        preGlobalDoc &&
+        readFsString(preGlobalDoc.fields, 'dateKey') === kstDateKey &&
+        readFsNumber(preGlobalDoc.fields, 'count', 0) >= prePolicy.dailyGlobalLimit
+      ) {
+        return jsonResponse(429, {
+          code: 'DAILY_GLOBAL_LIMIT',
+          error: `오늘 카페 우편함의 일일 수신 한도(${prePolicy.dailyGlobalLimit}건)가 모두 찼습니다.`,
+        });
+      }
+      const preUsageDoc = findPreDoc('/private_config/fanart_usage');
+      const currentUsedBytes = readFsNumber(preUsageDoc?.fields, 'totalBytes', 0);
+      const quotaBytes = prePolicy.fanartQuotaMb * 1024 * 1024;
+      if (currentUsedBytes + totalAttachmentBytes > quotaBytes) {
+        return jsonResponse(507, {
+          code: 'FANART_QUOTA_EXCEEDED',
+          error: '팬아트 저장 한도가 가득 차 이미지를 첨부할 수 없습니다. 텍스트로만 전송해 주세요.',
+        });
+      }
+    }
+
+    // Upload validated original images to private `unmind-fanart` R2 bucket
+    const attachmentMetadata: Array<{
+      id: string;
+      key: string;
+      name: string;
+      mimeType: FanartMime;
+      size: number;
+    }> = [];
+
+    if (validatedFiles.length > 0 && env.FANART) {
+      const uploadedAtIso = new Date().toISOString();
+      try {
+        for (const file of validatedFiles) {
+          const randId = crypto.randomUUID().replace(/[^a-zA-Z0-9]/g, '').slice(0, 16);
+          const objectKey = `fanart/${letterId}/${randId}.${file.ext}`;
+          await env.FANART.put(objectKey, file.bytes, {
+            httpMetadata: {contentType: file.mimeType},
+            customMetadata: {
+              letterId,
+              uploadedAt: uploadedAtIso,
+            },
+          });
+          uploadedR2Keys.push(objectKey);
+          attachmentMetadata.push({
+            id: file.id,
+            key: objectKey,
+            name: file.name,
+            mimeType: file.mimeType,
+            size: file.size,
+          });
+        }
+      } catch {
+        await cleanupUploadedFanart();
+        return jsonResponse(502, {
+          error: '첨부 이미지를 저장하는 중 오류가 발생했습니다. 업로드된 파일은 정리되었습니다.',
+        });
+      }
+    }
 
     const maxAttempts = 2;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -672,6 +1065,7 @@ export const onRequestPost = async (context: CfEventContext): Promise<Response> 
         {options: {readWrite: {}}}
       );
       if (!txRes.ok || !txRes.data?.transaction) {
+        await cleanupUploadedFanart();
         return jsonResponse(503, {error: '데이터베이스 트랜잭션을 시작하지 못했습니다.'});
       }
       const tx = txRes.data.transaction;
@@ -682,23 +1076,29 @@ export const onRequestPost = async (context: CfEventContext): Promise<Response> 
         }).catch(() => undefined);
       };
 
+      const batchDocs = [
+        `${docsPath}/public_config/site_settings`,
+        `${docsPath}/private_config/letter_policy`,
+        `${docsPath}/rate_limits/${ipBucketId}`,
+        `${docsPath}/rate_limits/${globalBucketId}`,
+      ];
+      if (attachmentMetadata.length > 0) {
+        batchDocs.push(`${docsPath}/private_config/fanart_usage`);
+      }
+
       const batchRes = await firestoreRequest<BatchGetResponseItem[]>(
         accessToken,
         dbBasePath,
         'documents:batchGet',
         {
-          documents: [
-            `${docsPath}/public_config/site_settings`,
-            `${docsPath}/private_config/letter_policy`,
-            `${docsPath}/rate_limits/${ipBucketId}`,
-            `${docsPath}/rate_limits/${globalBucketId}`,
-          ],
+          documents: batchDocs,
           transaction: tx,
         }
       );
 
       if (!batchRes.ok || !Array.isArray(batchRes.data)) {
         await rollbackTx();
+        await cleanupUploadedFanart();
         return jsonResponse(503, {error: '쪽지 수신 정책을 확인하지 못했습니다.'});
       }
 
@@ -709,13 +1109,24 @@ export const onRequestPost = async (context: CfEventContext): Promise<Response> 
       const letterPolicyDoc = findDoc('/private_config/letter_policy');
       const ipBucketDoc = findDoc(`/rate_limits/${ipBucketId}`);
       const globalBucketDoc = findDoc(`/rate_limits/${globalBucketId}`);
+      const fanartUsageDoc = findDoc('/private_config/fanart_usage');
 
       const policy = parseReceptionPolicy(siteSettingsDoc, letterPolicyDoc);
       if (!policy.acceptingLetters) {
         await rollbackTx();
+        await cleanupUploadedFanart();
         return jsonResponse(403, {
           code: 'LETTERS_DISABLED',
           error: '현재 관리자가 익명 쪽지 수신을 일시 중단해 두었습니다.',
+        });
+      }
+
+      if (attachmentMetadata.length > 0 && !policy.allowAttachments) {
+        await rollbackTx();
+        await cleanupUploadedFanart();
+        return jsonResponse(403, {
+          code: 'ATTACHMENTS_DISABLED',
+          error: '현재 이미지 첨부 기능이 비활성화되어 있습니다.',
         });
       }
 
@@ -728,6 +1139,7 @@ export const onRequestPost = async (context: CfEventContext): Promise<Response> 
 
         if (clientRequestId && prevReqId && prevReqId === clientRequestId) {
           await rollbackTx();
+          await cleanupUploadedFanart();
           return jsonResponse(409, {
             code: 'DUPLICATE_REQUEST',
             error: '이미 접수된 쪽지입니다. 중복 전송이 방지되었습니다.',
@@ -739,6 +1151,7 @@ export const onRequestPost = async (context: CfEventContext): Promise<Response> 
         if (lastSentAtMs > 0 && elapsedMs < intervalMs) {
           const waitSec = Math.max(1, Math.ceil((intervalMs - elapsedMs) / 1000));
           await rollbackTx();
+          await cleanupUploadedFanart();
           return jsonResponse(
             429,
             {
@@ -752,6 +1165,7 @@ export const onRequestPost = async (context: CfEventContext): Promise<Response> 
 
         if (currentIpCount >= policy.dailyPerIpLimit) {
           await rollbackTx();
+          await cleanupUploadedFanart();
           return jsonResponse(429, {
             code: 'DAILY_IP_LIMIT',
             error: `하루 최대 전송 가능 건수(${policy.dailyPerIpLimit}건)를 초과했습니다. 내일 다시 이용해 주세요.`,
@@ -766,12 +1180,32 @@ export const onRequestPost = async (context: CfEventContext): Promise<Response> 
         const currentGlobalCount = readFsNumber(globalBucketDoc.fields, 'count', 0);
         if (currentGlobalCount >= policy.dailyGlobalLimit) {
           await rollbackTx();
+          await cleanupUploadedFanart();
           return jsonResponse(429, {
             code: 'DAILY_GLOBAL_LIMIT',
             error: `오늘 카페 우편함의 일일 수신 한도(${policy.dailyGlobalLimit}건)가 모두 찼습니다.`,
           });
         }
         nextGlobalCount = currentGlobalCount + 1;
+      }
+
+      // Check fanart quota atomically inside transaction
+      let nextFanartFiles = 0;
+      let nextFanartBytes = 0;
+      if (attachmentMetadata.length > 0) {
+        const currentFiles = readFsNumber(fanartUsageDoc?.fields, 'totalFiles', 0);
+        const currentBytes = readFsNumber(fanartUsageDoc?.fields, 'totalBytes', 0);
+        const quotaBytes = policy.fanartQuotaMb * 1024 * 1024;
+        if (currentBytes + totalAttachmentBytes > quotaBytes) {
+          await rollbackTx();
+          await cleanupUploadedFanart();
+          return jsonResponse(507, {
+            code: 'FANART_QUOTA_EXCEEDED',
+            error: '팬아트 저장 한도가 가득 차 이미지를 첨부할 수 없습니다. 텍스트로만 전송해 주세요.',
+          });
+        }
+        nextFanartFiles = currentFiles + attachmentMetadata.length;
+        nextFanartBytes = currentBytes + totalAttachmentBytes;
       }
 
       const expiresAtIso = new Date(loopNowMs + policy.retentionDays * 86_400_000).toISOString();
@@ -786,69 +1220,104 @@ export const onRequestPost = async (context: CfEventContext): Promise<Response> 
         ipBucketFields.lastClientRequestId = {stringValue: clientRequestId};
       }
 
-      const commitBody = {
-        transaction: tx,
-        writes: [
-          {
-            currentDocument: ipBucketDoc
-              ? {updateTime: ipBucketDoc.updateTime}
-              : {exists: false},
-            update: {
-              name: `${docsPath}/rate_limits/${ipBucketId}`,
-              fields: ipBucketFields,
-            },
-            updateTransforms: [{fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME'}],
-          },
-          {
-            currentDocument: globalBucketDoc
-              ? {updateTime: globalBucketDoc.updateTime}
-              : {exists: false},
-            update: {
-              name: `${docsPath}/rate_limits/${globalBucketId}`,
-              fields: {
-                dateKey: {stringValue: kstDateKey},
-                count: {integerValue: String(nextGlobalCount)},
-                lastSentAtMs: {integerValue: String(loopNowMs)},
-                expiresAt: {timestampValue: expiresAtIso},
-              },
-            },
-            updateTransforms: [{fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME'}],
-          },
-          {
-            currentDocument: {exists: false},
-            update: {
-              name: `${docsPath}/letters/${letterId}`,
-              fields: {
-                id: {stringValue: letterId},
-                nickname: {stringValue: cleanNickname},
-                topic: {stringValue: cleanTopic},
-                message: {stringValue: cleanMessage},
-                status: {stringValue: 'unread'},
-                isStarred: {booleanValue: false},
-                senderHash: {stringValue: senderHash},
-                source: {stringValue: 'server-api'},
-              },
-            },
-            updateTransforms: [
-              {fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME'},
-              {fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME'},
-            ],
-          },
-        ],
+      const letterFields: Record<string, FirestoreValue> = {
+        id: {stringValue: letterId},
+        nickname: {stringValue: cleanNickname},
+        topic: {stringValue: cleanTopic},
+        message: {stringValue: cleanMessage},
+        hasAttachments: {booleanValue: attachmentMetadata.length > 0},
+        status: {stringValue: 'unread'},
+        isStarred: {booleanValue: false},
+        senderHash: {stringValue: senderHash},
+        source: {stringValue: 'server-api'},
       };
+      if (attachmentMetadata.length > 0) {
+        letterFields.attachments = {
+          arrayValue: {
+            values: attachmentMetadata.map((att) => ({
+              mapValue: {
+                fields: {
+                  id: {stringValue: att.id},
+                  key: {stringValue: att.key},
+                  name: {stringValue: att.name},
+                  mimeType: {stringValue: att.mimeType},
+                  size: {integerValue: String(att.size)},
+                },
+              },
+            })),
+          },
+        };
+      }
+
+      const writes: Array<Record<string, unknown>> = [
+        {
+          currentDocument: ipBucketDoc ? {updateTime: ipBucketDoc.updateTime} : {exists: false},
+          update: {
+            name: `${docsPath}/rate_limits/${ipBucketId}`,
+            fields: ipBucketFields,
+          },
+          updateTransforms: [{fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME'}],
+        },
+        {
+          currentDocument: globalBucketDoc
+            ? {updateTime: globalBucketDoc.updateTime}
+            : {exists: false},
+          update: {
+            name: `${docsPath}/rate_limits/${globalBucketId}`,
+            fields: {
+              dateKey: {stringValue: kstDateKey},
+              count: {integerValue: String(nextGlobalCount)},
+              lastSentAtMs: {integerValue: String(loopNowMs)},
+              expiresAt: {timestampValue: expiresAtIso},
+            },
+          },
+          updateTransforms: [{fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME'}],
+        },
+        {
+          currentDocument: {exists: false},
+          update: {
+            name: `${docsPath}/letters/${letterId}`,
+            fields: letterFields,
+          },
+          updateTransforms: [
+            {fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME'},
+            {fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME'},
+          ],
+        },
+      ];
+
+      if (attachmentMetadata.length > 0) {
+        writes.push({
+          currentDocument: fanartUsageDoc
+            ? {updateTime: fanartUsageDoc.updateTime}
+            : {exists: false},
+          update: {
+            name: `${docsPath}/private_config/fanart_usage`,
+            fields: {
+              totalFiles: {integerValue: String(nextFanartFiles)},
+              totalBytes: {integerValue: String(nextFanartBytes)},
+            },
+          },
+          updateTransforms: [{fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME'}],
+        });
+      }
 
       const commitRes = await firestoreRequest<Record<string, unknown>>(
         accessToken,
         dbBasePath,
         'documents:commit',
-        commitBody
+        {transaction: tx, writes}
       );
 
       if (commitRes.ok) {
         return jsonResponse(201, {
           ok: true,
           id: letterId,
-          message: '익명 쪽지가 바리스타의 우편함에 안전하게 전달되었습니다.',
+          attachmentCount: attachmentMetadata.length,
+          message:
+            attachmentMetadata.length > 0
+              ? `익명 쪽지와 팬아트 ${attachmentMetadata.length}장이 바리스타의 우편함에 안전하게 전달되었습니다.`
+              : '익명 쪽지가 바리스타의 우편함에 안전하게 전달되었습니다.',
         });
       }
 
@@ -858,6 +1327,8 @@ export const onRequestPost = async (context: CfEventContext): Promise<Response> 
       if ((commitRes.status === 409 || commitRes.status === 400) && attempt < maxAttempts) {
         continue;
       }
+
+      await cleanupUploadedFanart();
 
       if (commitRes.status === 409) {
         return jsonResponse(409, {
@@ -871,10 +1342,12 @@ export const onRequestPost = async (context: CfEventContext): Promise<Response> 
       });
     }
 
+    await cleanupUploadedFanart();
     return jsonResponse(429, {
       error: '요청이 몰려 잠시 후 다시 시도해 주세요.',
     });
   } catch {
+    await cleanupUploadedFanart();
     return jsonResponse(502, {
       error: '서버 인증 또는 데이터베이스 처리 중 오류가 발생했습니다.',
     });

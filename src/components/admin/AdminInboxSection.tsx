@@ -3,18 +3,39 @@ import {
   Archive,
   Check,
   CheckSquare,
+  Download,
+  HardDrive,
+  Image as ImageIcon,
   Inbox,
+  Loader2,
   MailOpen,
+  Maximize2,
   RefreshCw,
   Search,
   Shield,
   Square,
   Star,
   Trash2,
+  X,
 } from 'lucide-react';
 import type {DocumentData, QueryDocumentSnapshot} from 'firebase/firestore';
+import {
+  deleteLettersAndFanart,
+  deleteSingleFanartAttachment,
+  fetchFanartImageBlob,
+  fetchFanartStats,
+  formatStorageBytes,
+  reconcileFanartUsage,
+  type FanartStorageStats,
+} from '../../services/fanartService';
 import {firestoreService} from '../../services/firestoreService';
-import type {AdminLetterItem, LetterPolicyConfig, LetterStatus} from '../../types/cafe';
+import {SafeMarkdown} from '../common/SafeMarkdown';
+import type {
+  AdminLetterItem,
+  LetterAttachment,
+  LetterPolicyConfig,
+  LetterStatus,
+} from '../../types/cafe';
 import {
   formatKoreanDateTime,
   formatSafeErrorMessage,
@@ -22,7 +43,7 @@ import {
   type ToastKind,
 } from './AdminHelpers';
 
-type InboxFolder = 'all' | 'unread' | 'starred' | 'archived' | 'trash';
+type InboxFolder = 'all' | 'unread' | 'fanart' | 'starred' | 'archived' | 'trash';
 
 interface AdminInboxSectionProps {
   letterPolicy: LetterPolicyConfig;
@@ -37,10 +58,115 @@ interface AdminInboxSectionProps {
 const FOLDER_TABS: Array<{id: InboxFolder; label: string; icon: React.ReactNode}> = [
   {id: 'all', label: '전체 수신함', icon: <Inbox className="h-3.5 w-3.5" />},
   {id: 'unread', label: '안 읽음', icon: <MailOpen className="h-3.5 w-3.5" />},
+  {id: 'fanart', label: '팬아트 첨부', icon: <ImageIcon className="h-3.5 w-3.5" />},
   {id: 'starred', label: '즐겨찾기', icon: <Star className="h-3.5 w-3.5" />},
   {id: 'archived', label: '보관함', icon: <Archive className="h-3.5 w-3.5" />},
   {id: 'trash', label: '휴지통', icon: <Trash2 className="h-3.5 w-3.5" />},
 ];
+
+interface FanartThumbProps {
+  attachment: LetterAttachment;
+  onOpen: (att: LetterAttachment, objectUrl: string) => void;
+  onDownload: (att: LetterAttachment) => void;
+  onDelete: (att: LetterAttachment) => void;
+}
+
+const FanartAttachmentThumb: React.FC<FanartThumbProps> = ({
+  attachment,
+  onOpen,
+  onDownload,
+  onDelete,
+}) => {
+  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl: string | null = null;
+    setLoading(true);
+    setError(null);
+    fetchFanartImageBlob(attachment.key)
+      .then((blob) => {
+        if (!active) return;
+        createdUrl = URL.createObjectURL(blob);
+        setObjectUrl(createdUrl);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : '불러오기 실패');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [attachment.key]);
+
+  return (
+    <div className="overflow-hidden rounded-sm border border-[#DCC3A3] bg-[#F3E6D0] dark:border-[#4A3226] dark:bg-[#241711]">
+      <div className="relative flex h-28 w-full items-center justify-center bg-[#EFE3CE] dark:bg-[#140C09]">
+        {loading ? (
+          <Loader2 className="h-4 w-4 animate-spin text-[#713D16] dark:text-[#AC7D55]" />
+        ) : error ? (
+          <span className="px-2 text-center text-[10px] text-[#8C2B22] dark:text-[#F4ACA4]">
+            {error}
+          </span>
+        ) : objectUrl ? (
+          <button
+            type="button"
+            onClick={() => onOpen(attachment, objectUrl)}
+            className="group relative h-full w-full focus:outline-none"
+            title="클릭하여 원본 크기로 확대"
+          >
+            <img
+              src={objectUrl}
+              alt={attachment.name}
+              className="h-full w-full object-cover transition-transform duration-150 group-hover:scale-[1.03]"
+            />
+            <span className="pointer-events-none absolute right-1 top-1 inline-flex items-center justify-center rounded-xs bg-[#1A100C]/75 p-1 text-[#F8EEDD] opacity-0 transition-opacity group-hover:opacity-100">
+              <Maximize2 className="h-3 w-3" />
+            </span>
+          </button>
+        ) : null}
+      </div>
+
+      <div className="flex items-center justify-between gap-1.5 px-2 py-1.5 text-[10px]">
+        <div className="min-w-0">
+          <p className="truncate font-semibold text-[#302019] dark:text-[#F8EEDD]" title={attachment.name}>
+            {attachment.name}
+          </p>
+          <p className="font-mono-tabular text-[#713D16]/80 dark:text-[#AC7D55]">
+            {formatStorageBytes(attachment.size)}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => onDownload(attachment)}
+            title="원본 다운로드"
+            aria-label={`${attachment.name} 원본 다운로드`}
+            className="rounded-xs border border-[#DCC3A3] p-1 text-[#302019]/80 hover:border-[#713D16] hover:text-[#713D16] dark:border-[#4A3226] dark:text-[#DCC3A3]"
+          >
+            <Download className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onDelete(attachment)}
+            title="이미지 삭제"
+            aria-label={`${attachment.name} 삭제`}
+            className="rounded-xs border border-[#DCC3A3] p-1 text-[#8C2B22] hover:border-[#8C2B22] dark:border-[#4A3226] dark:text-[#F4ACA4]"
+          >
+            <Trash2 className="h-3 w-3" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
   letterPolicy,
@@ -61,48 +187,118 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [showPolicyPanel, setShowPolicyPanel] = useState(false);
 
-  const [policyDraft, setPolicyDraft] = useState<LetterPolicyConfig>(letterPolicy);
+  const [policyDraft, setPolicyDraft] = useState<LetterPolicyConfig>({
+    ...letterPolicy,
+    allowAttachments: letterPolicy.allowAttachments !== false,
+    fanartQuotaMb: letterPolicy.fanartQuotaMb ?? 2048,
+  });
   const [lettersEnabledDraft, setLettersEnabledDraft] = useState<boolean>(lettersEnabled);
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [purgingLogs, setPurgingLogs] = useState(false);
+  const [fanartStats, setFanartStats] = useState<FanartStorageStats | null>(null);
+  const [loadingStats, setLoadingStats] = useState(false);
+  const [reconcilingStats, setReconcilingStats] = useState(false);
+  const [lightbox, setLightbox] = useState<{
+    letterId: string;
+    attachment: LetterAttachment;
+    objectUrl: string;
+  } | null>(null);
+
   const [apiStatus, setApiStatus] = useState<{
     checked: boolean;
     configured: boolean;
     acceptingLetters: boolean;
-  }>({checked: false, configured: false, acceptingLetters: false});
+    fanartConfigured: boolean;
+    allowAttachments: boolean;
+  }>({
+    checked: false,
+    configured: false,
+    acceptingLetters: false,
+    fanartConfigured: false,
+    allowAttachments: false,
+  });
 
   const refreshApiStatus = useCallback(async () => {
     try {
       const res = await fetch('/api/letters', {method: 'GET', headers: {Accept: 'application/json'}});
       if (!res.ok) {
-        setApiStatus({checked: true, configured: false, acceptingLetters: false});
+        setApiStatus({
+          checked: true,
+          configured: false,
+          acceptingLetters: false,
+          fanartConfigured: false,
+          allowAttachments: false,
+        });
         return;
       }
-      const data = (await res.json()) as {configured?: boolean; acceptingLetters?: boolean};
+      const data = (await res.json()) as {
+        configured?: boolean;
+        acceptingLetters?: boolean;
+        fanartConfigured?: boolean;
+        allowAttachments?: boolean;
+      };
       setApiStatus({
         checked: true,
         configured: Boolean(data.configured),
         acceptingLetters: Boolean(data.acceptingLetters),
+        fanartConfigured: Boolean(data.fanartConfigured),
+        allowAttachments: Boolean(data.allowAttachments),
       });
     } catch {
-      setApiStatus({checked: true, configured: false, acceptingLetters: false});
+      setApiStatus({
+        checked: true,
+        configured: false,
+        acceptingLetters: false,
+        fanartConfigured: false,
+        allowAttachments: false,
+      });
+    }
+  }, []);
+
+  const refreshFanartStats = useCallback(async () => {
+    setLoadingStats(true);
+    try {
+      const stats = await fetchFanartStats();
+      setFanartStats(stats);
+    } catch {
+      setFanartStats(null);
+    } finally {
+      setLoadingStats(false);
     }
   }, []);
 
   useEffect(() => {
     void refreshApiStatus();
-  }, [refreshApiStatus]);
+    void refreshFanartStats();
+  }, [refreshApiStatus, refreshFanartStats]);
 
   useEffect(() => {
-    setPolicyDraft(letterPolicy);
+    setPolicyDraft({
+      ...letterPolicy,
+      allowAttachments: letterPolicy.allowAttachments !== false,
+      fanartQuotaMb: letterPolicy.fanartQuotaMb ?? 2048,
+    });
   }, [letterPolicy]);
 
   useEffect(() => {
     setLettersEnabledDraft(lettersEnabled);
   }, [lettersEnabled]);
 
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightbox(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightbox]);
+
   const loadFolder = useCallback(
-    async (targetFolder: InboxFolder, append: boolean, cursor?: QueryDocumentSnapshot<DocumentData> | null) => {
+    async (
+      targetFolder: InboxFolder,
+      append: boolean,
+      cursor?: QueryDocumentSnapshot<DocumentData> | null
+    ) => {
       setLoading(true);
       try {
         const res = await firestoreService.listLettersPage({
@@ -134,7 +330,8 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
           (item) =>
             item.nickname.toLowerCase().includes(q) ||
             item.topic.toLowerCase().includes(q) ||
-            item.message.toLowerCase().includes(q)
+            item.message.toLowerCase().includes(q) ||
+            (item.attachments ?? []).some((a) => a.name.toLowerCase().includes(q))
         )
       : items;
     return sortOrder === 'newest'
@@ -177,17 +374,40 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
 
   const handlePermanentDelete = (ids: string[]) => {
     if (ids.length === 0) return;
+    const selectedLetters = items.filter((it) => ids.includes(it.id));
+    const attachedCount = selectedLetters.reduce(
+      (sum, it) => sum + (it.attachments?.length ?? 0),
+      0
+    );
+
     onRequestConfirm({
       title: '익명 쪽지 영구 삭제',
-      description: `선택한 ${ids.length}건의 쪽지를 영구 삭제하시겠습니까? 삭제 후 복구할 수 없습니다.`,
+      description:
+        attachedCount > 0
+          ? `선택한 ${ids.length}건의 쪽지와 연결된 팬아트 이미지 ${attachedCount}장을 영구 삭제하시겠습니까? 삭제 후 복구할 수 없습니다.`
+          : `선택한 ${ids.length}건의 쪽지를 영구 삭제하시겠습니까? 삭제 후 복구할 수 없습니다.`,
       confirmLabel: '영구 삭제',
       danger: true,
       onConfirm: async () => {
         try {
-          await firestoreService.deleteLettersPermanently(ids);
-          onToast('success', `${ids.length}건의 쪽지를 영구 삭제했습니다.`);
+          if (attachedCount > 0 || fanartStats?.configured) {
+            const res = await deleteLettersAndFanart(ids);
+            onToast(
+              'success',
+              res.deletedFiles > 0
+                ? `쪽지 ${res.deletedLetters}건과 첨부 이미지 ${res.deletedFiles}장을 영구 삭제했습니다.`
+                : `${ids.length}건의 쪽지를 영구 삭제했습니다.`
+            );
+          } else {
+            await firestoreService.deleteLettersPermanently(ids);
+            onToast('success', `${ids.length}건의 쪽지를 영구 삭제했습니다.`);
+          }
           setSelectedIds([]);
-          await Promise.all([loadFolder(folder, false), onRefreshDashboardCounts()]);
+          await Promise.all([
+            loadFolder(folder, false),
+            onRefreshDashboardCounts(),
+            refreshFanartStats(),
+          ]);
         } catch (err) {
           onToast('error', `영구 삭제 실패: ${formatSafeErrorMessage(err)}`);
         }
@@ -195,14 +415,64 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
     });
   };
 
+  const handleDownloadAttachment = async (att: LetterAttachment) => {
+    try {
+      const blob = await fetchFanartImageBlob(att.key, {download: true, filename: att.name});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = att.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      onToast('error', `원본 다운로드 실패: ${formatSafeErrorMessage(err)}`);
+    }
+  };
+
+  const handleDeleteSingleAttachment = (letterId: string, att: LetterAttachment) => {
+    onRequestConfirm({
+      title: '첨부 팬아트 이미지 삭제',
+      description: `"${att.name}" 이미지를 R2에서 영구 삭제합니다. 쪽지 본문은 그대로 유지됩니다.`,
+      confirmLabel: '이미지 삭제',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          await deleteSingleFanartAttachment(letterId, att.key);
+          if (lightbox?.attachment.key === att.key) {
+            setLightbox(null);
+          }
+          onToast('success', `첨부 이미지 "${att.name}"을(를) 삭제했습니다.`);
+          await Promise.all([loadFolder(folder, false), refreshFanartStats()]);
+        } catch (err) {
+          onToast('error', `이미지 삭제 실패: ${formatSafeErrorMessage(err)}`);
+        }
+      },
+    });
+  };
+
+  const handleReconcileStats = async () => {
+    setReconcilingStats(true);
+    try {
+      await reconcileFanartUsage();
+      await refreshFanartStats();
+      onToast('success', 'R2 팬아트 저장 용량을 재계산하고 동기화했습니다.');
+    } catch (err) {
+      onToast('error', `용량 재계산 실패: ${formatSafeErrorMessage(err)}`);
+    } finally {
+      setReconcilingStats(false);
+    }
+  };
+
   const handleSavePolicySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingPolicy(true);
     try {
       await onSaveLetterPolicy(policyDraft, lettersEnabledDraft);
-      await refreshApiStatus();
+      await Promise.all([refreshApiStatus(), refreshFanartStats()]);
       onDirtyChange(false);
-      onToast('success', '익명 쪽지 수신 및 스팸 방지 설정이 저장되었습니다.');
+      onToast('success', '익명 쪽지 수신·이미지 첨부 및 스팸 방지 설정이 저장되었습니다.');
     } catch (err) {
       onToast('error', `설정 저장 실패: ${formatSafeErrorMessage(err)}`);
     } finally {
@@ -227,6 +497,18 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
     }
   };
 
+  const fanartUsedPct =
+    fanartStats && fanartStats.quotaBytes > 0
+      ? Math.min(100, Math.round((fanartStats.totalBytes / fanartStats.quotaBytes) * 100))
+      : 0;
+  const accountTotalBytes = fanartStats
+    ? fanartStats.totalBytes + (fanartStats.uploadsBytes ?? 0)
+    : 0;
+  const accountUsedPct =
+    fanartStats && fanartStats.accountBudgetBytes > 0
+      ? Math.min(100, Math.round((accountTotalBytes / fanartStats.accountBudgetBytes) * 100))
+      : 0;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DCC3A3] pb-4 dark:border-[#4A3226]">
@@ -235,7 +517,7 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
             ANONYMOUS INBOX · LETTER BOX
           </p>
           <h2 className="mt-1 text-xl font-bold text-[#302019] dark:text-[#F8EEDD]">
-            익명 쪽지 수신함 및 스팸 정책
+            익명 쪽지 수신함 및 팬아트 보관함
           </h2>
         </div>
 
@@ -250,12 +532,15 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
             }`}
           >
             <Shield className="h-3.5 w-3.5" />
-            <span>수신 ON/OFF · 스팸 제한 설정</span>
+            <span>수신 · 첨부 ON/OFF · 제한 설정</span>
           </button>
 
           <button
             type="button"
-            onClick={() => loadFolder(folder, false)}
+            onClick={() => {
+              void loadFolder(folder, false);
+              void refreshFanartStats();
+            }}
             className="inline-flex items-center gap-1.5 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs font-medium text-[#302019] hover:border-[#713D16] dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3]"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -264,14 +549,86 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
         </div>
       </div>
 
-      <div className="rounded-sm border border-[#AC7D55] bg-[#F3E6D0] px-4 py-3 text-xs text-[#302019] dark:border-[#6A4835] dark:bg-[#1B110C] dark:text-[#DCC3A3]">
-        {!apiStatus.checked
-          ? 'Cloudflare Pages 서버 API(/api/letters) 연결 상태를 확인하는 중입니다...'
-          : !apiStatus.configured
-            ? 'Cloudflare Pages Secrets(FIREBASE_SERVICE_ACCOUNT_JSON, RATE_LIMIT_PEPPER) 및 서비스 계정 IAM 설정이 완료되기 전까지 방문자 공개 전송은 안전하게 비활성화됩니다.'
-            : apiStatus.acceptingLetters && lettersEnabled && letterPolicy.acceptingLetters
-              ? 'Cloudflare Pages 서버 API(/api/letters) 및 Turnstile 검증이 정상 연결되어 익명 쪽지를 공개 수신 중입니다.'
-              : 'Cloudflare Pages 서버 API(/api/letters) 보안 키 연결 확인됨 · 현재 공개 수신은 비활성화(OFF) 상태입니다. 보안 검증 확인 후 아래 설정에서 공개 수신을 켤 수 있습니다.'}
+      {/* API Status & R2 Storage Usage Monitoring */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+        <div className="rounded-sm border border-[#AC7D55] bg-[#F3E6D0] px-4 py-3 text-xs leading-relaxed text-[#302019] lg:col-span-6 dark:border-[#6A4835] dark:bg-[#1B110C] dark:text-[#DCC3A3]">
+          {!apiStatus.checked
+            ? 'Cloudflare Pages 서버 API(/api/letters) 연결 상태를 확인하는 중입니다...'
+            : !apiStatus.configured
+              ? 'Cloudflare Pages Secrets 설정이 완료되기 전까지 방문자 공개 전송은 안전하게 비활성화됩니다.'
+              : apiStatus.acceptingLetters && lettersEnabled && letterPolicy.acceptingLetters
+                ? `공개 수신 중 · 팬아트 첨부 ${
+                    !apiStatus.fanartConfigured
+                      ? '비활성 (FANART 버킷 미연결)'
+                      : letterPolicy.allowAttachments === false
+                        ? 'OFF (관리자 비활성화)'
+                        : apiStatus.allowAttachments
+                          ? 'ON (unmind-fanart 비공개 버킷 연결됨)'
+                          : '일시 중지 (저장 한도 도달)'
+                  }`
+                : '보안 키 연결 확인됨 · 현재 공개 수신은 비활성화(OFF) 상태입니다.'}
+        </div>
+
+        <div className="rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-4 py-3 text-xs lg:col-span-6 dark:border-[#4A3226] dark:bg-[#241711]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#713D16] dark:text-[#F5DFA4]">
+              <HardDrive className="h-3.5 w-3.5" />
+              <span>R2 팬아트 저장 용량</span>
+            </span>
+            <button
+              type="button"
+              disabled={reconcilingStats || loadingStats || !fanartStats?.configured}
+              onClick={handleReconcileStats}
+              className="rounded-xs border border-[#DCC3A3] bg-[#F8EEDD] px-2 py-0.5 text-[10px] font-semibold hover:border-[#713D16] disabled:opacity-45 dark:border-[#4A3226] dark:bg-[#1B110C]"
+            >
+              {reconcilingStats ? '재계산 중...' : '용량 재계산'}
+            </button>
+          </div>
+
+          {!fanartStats ? (
+            <p className="mt-1.5 text-[11px] opacity-70">
+              {loadingStats ? '용량 정보를 불러오는 중...' : '저장소 상태 정보를 확인할 수 없습니다.'}
+            </p>
+          ) : !fanartStats.configured ? (
+            <p className="mt-1.5 text-[11px] text-[#8C2B22] dark:text-[#F4ACA4]">
+              Cloudflare Pages에 `FANART` → `unmind-fanart` R2 바인딩이 아직 설정되지 않았습니다.
+            </p>
+          ) : (
+            <div className="mt-2 space-y-2 text-[11px]">
+              <div>
+                <div className="flex items-center justify-between font-mono-tabular">
+                  <span>
+                    팬아트 {fanartStats.totalFiles}개 · {formatStorageBytes(fanartStats.totalBytes)}
+                  </span>
+                  <span className="opacity-80">
+                    한도 {formatStorageBytes(fanartStats.quotaBytes)} ({fanartUsedPct}%)
+                  </span>
+                </div>
+                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-xs bg-[#DCC3A3] dark:bg-[#3A251B]">
+                  <div
+                    className={`h-full transition-all ${
+                      fanartUsedPct >= 95
+                        ? 'bg-[#8C2B22]'
+                        : fanartUsedPct >= 80
+                          ? 'bg-[#B47A1F]'
+                          : 'bg-[#566B50]'
+                    }`}
+                    style={{width: `${fanartUsedPct}%`}}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] opacity-80">
+                <span>
+                  {fanartStats.uploadsBound
+                    ? `계정 합산(fanart + uploads): ${formatStorageBytes(accountTotalBytes)} / 8 GB (${accountUsedPct}%)`
+                    : '전체 기준: 8 GB (unmind-uploads 미바인딩 시 팬아트 한도 기준 관리)'}
+                </span>
+                {fanartStats.truncated && <span>일부 집계됨</span>}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Policy Panel */}
@@ -283,10 +640,10 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DCC3A3] pb-3 dark:border-[#4A3226]">
             <div>
               <h3 className="text-sm font-bold text-[#302019] dark:text-[#F8EEDD]">
-                익명 쪽지 수신 및 자동 스팸 방어 정책
+                익명 쪽지 수신 · 팬아트 첨부 및 스팸 방어 정책
               </h3>
               <p className="mt-0.5 text-xs text-[#302019]/75 dark:text-[#DCC3A3]/75">
-                Cloudflare Pages 서버 API(/api/letters)가 아래 수신 여부·한도·금지 안내 문구 정책을 트랜잭션으로 실시간 적용합니다.
+                Cloudflare Pages 서버 API(/api/letters)가 아래 설정과 저장 용량 한도를 실시간으로 검증합니다.
               </p>
             </div>
             <button
@@ -314,6 +671,36 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
               />
               <span>익명 쪽지 공개 수신 활성화</span>
             </label>
+
+            <label className="flex items-center gap-2 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3 text-xs font-semibold text-[#302019] dark:border-[#4A3226] dark:bg-[#241711] dark:text-[#F8EEDD]">
+              <input
+                type="checkbox"
+                checked={policyDraft.allowAttachments !== false}
+                onChange={(e) => {
+                  setPolicyDraft({...policyDraft, allowAttachments: e.target.checked});
+                  onDirtyChange(true);
+                }}
+                className="accent-[#713D16]"
+              />
+              <span>팬아트 이미지 첨부 허용 (ON/OFF)</span>
+            </label>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#302019] dark:text-[#DCC3A3]">
+                팬아트 저장 한도 (MB, 계정 기준 8GB)
+              </label>
+              <input
+                type="number"
+                min={50}
+                max={8192}
+                value={policyDraft.fanartQuotaMb ?? 2048}
+                onChange={(e) => {
+                  setPolicyDraft({...policyDraft, fanartQuotaMb: Number(e.target.value)});
+                  onDirtyChange(true);
+                }}
+                className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 font-mono-tabular text-xs dark:border-[#4A3226] dark:bg-[#241711]"
+              />
+            </div>
 
             <div>
               <label className="block text-xs font-semibold text-[#302019] dark:text-[#DCC3A3]">
@@ -406,7 +793,7 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
               disabled={savingPolicy}
               className="rounded-sm bg-[#713D16] px-4 py-2 text-xs font-semibold text-[#F8EEDD] hover:bg-[#5B3010] disabled:opacity-50 dark:bg-[#AC7D55] dark:text-[#1A100C]"
             >
-              {savingPolicy ? '저장 중...' : '스팸 정책 저장'}
+              {savingPolicy ? '저장 중...' : '정책 저장'}
             </button>
           </div>
         </form>
@@ -439,7 +826,7 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="별칭·내용 검색"
+              placeholder="별칭·내용·파일명 검색"
               className="w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] py-2 pl-8 pr-3 text-xs dark:border-[#4A3226] dark:bg-[#1B110C]"
             />
           </div>
@@ -530,12 +917,16 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
           </div>
         ) : filteredItems.length === 0 ? (
           <div className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-8 text-center text-xs text-[#713D16] dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3]">
-            현재 폴더에 표시할 익명 쪽지가 없습니다.
+            {folder === 'fanart'
+              ? '팬아트 이미지가 첨부된 쪽지가 아직 없습니다.'
+              : '현재 폴더에 표시할 익명 쪽지가 없습니다.'}
           </div>
         ) : (
           filteredItems.map((letter) => {
             const isSelected = selectedIds.includes(letter.id);
             const isUnread = letter.status === 'unread';
+            const attachments = letter.attachments ?? [];
+
             return (
               <article
                 key={letter.id}
@@ -546,12 +937,12 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
                 }`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex items-start gap-2.5">
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
                     <button
                       type="button"
                       onClick={() => toggleSelectOne(letter.id)}
                       aria-label="선택"
-                      className="mt-0.5 text-[#713D16] dark:text-[#AC7D55]"
+                      className="mt-0.5 shrink-0 text-[#713D16] dark:text-[#AC7D55]"
                     >
                       {isSelected ? (
                         <CheckSquare className="h-4 w-4" />
@@ -559,11 +950,17 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
                         <Square className="h-4 w-4" />
                       )}
                     </button>
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         {isUnread && (
                           <span className="rounded-xs bg-[#713D16] px-1.5 py-0.5 font-pixel text-[10px] font-bold text-[#F8EEDD] dark:bg-[#AC7D55] dark:text-[#1A100C]">
                             NEW
+                          </span>
+                        )}
+                        {attachments.length > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-xs bg-[#566B50] px-1.5 py-0.5 font-pixel text-[10px] font-bold text-[#F8EEDD]">
+                            <ImageIcon className="h-2.5 w-2.5" />
+                            <span>팬아트 {attachments.length}</span>
                           </span>
                         )}
                         <span className="font-bold text-[#302019] dark:text-[#F8EEDD]">
@@ -576,9 +973,30 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
                           {formatKoreanDateTime(letter.createdAtMs)}
                         </span>
                       </div>
-                      <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[#302019] dark:text-[#F8EEDD]">
-                        {letter.message}
-                      </p>
+
+                      <div className="mt-2 text-sm text-[#302019] dark:text-[#F8EEDD]">
+                        <SafeMarkdown content={letter.message} allowImages deferExternalImages />
+                      </div>
+
+                      {attachments.length > 0 && (
+                        <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                          {attachments.map((att) => (
+                            <FanartAttachmentThumb
+                              key={att.key}
+                              attachment={att}
+                              onOpen={(target, url) =>
+                                setLightbox({
+                                  letterId: letter.id,
+                                  attachment: target,
+                                  objectUrl: url,
+                                })
+                              }
+                              onDownload={handleDownloadAttachment}
+                              onDelete={(target) => handleDeleteSingleAttachment(letter.id, target)}
+                            />
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -673,6 +1091,66 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
           </div>
         )}
       </div>
+
+      {/* Private Fanart Lightbox Modal */}
+      {lightbox && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="팬아트 이미지 확대 보기"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4"
+          onClick={() => setLightbox(null)}
+        >
+          <div
+            className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-sm border-2 border-[#AC7D55] bg-[#1B110C] text-[#F8EEDD] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#4A3226] px-4 py-2.5 text-xs">
+              <div className="min-w-0">
+                <p className="truncate font-bold">{lightbox.attachment.name}</p>
+                <p className="font-mono-tabular text-[11px] text-[#DCC3A3]/75">
+                  {lightbox.attachment.mimeType} · {formatStorageBytes(lightbox.attachment.size)}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadAttachment(lightbox.attachment)}
+                  className="inline-flex items-center gap-1 rounded-xs border border-[#AC7D55] bg-[#241711] px-2.5 py-1.5 font-semibold text-[#F5DFA4] hover:bg-[#713D16]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>원본 다운로드</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleDeleteSingleAttachment(lightbox.letterId, lightbox.attachment)
+                  }
+                  className="inline-flex items-center gap-1 rounded-xs bg-[#8C2B22] px-2.5 py-1.5 font-semibold text-[#F8EEDD] hover:bg-[#721F18]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>삭제</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightbox(null)}
+                  aria-label="닫기"
+                  className="rounded-xs border border-[#4A3226] p-1.5 text-[#DCC3A3] hover:text-[#F8EEDD]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[#120B08] p-3">
+              <img
+                src={lightbox.objectUrl}
+                alt={lightbox.attachment.name}
+                className="max-h-[78vh] w-auto max-w-full object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
