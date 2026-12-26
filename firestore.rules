@@ -574,5 +574,64 @@ service cloud.firestore {
         request.resource.data.createdAt == resource.data.createdAt;
       allow delete: if isAdmin() && isValidId(guestId);
     }
+
+    // SCRAPBOOK categories (public visitors may only read isVisible == true)
+    match /scrapbook_categories/{catId} {
+      function isValidScrapbookCategory(data) {
+        return data.keys().hasAll(['id', 'label', 'sortOrder', 'isVisible', 'createdAt', 'updatedAt']) &&
+          data.keys().hasOnly(['id', 'label', 'description', 'sortOrder', 'isVisible', 'createdAt', 'updatedAt']) &&
+          data.id is string && data.id == catId && data.id.size() <= 64 &&
+          data.label is string && data.label.size() >= 1 && data.label.size() <= 48 &&
+          (!('description' in data) || (data.description is string && data.description.size() <= 160)) &&
+          data.sortOrder is number &&
+          data.isVisible is bool &&
+          data.updatedAt == request.time;
+      }
+
+      allow get: if isValidId(catId) && (resource.data.isVisible == true || isAdmin());
+      allow list: if resource.data.isVisible == true || isAdmin();
+      allow create: if isAdmin() && isValidId(catId) && isValidScrapbookCategory(request.resource.data) &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() && isValidId(catId) && isValidScrapbookCategory(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin() && isValidId(catId);
+    }
+
+    // SCRAPBOOK posts (strictly published-only for visitors; drafts & private blocked externally)
+    match /scrapbook_posts/{postId} {
+      function isValidScrapbookPost(data) {
+        return data.keys().hasAll([
+            'id', 'title', 'categoryId', 'content', 'status', 'isPinned',
+            'publishedAt', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'title', 'categoryId', 'content', 'thumbnailUrl', 'credit',
+            'status', 'isPinned', 'sortOrder', 'consentConfirmed', 'sourceKind',
+            'publishedAt', 'editedAt', 'createdAt', 'updatedAt'
+          ]) &&
+          data.id is string && data.id == postId && data.id.size() <= 128 &&
+          data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+          data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 64 &&
+          data.content is string && data.content.size() <= 50000 &&
+          (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 1024 && (data.thumbnailUrl == '' || data.thumbnailUrl.matches('^https?://.*') || data.thumbnailUrl.matches('^/[^/].*')))) &&
+          (!('credit' in data) || (data.credit is string && data.credit.size() <= 120)) &&
+          data.status in ['draft', 'published', 'private'] &&
+          data.isPinned is bool &&
+          (!('sortOrder' in data) || data.sortOrder is number) &&
+          (!('consentConfirmed' in data) || data.consentConfirmed is bool) &&
+          (!('sourceKind' in data) || data.sourceKind in ['original', 'fanart-import']) &&
+          data.publishedAt is string && data.publishedAt.size() <= 32 &&
+          (!('editedAt' in data) || (data.editedAt is string && data.editedAt.size() <= 32)) &&
+          data.updatedAt == request.time;
+      }
+
+      allow get: if isValidId(postId) && (resource.data.status == 'published' || isAdmin());
+      allow list: if resource.data.status == 'published' || isAdmin();
+      allow create: if isAdmin() && isValidId(postId) && isValidScrapbookPost(request.resource.data) &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() && isValidId(postId) && isValidScrapbookPost(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin() && isValidId(postId);
+    }
   }
 }

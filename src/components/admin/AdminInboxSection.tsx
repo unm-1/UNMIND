@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
   Archive,
+  BookOpen,
   Check,
   CheckSquare,
   Download,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import type {DocumentData, QueryDocumentSnapshot} from 'firebase/firestore';
 import {
+  copyFanartToPublicStorage,
   deleteLettersAndFanart,
   deleteSingleFanartAttachment,
   fetchFanartImageBlob,
@@ -35,6 +37,7 @@ import type {
   LetterAttachment,
   LetterPolicyConfig,
   LetterStatus,
+  ScrapbookImportDraft,
 } from '../../types/cafe';
 import {
   formatKoreanDateTime,
@@ -49,6 +52,7 @@ interface AdminInboxSectionProps {
   letterPolicy: LetterPolicyConfig;
   lettersEnabled: boolean;
   onSaveLetterPolicy: (nextPolicy: LetterPolicyConfig, lettersEnabled: boolean) => Promise<void>;
+  onImportFanartToScrapbook?: (draft: ScrapbookImportDraft) => void;
   onRefreshDashboardCounts: () => Promise<void>;
   onToast: (kind: ToastKind, text: string) => void;
   onRequestConfirm: (dialog: ConfirmDialogState) => void;
@@ -69,6 +73,7 @@ interface FanartThumbProps {
   onOpen: (att: LetterAttachment, objectUrl: string) => void;
   onDownload: (att: LetterAttachment) => void;
   onDelete: (att: LetterAttachment) => void;
+  onSendToScrapbook?: (att: LetterAttachment) => void;
 }
 
 const FanartAttachmentThumb: React.FC<FanartThumbProps> = ({
@@ -76,6 +81,7 @@ const FanartAttachmentThumb: React.FC<FanartThumbProps> = ({
   onOpen,
   onDownload,
   onDelete,
+  onSendToScrapbook,
 }) => {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -144,6 +150,17 @@ const FanartAttachmentThumb: React.FC<FanartThumbProps> = ({
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
+          {onSendToScrapbook && (
+            <button
+              type="button"
+              onClick={() => onSendToScrapbook(attachment)}
+              title="SCRAPBOOK 게시글로 가져오기 (공개 동의 확인 후 복사)"
+              aria-label={`${attachment.name} SCRAPBOOK으로 가져오기`}
+              className="rounded-xs border border-[#566B50]/60 bg-[#566B50]/10 p-1 text-[#3F5739] hover:bg-[#566B50] hover:text-[#F8EEDD] dark:text-[#96B78B]"
+            >
+              <BookOpen className="h-3 w-3" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onDownload(attachment)}
@@ -172,6 +189,7 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
   letterPolicy,
   lettersEnabled,
   onSaveLetterPolicy,
+  onImportFanartToScrapbook,
   onRefreshDashboardCounts,
   onToast,
   onRequestConfirm,
@@ -202,6 +220,12 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
     letterId: string;
     attachment: LetterAttachment;
     objectUrl: string;
+  } | null>(null);
+  const [scrapbookModal, setScrapbookModal] = useState<{
+    attachment: LetterAttachment;
+    consentChecked: boolean;
+    setAsThumbnail: boolean;
+    copying: boolean;
   } | null>(null);
 
   const [apiStatus, setApiStatus] = useState<{
@@ -993,6 +1017,17 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
                               }
                               onDownload={handleDownloadAttachment}
                               onDelete={(target) => handleDeleteSingleAttachment(letter.id, target)}
+                              onSendToScrapbook={
+                                onImportFanartToScrapbook
+                                  ? (target) =>
+                                      setScrapbookModal({
+                                        attachment: target,
+                                        consentChecked: false,
+                                        setAsThumbnail: true,
+                                        copying: false,
+                                      })
+                                  : undefined
+                              }
                             />
                           ))}
                         </div>
@@ -1113,6 +1148,23 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
+                {onImportFanartToScrapbook && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setScrapbookModal({
+                        attachment: lightbox.attachment,
+                        consentChecked: false,
+                        setAsThumbnail: true,
+                        copying: false,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-xs border border-[#566B50] bg-[#566B50] px-2.5 py-1.5 font-semibold text-[#F8EEDD] hover:bg-[#465940]"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" />
+                    <span>SCRAPBOOK으로</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void handleDownloadAttachment(lightbox.attachment)}
@@ -1147,6 +1199,125 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
                 alt={lightbox.attachment.name}
                 className="max-h-[78vh] w-auto max-w-full object-contain"
               />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SCRAPBOOK Public Copy & Consent Confirmation Modal */}
+      {scrapbookModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="SCRAPBOOK 팬아트 가져오기 확인"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-[#1A100C]/80 p-4"
+          onClick={() => !scrapbookModal.copying && setScrapbookModal(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-sm border-2 border-[#713D16] bg-[#FBF5EA] p-5 text-[#302019] shadow-2xl dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F8EEDD]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-[#DCC3A3] pb-3 dark:border-[#4A3226]">
+              <div>
+                <p className="font-pixel text-[11px] font-bold text-[#713D16] dark:text-[#AC7D55]">
+                  SCRAPBOOK IMPORT
+                </p>
+                <h3 className="text-base font-bold">팬아트 이미지 가져오기</h3>
+              </div>
+              <button
+                type="button"
+                disabled={scrapbookModal.copying}
+                onClick={() => setScrapbookModal(null)}
+                className="rounded-xs p-1 opacity-70 hover:opacity-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3 text-xs leading-relaxed">
+              <p className="rounded-xs border border-[#DCC3A3] bg-[#F3E6D0] px-3 py-2 font-medium dark:border-[#4A3226] dark:bg-[#1B110C]">
+                선택 파일: <strong>{scrapbookModal.attachment.name}</strong> (
+                {formatStorageBytes(scrapbookModal.attachment.size)})
+              </p>
+              <ul className="list-disc space-y-1 pl-4 text-[#302019]/85 dark:text-[#DCC3A3]">
+                <li>익명 쪽지 원문, 닉네임, 주제 및 수신 정보는 복사되지 않습니다.</li>
+                <li>비공개 <code>unmind-fanart</code> 버킷 접근 설정은 변경되지 않습니다.</li>
+                <li>이 이미지만 공개 저장소(<code>unmind-uploads</code>)로 별도 복사되며, 원본 쪽지를 삭제해도 게시글 이미지는 유지됩니다.</li>
+                <li>임시저장 상태로 열리므로 제목·본문·작가명을 직접 작성한 뒤 공개할 수 있습니다.</li>
+              </ul>
+
+              <label className="flex cursor-pointer items-center gap-2 pt-1 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={scrapbookModal.setAsThumbnail}
+                  onChange={(e) =>
+                    setScrapbookModal((prev) =>
+                      prev ? {...prev, setAsThumbnail: e.target.checked} : prev
+                    )
+                  }
+                  className="h-4 w-4 accent-[#713D16]"
+                />
+                <span>대표 썸네일로도 함께 설정</span>
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-2 rounded-xs border border-[#566B50]/60 bg-[#566B50]/10 p-2.5 font-bold text-[#2F3F2B] dark:text-[#DCEBD7]">
+                <input
+                  type="checkbox"
+                  checked={scrapbookModal.consentChecked}
+                  onChange={(e) =>
+                    setScrapbookModal((prev) =>
+                      prev ? {...prev, consentChecked: e.target.checked} : prev
+                    )
+                  }
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-[#566B50]"
+                />
+                <span>[필수] 제작자로부터 공개 게시 동의를 받은 팬아트임을 확인했습니다.</span>
+              </label>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={scrapbookModal.copying}
+                onClick={() => setScrapbookModal(null)}
+                className="rounded-sm border border-[#DCC3A3] px-4 py-2 text-xs font-semibold dark:border-[#4A3226]"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                disabled={!scrapbookModal.consentChecked || scrapbookModal.copying}
+                onClick={async () => {
+                  const target = scrapbookModal;
+                  setScrapbookModal((prev) => (prev ? {...prev, copying: true} : prev));
+                  try {
+                    const copied = await copyFanartToPublicStorage(
+                      target.attachment.key,
+                      true,
+                      target.attachment.name
+                    );
+                    setScrapbookModal(null);
+                    setLightbox(null);
+                    onToast('success', '팬아트 이미지를 공개 저장소로 안전하게 복사했습니다.');
+                    onImportFanartToScrapbook?.({
+                      imageUrl: copied.url,
+                      imageAlt: copied.originalName || target.attachment.name,
+                      setAsThumbnail: target.setAsThumbnail,
+                      token: Date.now(),
+                    });
+                  } catch (err) {
+                    setScrapbookModal((prev) => (prev ? {...prev, copying: false} : prev));
+                    onToast(
+                      'error',
+                      formatSafeErrorMessage(err, '공개 저장소로 복사하지 못했습니다.')
+                    );
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-sm bg-[#566B50] px-4 py-2 text-xs font-bold text-[#F8EEDD] hover:bg-[#465940] disabled:opacity-45"
+              >
+                {scrapbookModal.copying && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{scrapbookModal.copying ? '복사 중...' : '복사 후 글 작성하기'}</span>
+              </button>
             </div>
           </div>
         </div>

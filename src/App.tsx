@@ -18,10 +18,12 @@ import {
   ReceiptPage,
   RoastingRoomPage,
 } from './components/pages/RoastingAndNotesPages';
+import {ScrapbookPage} from './components/pages/ScrapbookPage';
 import {StaffOnlyPage} from './components/pages/StaffOnlyPage';
 import {contentService} from './services/contentService';
 import {
   DEFAULT_ENVIRONMENT_CONFIG,
+  DEFAULT_SCRAPBOOK_CATEGORIES,
   DEFAULT_SITE_SETTINGS,
   firestoreService,
   type PublicCafeSnapshot,
@@ -120,6 +122,8 @@ export default function App() {
     receipts: initialLocalSnapshot.receipts,
     notices: initialLocalSnapshot.notices,
     radioTracks: [],
+    scrapbookCategories: DEFAULT_SCRAPBOOK_CATEGORIES,
+    scrapbookPosts: [],
     cachedAtMs: 0,
   }));
 
@@ -386,11 +390,24 @@ export default function App() {
     const set = new Set<PageId>();
     directory.forEach((item) => {
       if (item.visible !== false) {
+        if (item.id === 'scrapbook' && publicData.siteSettings.scrapbookEnabled === false) {
+          return;
+        }
         set.add(item.id);
       }
     });
     return set;
-  }, [directory]);
+  }, [directory, publicData.siteSettings.scrapbookEnabled]);
+
+  const effectiveDirectory = useMemo(
+    () =>
+      directory.map((item) =>
+        item.id === 'scrapbook' && publicData.siteSettings.scrapbookEnabled === false
+          ? {...item, visible: false}
+          : item
+      ),
+    [directory, publicData.siteSettings.scrapbookEnabled]
+  );
 
   const anyMenuTabVisible =
     visiblePageIds.has('menu') ||
@@ -592,7 +609,7 @@ export default function App() {
         brand={publicData.brand}
         logoAsset={publicData.assets.brandLogo}
         activeModalPage={modalPage}
-        directory={directory}
+        directory={effectiveDirectory}
         onSelectPage={(page) => handleOpenModal(page)}
         onOpenAdmin={navigateToAdmin}
       />
@@ -607,7 +624,7 @@ export default function App() {
         assets={publicData.assets}
         guests={publicData.siteSettings.cafeGuests ?? []}
         cafeDecor={publicData.cafeDecor ?? []}
-        navMenuItems={directory}
+        navMenuItems={effectiveDirectory}
         spatialLayout={publicData.siteSettings.spatialLayout}
         activeEventTag={publicData.siteSettings.activeEventTag}
         guestDragEnabled={publicData.siteSettings.guestDragEnabled !== false}
@@ -692,6 +709,14 @@ export default function App() {
             brand={publicData.brand}
             lettersEnabled={publicData.siteSettings.lettersEnabled}
             forbiddenNoticeOverride={publicData.siteSettings.letterForbiddenNotice}
+          />
+        )}
+
+        {modalPage === 'scrapbook' && (
+          <ScrapbookPage
+            posts={publicData.scrapbookPosts}
+            categories={publicData.scrapbookCategories}
+            scrapbookEnabled={publicData.siteSettings.scrapbookEnabled !== false}
           />
         )}
 

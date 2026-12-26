@@ -55,6 +55,9 @@ import type {
   RadioTrack,
   ReceiptEntry,
   RoastingProject,
+  ScrapbookCategoryItem,
+  ScrapbookPost,
+  ScrapbookStatus,
   SiteBrandConfig,
   SiteSettingsConfig,
   WorkExtendedMeta,
@@ -175,6 +178,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettingsConfig = {
   visitorPostingEnabled: false,
   lettersEnabled: false,
   radioEnabled: true,
+  scrapbookEnabled: true,
   letterForbiddenNotice: DEFAULT_LETTER_POLICY.forbiddenNotice,
   navMenuItems: normalizeNavMenuItems(NAV_DIRECTORY),
   faqs: PREVIEW_FAQS,
@@ -183,6 +187,13 @@ export const DEFAULT_SITE_SETTINGS: SiteSettingsConfig = {
   activeEventTag: '',
   spatialLayout: DEFAULT_SPATIAL_LAYOUT,
 };
+
+export const DEFAULT_SCRAPBOOK_CATEGORIES: ScrapbookCategoryItem[] = [
+  {id: 'fan_art', label: 'FAN ART', description: '팬아트 소개 및 기록', sortOrder: 1, isVisible: true},
+  {id: 'behind', label: 'BEHIND', description: '작업 비하인드와 제작 과정', sortOrder: 2, isVisible: true},
+  {id: 'diary', label: 'DIARY', description: '일상과 짧은 메모', sortOrder: 3, isVisible: true},
+  {id: 'etc', label: 'ETC', description: '자유로운 이야기', sortOrder: 4, isVisible: true},
+];
 
 export interface PublicCafeSnapshot {
   fromFirestore: boolean;
@@ -197,6 +208,8 @@ export interface PublicCafeSnapshot {
   receipts: ReceiptEntry[];
   notices: NoticeItem[];
   radioTracks: RadioTrack[];
+  scrapbookCategories: ScrapbookCategoryItem[];
+  scrapbookPosts: ScrapbookPost[];
   cachedAtMs: number;
 }
 
@@ -230,6 +243,14 @@ export function makeSafeDocId(prefix: string): string {
       ? crypto.randomUUID().replace(/[^a-zA-Z0-9]/g, '').slice(0, 12)
       : Math.random().toString(36).slice(2, 12);
   return `${prefix}-${Date.now().toString(36)}-${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+function sanitizeDocId(raw: string | undefined, fallbackPrefix: string): string {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 80);
+  return cleaned || makeSafeDocId(fallbackPrefix);
 }
 
 function serializeLyrics(lyrics: RadioLyricLine[]): Array<{t: number; o: string; k: string}> {
@@ -1054,6 +1075,8 @@ export const firestoreService = {
       receipts: PREVIEW_RECEIPTS.map((r, i) => ({...r, isPublic: true, sortOrder: i + 1})),
       notices: PREVIEW_NOTICES.map((n, i) => ({...n, isPublic: true, sortOrder: i + 1})),
       radioTracks: fallbackOst.map((t, i) => ({...t, isPublic: true, sortOrder: i + 1})),
+      scrapbookCategories: DEFAULT_SCRAPBOOK_CATEGORIES,
+      scrapbookPosts: [],
       cachedAtMs: now,
     };
 
@@ -1071,6 +1094,8 @@ export const firestoreService = {
         radioSnap,
         decorResult,
         guestsResult,
+        scrapbookCatsResult,
+        scrapbookPostsResult,
       ] = await Promise.all([
         getDoc(doc(db, 'public_config', 'brand')),
         getDoc(doc(db, 'public_config', 'environment')),
@@ -1084,6 +1109,8 @@ export const firestoreService = {
         getDocs(query(collection(db, 'radio_tracks'), where('isPublic', '==', true), limit(50))),
         safeListDocs(query(collection(db, 'cafe_decor'), where('isVisible', '==', true), limit(150))),
         safeListDocs(query(collection(db, 'cafe_guests'), where('isVisible', '==', true), limit(100))),
+        safeListDocs(query(collection(db, 'scrapbook_categories'), where('isVisible', '==', true), limit(40))),
+        safeListDocs(query(collection(db, 'scrapbook_posts'), where('status', '==', 'published'), limit(120))),
       ]);
 
       const hasSeededBrand = brandSnap.exists();
@@ -1213,6 +1240,23 @@ export const firestoreService = {
         .filter((t) => t.isPublic !== false)
         .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
 
+      const scrapbookCategories =
+        !scrapbookCatsResult.permissionDenied && scrapbookCatsResult.docs.length > 0
+          ? scrapbookCatsResult.docs
+              .map((d) => mapScrapbookCategoryFromDoc(d.data()))
+              .filter((c) => c.isVisible !== false)
+              .sort((a, b) => a.sortOrder - b.sortOrder)
+          : DEFAULT_SCRAPBOOK_CATEGORIES;
+
+      const scrapbookPosts = !scrapbookPostsResult.permissionDenied
+        ? sortScrapbookPosts(
+            scrapbookPostsResult.docs
+              .map((d) => mapScrapbookPostFromDoc(d.data()))
+              .filter((p) => p.status === 'published'),
+            'latest'
+          )
+        : [];
+
       const resolved: PublicCafeSnapshot = {
         fromFirestore: true,
         brand,
@@ -1230,6 +1274,8 @@ export const firestoreService = {
           : radioTracks.length > 0
             ? radioTracks
             : fallbackSnapshot.radioTracks,
+        scrapbookCategories,
+        scrapbookPosts,
         cachedAtMs: now,
       };
 
@@ -1498,10 +1544,13 @@ export const firestoreService = {
     radioTracks: RadioTrack[];
     pixelCollection: PixelCollectionItem[];
     cafeDecor: CafeDecorPlacement[];
+    scrapbookCategories: ScrapbookCategoryItem[];
+    scrapbookPosts: ScrapbookPost[];
     rulesStatus: {
       pixelCollectionReady: boolean;
       cafeDecorReady: boolean;
       cafeGuestsReady: boolean;
+      scrapbookReady: boolean;
     };
     legacySecuritySync: LegacySecuritySyncStatus;
     auditLogs: AuditLogEntry[];
@@ -1527,6 +1576,8 @@ export const firestoreService = {
         pixelCollectionResult,
         cafeDecorResult,
         cafeGuestsResult,
+        scrapbookCatsResult,
+        scrapbookPostsResult,
         auditSnap,
         unreadCountSnap,
         recentLettersSnap,
@@ -1547,6 +1598,8 @@ export const firestoreService = {
         safeListDocs(query(collection(db, 'pixel_collection'), limit(300))),
         safeListDocs(query(collection(db, 'cafe_decor'), limit(200))),
         safeListDocs(query(collection(db, 'cafe_guests'), limit(100))),
+        safeListDocs(query(collection(db, 'scrapbook_categories'), limit(50))),
+        safeListDocs(query(collection(db, 'scrapbook_posts'), limit(200))),
         getDocs(query(collection(db, 'audit_logs'), orderBy('createdAt', 'desc'), limit(12))),
         getCountFromServer(query(collection(db, 'letters'), where('status', '==', 'unread'))),
         getDocs(query(collection(db, 'letters'), orderBy('createdAt', 'desc'), limit(8))),
@@ -1686,10 +1739,23 @@ export const firestoreService = {
         radioTracks: radioSnap.docs.map((d) => mapRadioTrackFromDoc(d.data())),
         pixelCollection,
         cafeDecor,
+        scrapbookCategories:
+          !scrapbookCatsResult.permissionDenied && scrapbookCatsResult.docs.length > 0
+            ? scrapbookCatsResult.docs
+                .map((d) => mapScrapbookCategoryFromDoc(d.data()))
+                .sort((a, b) => a.sortOrder - b.sortOrder)
+            : DEFAULT_SCRAPBOOK_CATEGORIES,
+        scrapbookPosts: !scrapbookPostsResult.permissionDenied
+          ? sortScrapbookPosts(
+              scrapbookPostsResult.docs.map((d) => mapScrapbookPostFromDoc(d.data())),
+              'latest'
+            )
+          : [],
         rulesStatus: {
           pixelCollectionReady: !pixelCollectionResult.permissionDenied,
           cafeDecorReady: !cafeDecorResult.permissionDenied,
           cafeGuestsReady: !cafeGuestsResult.permissionDenied,
+          scrapbookReady: !scrapbookPostsResult.permissionDenied && !scrapbookCatsResult.permissionDenied,
         },
         legacySecuritySync,
         auditLogs: auditSnap.docs.map((d) => {
@@ -4049,4 +4115,198 @@ export const firestoreService = {
       handleFirestoreError(error, OperationType.WRITE, 'letters_restore');
     }
   },
+
+  async saveScrapbookCategory(category: ScrapbookCategoryItem, isNew: boolean): Promise<void> {
+    const id = sanitizeDocId(category.id, 'cat');
+    const path = `scrapbook_categories/${id}`;
+    try {
+      const ref = doc(db, 'scrapbook_categories', id);
+      const payload: Record<string, unknown> = {
+        id,
+        label: sanitizeText(category.label || 'CATEGORY', 48),
+        description: sanitizeText(category.description || '', 160),
+        sortOrder: Number.isFinite(Number(category.sortOrder)) ? Number(category.sortOrder) : 0,
+        isVisible: category.isVisible !== false,
+        updatedAt: serverTimestamp(),
+      };
+      if (isNew) {
+        payload.createdAt = serverTimestamp();
+        await setDoc(ref, payload);
+      } else {
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          await updateDoc(ref, payload);
+        } else {
+          payload.createdAt = serverTimestamp();
+          await setDoc(ref, payload);
+        }
+      }
+      invalidatePublicCache();
+      await this.appendAuditLog(
+        isNew ? 'CREATE_SCRAPBOOK_CAT' : 'UPDATE_SCRAPBOOK_CAT',
+        'scrapbook_categories',
+        String(payload.label)
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  },
+
+  async saveScrapbookCategoriesBatch(categories: ScrapbookCategoryItem[]): Promise<void> {
+    try {
+      const batch = writeBatch(db);
+      for (let i = 0; i < categories.length; i++) {
+        const cat = categories[i];
+        const id = sanitizeDocId(cat.id, `cat_${i + 1}`);
+        const ref = doc(db, 'scrapbook_categories', id);
+        const snap = await getDoc(ref);
+        const payload: Record<string, unknown> = {
+          id,
+          label: sanitizeText(cat.label || 'CATEGORY', 48),
+          description: sanitizeText(cat.description || '', 160),
+          sortOrder: i + 1,
+          isVisible: cat.isVisible !== false,
+          updatedAt: serverTimestamp(),
+        };
+        if (snap.exists()) {
+          batch.update(ref, payload);
+        } else {
+          payload.createdAt = serverTimestamp();
+          batch.set(ref, payload);
+        }
+      }
+      await batch.commit();
+      invalidatePublicCache();
+      await this.appendAuditLog(
+        'UPDATE_SCRAPBOOK_CATS',
+        'scrapbook_categories',
+        `${categories.length}개 카테고리 저장`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'scrapbook_categories');
+    }
+  },
+
+  async deleteScrapbookCategory(catId: string, label: string): Promise<void> {
+    const id = sanitizeDocId(catId, 'cat');
+    const path = `scrapbook_categories/${id}`;
+    try {
+      await deleteDoc(doc(db, 'scrapbook_categories', id));
+      invalidatePublicCache();
+      await this.appendAuditLog('DELETE_SCRAPBOOK_CAT', 'scrapbook_categories', label);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  },
+
+  async saveScrapbookPost(post: ScrapbookPost, isNew: boolean): Promise<string> {
+    const id = sanitizeDocId(post.id, 'scrap');
+    const path = `scrapbook_posts/${id}`;
+    try {
+      const ref = doc(db, 'scrapbook_posts', id);
+      const today = new Date().toISOString().slice(0, 10);
+      const safeThumb = sanitizeSafeUrl(post.thumbnailUrl);
+      const status: ScrapbookStatus =
+        post.status === 'published' || post.status === 'private' ? post.status : 'draft';
+      const payload: Record<string, unknown> = {
+        id,
+        title: sanitizeText(post.title || '제목 없음', 180),
+        categoryId: sanitizeDocId(post.categoryId || 'etc', 'etc').slice(0, 64),
+        content: String(post.content ?? '').slice(0, 50000),
+        thumbnailUrl: safeThumb.slice(0, 1024),
+        credit: sanitizeText(post.credit || '', 120),
+        status,
+        isPinned: Boolean(post.isPinned),
+        sortOrder: Number.isFinite(Number(post.sortOrder)) ? Number(post.sortOrder) : 0,
+        consentConfirmed: Boolean(post.consentConfirmed),
+        sourceKind: post.sourceKind === 'fanart-import' ? 'fanart-import' : 'original',
+        publishedAt: sanitizeText(post.publishedAt || today, 32) || today,
+        editedAt: isNew ? '' : today,
+        updatedAt: serverTimestamp(),
+      };
+      if (isNew) {
+        payload.createdAt = serverTimestamp();
+        await setDoc(ref, payload);
+      } else {
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          await updateDoc(ref, payload);
+        } else {
+          payload.createdAt = serverTimestamp();
+          await setDoc(ref, payload);
+        }
+      }
+      invalidatePublicCache();
+      await this.appendAuditLog(
+        isNew ? 'CREATE_SCRAPBOOK_POST' : 'UPDATE_SCRAPBOOK_POST',
+        'scrapbook_posts',
+        String(payload.title)
+      );
+      return id;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  },
+
+  async deleteScrapbookPost(postId: string, title: string): Promise<void> {
+    const id = sanitizeDocId(postId, 'scrap');
+    const path = `scrapbook_posts/${id}`;
+    try {
+      await deleteDoc(doc(db, 'scrapbook_posts', id));
+      invalidatePublicCache();
+      await this.appendAuditLog('DELETE_SCRAPBOOK_POST', 'scrapbook_posts', title);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  },
 };
+
+function mapScrapbookCategoryFromDoc(data: DocumentData): ScrapbookCategoryItem {
+  return {
+    id: String(data.id ?? ''),
+    label: String(data.label ?? 'ETC'),
+    description: typeof data.description === 'string' ? data.description : '',
+    sortOrder: Number.isFinite(Number(data.sortOrder)) ? Number(data.sortOrder) : 0,
+    isVisible: data.isVisible !== false,
+  };
+}
+
+function mapScrapbookPostFromDoc(data: DocumentData): ScrapbookPost {
+  const status: ScrapbookStatus =
+    data.status === 'published' || data.status === 'private' ? data.status : 'draft';
+  return {
+    id: String(data.id ?? ''),
+    title: String(data.title ?? ''),
+    categoryId: String(data.categoryId ?? 'etc'),
+    content: String(data.content ?? ''),
+    thumbnailUrl: typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : '',
+    credit: typeof data.credit === 'string' ? data.credit : '',
+    status,
+    isPinned: Boolean(data.isPinned),
+    sortOrder: Number.isFinite(Number(data.sortOrder)) ? Number(data.sortOrder) : 0,
+    consentConfirmed: Boolean(data.consentConfirmed),
+    sourceKind: data.sourceKind === 'fanart-import' ? 'fanart-import' : 'original',
+    publishedAt: String(data.publishedAt ?? ''),
+    editedAt: typeof data.editedAt === 'string' ? data.editedAt : '',
+    createdAtMs: toMillis(data.createdAt),
+    updatedAtMs: toMillis(data.updatedAt),
+  };
+}
+
+export function sortScrapbookPosts(
+  posts: ScrapbookPost[],
+  sortOrder: 'latest' | 'oldest' = 'latest'
+): ScrapbookPost[] {
+  return [...posts].sort((a, b) => {
+    const pinDiff = Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned));
+    if (pinDiff !== 0) return pinDiff;
+    const dateA = a.publishedAt || '';
+    const dateB = b.publishedAt || '';
+    if (dateA && dateB && dateA !== dateB) {
+      return sortOrder === 'oldest' ? dateA.localeCompare(dateB) : dateB.localeCompare(dateA);
+    }
+    const msA = a.createdAtMs ?? 0;
+    const msB = b.createdAtMs ?? 0;
+    return sortOrder === 'oldest' ? msA - msB : msB - msA;
+  });
+}

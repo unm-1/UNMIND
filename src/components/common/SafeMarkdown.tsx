@@ -1,5 +1,5 @@
-import React, {useState} from 'react';
-import {Image as ImageIcon} from 'lucide-react';
+import React, {useEffect, useState} from 'react';
+import {Image as ImageIcon, Maximize2, X} from 'lucide-react';
 import {sanitizeCatalogUrl} from '../../utils/workCatalog';
 import {SafeImage} from './SafeImage';
 
@@ -67,11 +67,31 @@ const DeferredExternalImage: React.FC<{
   src: string;
   alt: string;
   block?: boolean;
-}> = ({src, alt, block = false}) => {
+  onImageClick?: (src: string, alt: string) => void;
+}> = ({src, alt, block = false, onImageClick}) => {
   const [loaded, setLoaded] = useState(false);
 
   if (loaded) {
-    return (
+    return onImageClick ? (
+      <button
+        type="button"
+        onClick={() => onImageClick(src, alt || '첨부 이미지')}
+        className="group relative block w-full cursor-zoom-in overflow-hidden rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] text-left dark:border-[#4A3226] dark:bg-[#1B110C]"
+        title="클릭하여 원본 크기로 확대"
+      >
+        <SafeImage
+          src={src}
+          alt={alt || '첨부 이미지'}
+          fallbackTitle={alt || '이미지'}
+          loading="lazy"
+          className="block h-auto w-full"
+        />
+        <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 rounded-xs bg-[#1A100C]/70 px-1.5 py-1 text-[10px] font-semibold text-[#F8EEDD] opacity-0 transition-opacity group-hover:opacity-100">
+          <Maximize2 className="h-3 w-3" />
+          <span>확대</span>
+        </span>
+      </button>
+    ) : (
       <SafeImage
         src={src}
         alt={alt || '첨부 이미지'}
@@ -103,11 +123,62 @@ const DeferredExternalImage: React.FC<{
   );
 };
 
+function renderMarkdownImage(
+  safeSrc: string,
+  alt: string,
+  deferExternalImages: boolean,
+  onImageClick?: (src: string, alt: string) => void
+): React.ReactNode {
+  const shouldDefer = deferExternalImages && isExternalImageUrl(safeSrc);
+  if (shouldDefer) {
+    return (
+      <DeferredExternalImage
+        src={safeSrc}
+        alt={alt || '외부 이미지'}
+        block
+        onImageClick={onImageClick}
+      />
+    );
+  }
+  if (onImageClick) {
+    return (
+      <button
+        type="button"
+        onClick={() => onImageClick(safeSrc, alt || '첨부 이미지')}
+        className="group relative block w-full cursor-zoom-in overflow-hidden rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] text-left dark:border-[#4A3226] dark:bg-[#1B110C]"
+        title="클릭하여 원본 크기로 확대"
+      >
+        <SafeImage
+          src={safeSrc}
+          alt={alt || '첨부 이미지'}
+          fallbackTitle={alt || '이미지'}
+          loading="lazy"
+          className="block h-auto w-full"
+        />
+        <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 rounded-xs bg-[#1A100C]/70 px-1.5 py-1 text-[10px] font-semibold text-[#F8EEDD] opacity-0 transition-opacity group-hover:opacity-100">
+          <Maximize2 className="h-3 w-3" />
+          <span>확대</span>
+        </span>
+      </button>
+    );
+  }
+  return (
+    <SafeImage
+      src={safeSrc}
+      alt={alt || '첨부 이미지'}
+      fallbackTitle={alt || '이미지'}
+      loading="lazy"
+      className="block h-auto w-full rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] dark:border-[#4A3226] dark:bg-[#1B110C]"
+    />
+  );
+}
+
 function parseInlineMarkdown(
   text: string,
   keyPrefix: string,
   allowImages: boolean,
-  deferExternalImages: boolean
+  deferExternalImages: boolean,
+  onImageClick?: (src: string, alt: string) => void
 ): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   let cursor = 0;
@@ -139,20 +210,9 @@ function parseInlineMarkdown(
       const alt = imgMatch[1].trim();
       const safeSrc = allowImages ? isSafeMarkdownUrl(imgMatch[2]) : '';
       if (safeSrc) {
-        const shouldDefer = deferExternalImages && isExternalImageUrl(safeSrc);
         nodes.push(
           <span key={`${keyPrefix}-img-${tokenIdx++}`} className="my-2 block w-full">
-            {shouldDefer ? (
-              <DeferredExternalImage src={safeSrc} alt={alt || '외부 이미지'} block />
-            ) : (
-              <SafeImage
-                src={safeSrc}
-                alt={alt || '첨부 이미지'}
-                fallbackTitle={alt || '이미지'}
-                loading="lazy"
-                className="block h-auto w-full rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] dark:border-[#4A3226] dark:bg-[#1B110C]"
-              />
-            )}
+            {renderMarkdownImage(safeSrc, alt, deferExternalImages, onImageClick)}
             {alt && (
               <span className="mt-1 block text-xs text-[#713D16]/75 dark:text-[#DCC3A3]/75">
                 {alt}
@@ -181,7 +241,7 @@ function parseInlineMarkdown(
             rel={safeHref.startsWith('/') ? undefined : 'noopener noreferrer'}
             className="font-medium text-[#713D16] underline decoration-[#AC7D55] underline-offset-2 hover:text-[#5B3010] dark:text-[#F5DFA4] dark:hover:text-[#F8EEDD]"
           >
-            {parseInlineMarkdown(label, `${keyPrefix}-l${tokenIdx}`, allowImages, deferExternalImages)}
+            {parseInlineMarkdown(label, `${keyPrefix}-l${tokenIdx}`, allowImages, deferExternalImages, onImageClick)}
           </a>
         );
       } else {
@@ -196,7 +256,7 @@ function parseInlineMarkdown(
     if (boldItalicMatch) {
       nodes.push(
         <strong key={`${keyPrefix}-bi-${tokenIdx++}`} className="font-bold italic">
-          {parseInlineMarkdown(boldItalicMatch[1], `${keyPrefix}-bi${tokenIdx}`, allowImages, deferExternalImages)}
+          {parseInlineMarkdown(boldItalicMatch[1], `${keyPrefix}-bi${tokenIdx}`, allowImages, deferExternalImages, onImageClick)}
         </strong>
       );
       cursor += boldItalicMatch[0].length;
@@ -208,7 +268,7 @@ function parseInlineMarkdown(
     if (boldMatch) {
       nodes.push(
         <strong key={`${keyPrefix}-b-${tokenIdx++}`} className="font-bold">
-          {parseInlineMarkdown(boldMatch[1], `${keyPrefix}-b${tokenIdx}`, allowImages, deferExternalImages)}
+          {parseInlineMarkdown(boldMatch[1], `${keyPrefix}-b${tokenIdx}`, allowImages, deferExternalImages, onImageClick)}
         </strong>
       );
       cursor += boldMatch[0].length;
@@ -218,7 +278,7 @@ function parseInlineMarkdown(
     if (boldUnderMatch && (cursor === 0 || !/[A-Za-z0-9]/.test(text[cursor - 1]))) {
       nodes.push(
         <strong key={`${keyPrefix}-bu-${tokenIdx++}`} className="font-bold">
-          {parseInlineMarkdown(boldUnderMatch[1], `${keyPrefix}-bu${tokenIdx}`, allowImages, deferExternalImages)}
+          {parseInlineMarkdown(boldUnderMatch[1], `${keyPrefix}-bu${tokenIdx}`, allowImages, deferExternalImages, onImageClick)}
         </strong>
       );
       cursor += boldUnderMatch[0].length;
@@ -230,7 +290,7 @@ function parseInlineMarkdown(
     if (italicMatch) {
       nodes.push(
         <em key={`${keyPrefix}-i-${tokenIdx++}`} className="italic">
-          {parseInlineMarkdown(italicMatch[1], `${keyPrefix}-i${tokenIdx}`, allowImages, deferExternalImages)}
+          {parseInlineMarkdown(italicMatch[1], `${keyPrefix}-i${tokenIdx}`, allowImages, deferExternalImages, onImageClick)}
         </em>
       );
       cursor += italicMatch[0].length;
@@ -240,7 +300,7 @@ function parseInlineMarkdown(
     if (italicUnderMatch && (cursor === 0 || !/[A-Za-z0-9]/.test(text[cursor - 1]))) {
       nodes.push(
         <em key={`${keyPrefix}-iu-${tokenIdx++}`} className="italic">
-          {parseInlineMarkdown(italicUnderMatch[1], `${keyPrefix}-iu${tokenIdx}`, allowImages, deferExternalImages)}
+          {parseInlineMarkdown(italicUnderMatch[1], `${keyPrefix}-iu${tokenIdx}`, allowImages, deferExternalImages, onImageClick)}
         </em>
       );
       cursor += italicUnderMatch[0].length;
@@ -252,7 +312,7 @@ function parseInlineMarkdown(
     if (strikeMatch) {
       nodes.push(
         <del key={`${keyPrefix}-s-${tokenIdx++}`} className="opacity-75 line-through">
-          {parseInlineMarkdown(strikeMatch[1], `${keyPrefix}-s${tokenIdx}`, allowImages, deferExternalImages)}
+          {parseInlineMarkdown(strikeMatch[1], `${keyPrefix}-s${tokenIdx}`, allowImages, deferExternalImages, onImageClick)}
         </del>
       );
       cursor += strikeMatch[0].length;
@@ -276,14 +336,23 @@ function renderTextWithLineBreaks(
   lines: string[],
   keyPrefix: string,
   allowImages: boolean,
-  deferExternalImages: boolean
+  deferExternalImages: boolean,
+  onImageClick?: (src: string, alt: string) => void
 ): React.ReactNode[] {
   const out: React.ReactNode[] = [];
   lines.forEach((line, idx) => {
     if (idx > 0) {
       out.push(<br key={`${keyPrefix}-br-${idx}`} />);
     }
-    out.push(...parseInlineMarkdown(line, `${keyPrefix}-ln-${idx}`, allowImages, deferExternalImages));
+    out.push(
+      ...parseInlineMarkdown(
+        line,
+        `${keyPrefix}-ln-${idx}`,
+        allowImages,
+        deferExternalImages,
+        onImageClick
+      )
+    );
   });
   return out;
 }
@@ -293,6 +362,7 @@ interface SafeMarkdownProps {
   className?: string;
   allowImages?: boolean;
   deferExternalImages?: boolean;
+  enableImageZoom?: boolean;
 }
 
 /**
@@ -306,7 +376,25 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
   className = '',
   allowImages = true,
   deferExternalImages = false,
+  enableImageZoom = false,
 }) => {
+  const [zoomedImage, setZoomedImage] = useState<{src: string; alt: string} | null>(null);
+
+  useEffect(() => {
+    if (!zoomedImage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setZoomedImage(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [zoomedImage]);
+
+  const onImageClick = enableImageZoom
+    ? (src: string, alt: string) => setZoomedImage({src, alt})
+    : undefined;
+
   const normalized = String(content ?? '').replace(/\r\n?/g, '\n');
   if (!normalized.trim()) {
     return null;
@@ -376,7 +464,13 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
       const level = headingMatch[1].length;
       const headingText = headingMatch[2];
       const key = `md-h-${blockKey++}`;
-      const children = parseInlineMarkdown(headingText, key, allowImages, deferExternalImages);
+      const children = parseInlineMarkdown(
+        headingText,
+        key,
+        allowImages,
+        deferExternalImages,
+        onImageClick
+      );
 
       if (level === 1) {
         blocks.push(
@@ -425,20 +519,9 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
       const alt = standaloneImgMatch[1].trim();
       const safeSrc = allowImages ? isSafeMarkdownUrl(standaloneImgMatch[2]) : '';
       if (safeSrc) {
-        const shouldDefer = deferExternalImages && isExternalImageUrl(safeSrc);
         blocks.push(
           <figure key={`md-fig-${blockKey++}`} className="my-2 w-full">
-            {shouldDefer ? (
-              <DeferredExternalImage src={safeSrc} alt={alt || '외부 이미지'} block />
-            ) : (
-              <SafeImage
-                src={safeSrc}
-                alt={alt || '첨부 이미지'}
-                fallbackTitle={alt || '이미지'}
-                loading="lazy"
-                className="block h-auto w-full rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] dark:border-[#4A3226] dark:bg-[#1B110C]"
-              />
-            )}
+            {renderMarkdownImage(safeSrc, alt, deferExternalImages, onImageClick)}
             {alt && (
               <figcaption className="mt-1.5 text-xs text-[#713D16]/75 dark:text-[#DCC3A3]/75">
                 {alt}
@@ -464,7 +547,7 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
           key={key}
           className="rounded-r-xs border-l-4 border-[#AC7D55] bg-[#F3E6D0]/70 px-3.5 py-2 text-[#302019]/90 dark:bg-[#1B110C]/80 dark:text-[#DCC3A3]"
         >
-          {renderTextWithLineBreaks(quoteLines, key, allowImages, deferExternalImages)}
+          {renderTextWithLineBreaks(quoteLines, key, allowImages, deferExternalImages, onImageClick)}
         </blockquote>
       );
       continue;
@@ -482,7 +565,7 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
         <ul key={key} className="list-disc space-y-1 pl-5">
           {listItems.map((item, idx) => (
             <li key={`${key}-${idx}`}>
-              {parseInlineMarkdown(item, `${key}-${idx}`, allowImages, deferExternalImages)}
+              {parseInlineMarkdown(item, `${key}-${idx}`, allowImages, deferExternalImages, onImageClick)}
             </li>
           ))}
         </ul>
@@ -502,7 +585,7 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
         <ol key={key} className="list-decimal space-y-1 pl-5">
           {listItems.map((item, idx) => (
             <li key={`${key}-${idx}`}>
-              {parseInlineMarkdown(item, `${key}-${idx}`, allowImages, deferExternalImages)}
+              {parseInlineMarkdown(item, `${key}-${idx}`, allowImages, deferExternalImages, onImageClick)}
             </li>
           ))}
         </ol>
@@ -533,10 +616,45 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
     const key = `md-p-${blockKey++}`;
     blocks.push(
       <p key={key} className="break-words leading-relaxed">
-        {renderTextWithLineBreaks(paraLines, key, allowImages, deferExternalImages)}
+        {renderTextWithLineBreaks(paraLines, key, allowImages, deferExternalImages, onImageClick)}
       </p>
     );
   }
 
-  return <div className={`space-y-3 ${className}`}>{blocks}</div>;
+  return (
+    <>
+      <div className={`space-y-3 ${className}`}>{blocks}</div>
+      {zoomedImage && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-[#120A07]/90 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="이미지 확대 보기"
+          onClick={() => setZoomedImage(null)}
+        >
+          <div
+            className="relative max-h-[92vh] max-w-[94vw]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setZoomedImage(null)}
+              aria-label="확대 창 닫기"
+              className="absolute -top-3 -right-3 z-10 inline-flex h-9 w-9 items-center justify-center rounded-sm border border-[#AC7D55] bg-[#241711] text-[#F8EEDD] shadow-lg hover:bg-[#713D16]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <img
+              src={zoomedImage.src}
+              alt={zoomedImage.alt}
+              className="block max-h-[86vh] max-w-[92vw] rounded-sm border border-[#AC7D55] bg-[#1A100C] object-contain shadow-2xl"
+            />
+            {zoomedImage.alt && (
+              <p className="mt-2 text-center text-xs text-[#F8EEDD]/85">{zoomedImage.alt}</p>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
 };

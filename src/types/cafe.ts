@@ -8,6 +8,7 @@ export type PageId =
   | 'receipt'
   | 'notice'
   | 'letter'
+  | 'scrapbook'
   | 'radio'
   | 'about'
   | 'staff';
@@ -467,6 +468,7 @@ export interface SiteSettingsConfig {
   visitorPostingEnabled: boolean;
   lettersEnabled: boolean;
   radioEnabled: boolean;
+  scrapbookEnabled?: boolean;
   letterForbiddenNotice: string;
   navMenuItems: NavDirectoryItem[];
   faqs: FaqItem[];
@@ -586,3 +588,37 @@ export interface LettersBackupBundle {
   letters: AdminLetterItem[];
 }
 
+export type ScrapbookStatus = 'draft' | 'published' | 'private';
+
+export interface ScrapbookCategoryItem {
+  id: string;
+  label: string;
+  description?: string;
+  sortOrder: number;
+  isVisible: boolean;
+}
+
+export interface ScrapbookPost {
+  id: string;
+  title: string;
+  categoryId: string;
+  content: string;
+  thumbnailUrl?: string;
+  credit?: string;
+  status: ScrapbookStatus;
+  isPinned: boolean;
+  sortOrder?: number;
+  consentConfirmed?: boolean;
+  sourceKind?: 'original' | 'fanart-import';
+  publishedAt: string;
+  editedAt?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export interface ScrapbookImportDraft {
+  imageUrl: string;
+  imageAlt: string;
+  setAsThumbnail: boolean;
+  token: number;
+}

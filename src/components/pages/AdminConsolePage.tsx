@@ -17,6 +17,7 @@ import {
   Megaphone,
   Menu,
   Music,
+  NotebookPen,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
@@ -49,6 +50,9 @@ import type {
   RadioTrack,
   ReceiptEntry,
   RoastingProject,
+  ScrapbookCategoryItem,
+  ScrapbookImportDraft,
+  ScrapbookPost,
   SiteBrandConfig,
   SiteSettingsConfig,
   WorkItem,
@@ -70,6 +74,7 @@ import {
 } from '../admin/AdminMediaAndConfigSections';
 import {AdminGuestsSection} from '../admin/AdminGuestsSection';
 import {AdminPixelCollectionSection} from '../admin/AdminPixelCollectionSection';
+import {AdminScrapbookSection} from '../admin/AdminScrapbookSection';
 import {AdminUploadsSection} from '../admin/AdminUploadsSection';
 import {MediaUsageProvider} from '../admin/MediaUsageContext';
 import {buildMediaUsageMap} from '../../utils/mediaUsage';
@@ -81,6 +86,7 @@ type ConsoleTab =
   | 'guests'
   | 'pixelCollection'
   | 'notices'
+  | 'scrapbook'
   | 'letters'
   | 'radio'
   | 'assets'
@@ -106,10 +112,13 @@ interface AdminBundleState {
   radioTracks: RadioTrack[];
   pixelCollection: PixelCollectionItem[];
   cafeDecor: CafeDecorPlacement[];
+  scrapbookCategories: ScrapbookCategoryItem[];
+  scrapbookPosts: ScrapbookPost[];
   rulesStatus: {
     pixelCollectionReady: boolean;
     cafeDecorReady: boolean;
     cafeGuestsReady: boolean;
+    scrapbookReady: boolean;
   };
   legacySecuritySync: LegacySecuritySyncStatus;
   auditLogs: AuditLogEntry[];
@@ -137,6 +146,8 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
+  const [pendingScrapbookImport, setPendingScrapbookImport] =
+    useState<ScrapbookImportDraft | null>(null);
 
   const [bundle, setBundle] = useState<AdminBundleState | null>(null);
   const [connState, setConnState] = useState<DbConnectionState | null>(null);
@@ -228,6 +239,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
               radioTracks: bundle.radioTracks,
               pixelCollection: bundle.pixelCollection,
               cafeDecor: bundle.cafeDecor,
+              scrapbookPosts: bundle.scrapbookPosts,
             }
           : null
       ),
@@ -543,6 +555,12 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
       label: '공지 · 게시판',
       icon: <Megaphone className="h-4 w-4" />,
       badge: bundle?.notices.length,
+    },
+    {
+      id: 'scrapbook',
+      label: 'SCRAPBOOK',
+      icon: <NotebookPen className="h-4 w-4" />,
+      badge: bundle?.scrapbookPosts.length ?? 0,
     },
     {
       id: 'letters',
@@ -1030,10 +1048,44 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
                   />
                 )}
 
+                {activeTab === 'scrapbook' && (
+                  <AdminScrapbookSection
+                    posts={bundle.scrapbookPosts}
+                    categories={bundle.scrapbookCategories}
+                    scrapbookEnabled={bundle.siteSettings.scrapbookEnabled !== false}
+                    rulesReady={bundle.rulesStatus.scrapbookReady}
+                    pendingImport={pendingScrapbookImport}
+                    onConsumePendingImport={() => setPendingScrapbookImport(null)}
+                    onToggleScrapbookEnabled={async (enabled) => {
+                      const nextNav = bundle.siteSettings.navMenuItems.map((item) =>
+                        item.id === 'scrapbook' ? {...item, visible: enabled} : item
+                      );
+                      await firestoreService.savePublicConfig(
+                        'site_settings',
+                        {
+                          ...bundle.siteSettings,
+                          scrapbookEnabled: enabled,
+                          navMenuItems: nextNav,
+                        },
+                        enabled ? 'SCRAPBOOK 메뉴 ON' : 'SCRAPBOOK 메뉴 OFF'
+                      );
+                      await refreshAllAndPublic();
+                    }}
+                    onReload={refreshAllAndPublic}
+                    onToast={pushToast}
+                    onRequestConfirm={setConfirmDialog}
+                    onDirtyChange={setIsDirty}
+                  />
+                )}
+
                 {activeTab === 'letters' && (
                   <AdminInboxSection
                     letterPolicy={bundle.letterPolicy}
                     lettersEnabled={bundle.siteSettings.lettersEnabled}
+                    onImportFanartToScrapbook={(draft) => {
+                      setPendingScrapbookImport(draft);
+                      setActiveTab('scrapbook');
+                    }}
                     onSaveLetterPolicy={async (nextPolicy, lettersEnabled) => {
                       await firestoreService.saveLetterPolicy(nextPolicy);
                       await firestoreService.savePublicConfig(

@@ -5,6 +5,7 @@ import type {
   PixelCollectionItem,
   RadioTrack,
   RoastingProject,
+  ScrapbookPost,
   SiteBrandConfig,
   SiteSettingsConfig,
   WorkItem,
@@ -21,6 +22,7 @@ export interface MediaUsageSource {
   radioTracks: RadioTrack[];
   pixelCollection: PixelCollectionItem[];
   cafeDecor: CafeDecorPlacement[];
+  scrapbookPosts?: ScrapbookPost[];
 }
 
 export type MediaUsageMap = Map<string, string[]>;
@@ -103,6 +105,11 @@ export function buildMediaUsageMap(source: MediaUsageSource | null | undefined):
 
   for (const decor of source.cafeDecor ?? []) {
     recordKeys(map, decor.imageUrl, `카페 장식 [${decor.name || decor.id}]`);
+  }
+
+  for (const post of source.scrapbookPosts ?? []) {
+    recordKeys(map, post.thumbnailUrl, `SCRAPBOOK [${post.title}] 썸네일`);
+    recordKeys(map, post.content, `SCRAPBOOK [${post.title}] 본문`);
   }
 
   return map;

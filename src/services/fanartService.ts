@@ -149,3 +149,45 @@ export async function deleteLettersAndFanart(
     deletedFiles: Number(data.deletedFiles ?? 0),
   };
 }
+
+export interface CopiedPublicFanartResult {
+  key: string;
+  url: string;
+  size: number;
+  contentType: string;
+  originalName: string;
+}
+
+export async function copyFanartToPublicStorage(
+  key: string,
+  consentConfirmed: boolean,
+  name?: string
+): Promise<CopiedPublicFanartResult> {
+  if (!consentConfirmed) {
+    throw new Error('공개 게시 동의를 받은 팬아트임을 먼저 확인해 주세요.');
+  }
+  const authHeader = await getAdminBearerHeader();
+  const res = await fetch('/api/fanart?action=copy_to_public', {
+    method: 'POST',
+    headers: {
+      Authorization: authHeader,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({key, consentConfirmed: true, name}),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<CopiedPublicFanartResult> & {
+    ok?: boolean;
+    error?: string;
+  };
+  if (!res.ok || !data.ok || !data.url) {
+    throw new Error(data.error || `공개 저장소 복사 실패 (${res.status})`);
+  }
+  return {
+    key: String(data.key ?? ''),
+    url: String(data.url),
+    size: Number(data.size ?? 0),
+    contentType: String(data.contentType ?? 'image/jpeg'),
+    originalName: String(data.originalName ?? name ?? ''),
+  };
+}

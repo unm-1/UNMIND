@@ -17,6 +17,7 @@ const PRIMARY_NAV: Array<{id: PageId; label: string; matches: PageId[]}> = [
   {id: 'menu', label: 'MENU BOARD', matches: ['menu', 'signature', 'seasonal']},
   {id: 'roasting', label: 'ROASTING', matches: ['roasting']},
   {id: 'note', label: 'NOTE · RECEIPT', matches: ['note', 'receipt']},
+  {id: 'scrapbook', label: 'SCRAPBOOK', matches: ['scrapbook']},
   {id: 'notice', label: 'LOUNGE · ABOUT', matches: ['notice', 'letter', 'radio', 'about']},
 ];
 
@@ -96,7 +97,7 @@ export const CafeHeader: React.FC<CafeHeaderProps> = ({
         </button>
 
         {/* Zone 2: Concise single-line text nav links respecting admin visibility & order */}
-        <nav className="hidden items-center gap-6 lg:flex" aria-label="카페 빠른 이동">
+        <nav className="hidden items-center gap-4 xl:gap-6 lg:flex" aria-label="카페 빠른 이동">
           {orderedPrimaryNav.map((item) => {
             const isActive = item.matches.includes(currentPage);
             const firstVisibleTarget =

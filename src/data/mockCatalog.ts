@@ -93,6 +93,13 @@ export const NAV_DIRECTORY: NavDirectoryItem[] = [
     description: 'Dear, Barista — 감상과 응원을 남기는 우편함',
   },
   {
+    id: 'scrapbook',
+    enLabel: 'SCRAPBOOK',
+    koLabel: '스크랩북 · 기록',
+    group: 'lounge',
+    description: '팬아트 소개, 작업 비하인드, 일상 기록',
+  },
+  {
     id: 'radio',
     enLabel: 'CAFÉ RADIO',
     koLabel: '작품 OST',

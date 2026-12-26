@@ -44,6 +44,14 @@ interface R2ObjectsLike {
 interface R2BucketLike {
   get(key: string): Promise<R2ObjectBodyLike | null>;
   head(key: string): Promise<R2ObjectLike | null>;
+  put(
+    key: string,
+    value: ArrayBuffer | ArrayBufferView | Uint8Array | string | ReadableStream | Blob | null,
+    options?: {
+      httpMetadata?: R2HttpMetadata;
+      customMetadata?: Record<string, string>;
+    }
+  ): Promise<R2ObjectLike>;
   delete(keys: string | string[]): Promise<void>;
   list(options?: {
     limit?: number;
@@ -56,6 +64,7 @@ interface R2BucketLike {
 interface CfEnv {
   FANART?: R2BucketLike;
   UPLOADS?: R2BucketLike;
+  PUBLIC_SITE_URL?: string;
   ALLOWED_HOSTNAMES?: string;
   TURNSTILE_ALLOWED_HOSTNAMES?: string;
   FIREBASE_SERVICE_ACCOUNT_JSON?: string;
@@ -101,8 +110,10 @@ interface FirestoreDocument {
 const EXPECTED_PROJECT_ID = 'gen-lang-client-0787790832';
 const EXPECTED_DATABASE_ID = 'ai-studio-unmindcoffeestor-5e9a157d-9a58-49fc-9ebe-8877255f12ab';
 const DEFAULT_ALLOWED_HOSTNAMES = ['unmind.pages.dev'];
+const DEFAULT_PUBLIC_SITE_URL = 'https://unmind.pages.dev';
 const ACCOUNT_BUDGET_BYTES = 8 * 1024 * 1024 * 1024; // 8 GB
 const DEFAULT_FANART_QUOTA_MB = 2048; // 2 GB
+const MAX_FANART_COPY_BYTES = 5 * 1024 * 1024; // 5 MB
 const SAFE_FANART_KEY_REGEX = /^fanart\/[a-zA-Z0-9_-]{4,128}\/[a-zA-Z0-9_-]{4,80}\.(jpg|png|webp)$/;
 const SAFE_DOC_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 
@@ -160,6 +171,52 @@ function sanitizeDownloadFilename(raw: string | null, key: string): string {
     return base;
   }
   return `${base}.${ext}`;
+}
+
+function normalizePublicSiteUrl(raw?: string): string {
+  const trimmed = (raw ?? '').trim().replace(/\/+$/, '');
+  if (!trimmed) return DEFAULT_PUBLIC_SITE_URL;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return DEFAULT_PUBLIC_SITE_URL;
+    }
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return DEFAULT_PUBLIC_SITE_URL;
+  }
+}
+
+function detectImageExtFromBytes(bytes: Uint8Array): 'jpg' | 'png' | 'webp' | null {
+  if (bytes.length < 12) return null;
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return 'png';
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'jpg';
+  }
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'webp';
+  }
+  return null;
 }
 
 function resolveServiceAccount(env: CfEnv): ServiceAccountCreds | null {
@@ -622,6 +679,90 @@ export const onRequestPost = async (context: CfEventContext): Promise<Response> 
 
   const url = new URL(request.url);
   const action = (url.searchParams.get('action') ?? '').trim().toLowerCase();
+
+  if (action === 'copy_to_public') {
+    if (!env.FANART) {
+      return jsonResponse(503, {error: 'FANART R2 버킷(unmind-fanart)이 아직 연결되지 않았습니다.'});
+    }
+    if (!env.UPLOADS) {
+      return jsonResponse(503, {error: 'UPLOADS R2 버킷(unmind-uploads)이 아직 연결되지 않았습니다.'});
+    }
+
+    let body: {key?: unknown; consentConfirmed?: unknown; name?: unknown};
+    try {
+      body = (await request.json()) as {
+        key?: unknown;
+        consentConfirmed?: unknown;
+        name?: unknown;
+      };
+    } catch {
+      return jsonResponse(400, {error: '요청 본문을 읽을 수 없습니다.'});
+    }
+
+    if (body.consentConfirmed !== true) {
+      return jsonResponse(400, {
+        error: '공개 게시 동의를 받은 팬아트임을 확인 체크해 주세요.',
+      });
+    }
+
+    const key = typeof body.key === 'string' ? body.key.trim() : '';
+    if (!isValidFanartKey(key)) {
+      return jsonResponse(400, {error: '유효하지 않은 팬아트 파일 경로입니다.'});
+    }
+
+    try {
+      const sourceObj = await env.FANART.get(key);
+      if (!sourceObj) {
+        return jsonResponse(404, {error: '원본 팬아트 이미지를 찾을 수 없습니다.'});
+      }
+      if (sourceObj.size <= 0 || sourceObj.size > MAX_FANART_COPY_BYTES) {
+        return jsonResponse(413, {error: '허용된 이미지 크기(5MB)를 초과했습니다.'});
+      }
+
+      const bytes = new Uint8Array(await sourceObj.arrayBuffer());
+      const detectedExt = detectImageExtFromBytes(bytes);
+      if (!detectedExt) {
+        return jsonResponse(400, {error: '유효한 JPG, PNG, WebP 이미지 형식이 아닙니다.'});
+      }
+
+      const contentType =
+        detectedExt === 'png'
+          ? 'image/png'
+          : detectedExt === 'webp'
+            ? 'image/webp'
+            : 'image/jpeg';
+
+      const stamp = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14);
+      const rand = crypto.randomUUID().replace(/[^a-zA-Z0-9]/g, '').slice(0, 10);
+      const destFilename = `scrapbook-fanart-${stamp}-${rand}.${detectedExt}`;
+      const destKey = `images/${destFilename}`;
+      const rawName = typeof body.name === 'string' ? body.name : '';
+      const originalName = sanitizeDownloadFilename(rawName || null, key);
+
+      await env.UPLOADS.put(destKey, bytes, {
+        httpMetadata: {contentType},
+        customMetadata: {
+          category: 'images',
+          source: 'scrapbook-fanart',
+          originalName,
+          uploadedAt: new Date().toISOString(),
+        },
+      });
+
+      const publicSiteUrl = normalizePublicSiteUrl(env.PUBLIC_SITE_URL);
+      return jsonResponse(201, {
+        ok: true,
+        key: destKey,
+        url: `${publicSiteUrl}/uploads/${destKey}`,
+        size: bytes.length,
+        contentType,
+        originalName,
+      });
+    } catch {
+      return jsonResponse(502, {error: '팬아트 이미지를 공개 저장소로 복사하지 못했습니다.'});
+    }
+  }
+
   if (action !== 'reconcile') {
     return jsonResponse(400, {error: '지원하지 않는 요청입니다.'});
   }

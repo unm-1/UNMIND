@@ -440,6 +440,44 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "name", "imageUrl", "scale", "flipX", "layerOrder", "defaultX", "defaultY", "isVisible", "timeSlot", "isRandomSpawn", "spawnProbability", "movementEnabled", "moveRange", "dialogueEnabled", "dialogues", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "ScrapbookCategory": {
+      "title": "ScrapbookCategory",
+      "description": "Custom or default SCRAPBOOK category (public visitors read isVisible == true only)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "description": { "type": "string", "maxLength": 160 },
+        "sortOrder": { "type": "number" },
+        "isVisible": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "label", "sortOrder", "isVisible", "createdAt", "updatedAt"]
+    },
+    "ScrapbookPost": {
+      "title": "ScrapbookPost",
+      "description": "Creator-only SCRAPBOOK entry (published posts are publicly readable; draft/private blocked)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "content": { "type": "string", "maxLength": 50000 },
+        "thumbnailUrl": { "type": "string", "maxLength": 1024 },
+        "credit": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["draft", "published", "private"] },
+        "isPinned": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "consentConfirmed": { "type": "boolean" },
+        "sourceKind": { "type": "string", "enum": ["original", "fanart-import"] },
+        "publishedAt": { "type": "string", "maxLength": 32 },
+        "editedAt": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "categoryId", "content", "status", "isPinned", "publishedAt", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -506,6 +544,14 @@
     "/cafe_guests/{guestId}": {
       "schema": { "$ref": "#/entities/CafeGuestCharacter" },
       "description": "Café guest characters (public visitors may only read isVisible == true)"
+    },
+    "/scrapbook_categories/{catId}": {
+      "schema": { "$ref": "#/entities/ScrapbookCategory" },
+      "description": "SCRAPBOOK categories (public visitors may only read isVisible == true)"
+    },
+    "/scrapbook_posts/{postId}": {
+      "schema": { "$ref": "#/entities/ScrapbookPost" },
+      "description": "SCRAPBOOK posts (public visitors may only read status == 'published'; draft & private blocked)"
     }
   }
 }
