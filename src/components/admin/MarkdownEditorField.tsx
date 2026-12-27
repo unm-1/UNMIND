@@ -16,6 +16,7 @@ import {
   Loader2,
   Pencil,
   Quote,
+  SpellCheck,
   Strikethrough,
   Upload,
   X,
@@ -68,6 +69,25 @@ export const MarkdownEditorField: React.FC<MarkdownEditorFieldProps> = ({
     text: string;
   } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [spellCheckEnabled, setSpellCheckEnabled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('unmind_editor_spellcheck') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+
+  const toggleSpellCheck = () => {
+    setSpellCheckEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('unmind_editor_spellcheck', String(next));
+      } catch {
+        // Ignore storage errors (private browsing, etc.)
+      }
+      return next;
+    });
+  };
 
   const openPicker = () => {
     setPickerOpen(true);
@@ -414,6 +434,21 @@ export const MarkdownEditorField: React.FC<MarkdownEditorFieldProps> = ({
                     </button>
                   </>
                 )}
+                <button
+                  type="button"
+                  onClick={toggleSpellCheck}
+                  aria-pressed={spellCheckEnabled}
+                  aria-label={`브라우저 맞춤법 밑줄 ${spellCheckEnabled ? '끄기' : '켜기'}`}
+                  title="브라우저 기본 맞춤법 검사(빨간 밑줄) 켜기/끄기 — 한국어 맞춤법이 브라우저 설정에 따라 표시됩니다."
+                  className={`ml-1 inline-flex h-7 items-center gap-1 rounded-xs border px-2 text-[11px] font-semibold transition-colors ${
+                    spellCheckEnabled
+                      ? 'border-[#8C2B22]/45 bg-[#8C2B22]/10 text-[#6F1E17] hover:bg-[#8C2B22]/20 dark:border-[#E08A80]/45 dark:bg-[#8C2B22]/25 dark:text-[#F4ACA4]'
+                      : 'border-[#DCC3A3] bg-[#FBF5EA] text-[#302019]/75 hover:border-[#713D16] hover:text-[#713D16] dark:border-[#4A3226] dark:bg-[#241711] dark:text-[#DCC3A3]/75 dark:hover:border-[#AC7D55]'
+                  }`}
+                >
+                  <SpellCheck className="h-3.5 w-3.5" />
+                  <span>{spellCheckEnabled ? '맞춤법 ON' : '맞춤법 OFF'}</span>
+                </button>
               </>
             ) : (
               <span className="px-1.5 text-[11px] font-semibold text-[#713D16] dark:text-[#F5DFA4]">
@@ -503,6 +538,8 @@ export const MarkdownEditorField: React.FC<MarkdownEditorFieldProps> = ({
               required={required}
               placeholder={placeholder}
               value={value}
+              lang="ko"
+              spellCheck={spellCheckEnabled}
               onChange={(e) => onChange(e.target.value)}
               onDragOver={(e) => {
                 if (!allowImages) return;
