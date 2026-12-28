@@ -367,7 +367,7 @@ interface SafeMarkdownProps {
 
 /**
  * Pure React-element Markdown renderer (zero `dangerouslySetInnerHTML`).
- * Supports headings (#~####), bold (**), italic (*), strikethrough (~~),
+ * Supports headings (#~######), bold (**), italic (*), strikethrough (~~),
  * inline code (`), fenced code blocks (```), images (![]()), links ([]()),
  * lists (- / * / 1.), blockquotes (>), and horizontal rules (---).
  */
@@ -458,8 +458,8 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
       continue;
     }
 
-    // 3. Headings: # ~ ####
-    const headingMatch = trimmed.match(/^(#{1,4})\s+(.*)$/);
+    // 3. Headings: # ~ ######
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.*)$/);
     if (headingMatch) {
       const level = headingMatch[1].length;
       const headingText = headingMatch[2];
@@ -499,7 +499,7 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
             {children}
           </h3>
         );
-      } else {
+      } else if (level === 4) {
         blocks.push(
           <h4
             key={key}
@@ -507,6 +507,24 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
           >
             {children}
           </h4>
+        );
+      } else if (level === 5) {
+        blocks.push(
+          <h5
+            key={key}
+            className="text-sm font-semibold leading-snug text-[#713D16]/90 dark:text-[#DCC3A3]/90"
+          >
+            {children}
+          </h5>
+        );
+      } else {
+        blocks.push(
+          <h6
+            key={key}
+            className="text-xs font-semibold leading-snug text-[#713D16]/80 dark:text-[#DCC3A3]/75"
+          >
+            {children}
+          </h6>
         );
       }
       i += 1;
@@ -601,7 +619,7 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({
       if (
         !nextTrimmed ||
         /^```/.test(nextTrimmed) ||
-        /^(#{1,4})\s+/.test(nextTrimmed) ||
+        /^(#{1,6})\s+/.test(nextTrimmed) ||
         /^(-{3,}|\*{3,}|_{3,})$/.test(nextTrimmed) ||
         /^>\s?/.test(nextTrimmed) ||
         /^[-*]\s+/.test(nextTrimmed) ||
