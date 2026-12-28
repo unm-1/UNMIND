@@ -142,6 +142,18 @@ export const PixelLetterBox: React.FC<SpriteProps> = ({
   />
 );
 
+export const PixelScrapbook: React.FC<SpriteProps> = ({
+  className = 'w-6 h-6',
+  src,
+}) => (
+  <PixelAssetSlotView
+    src={src}
+    alt="스크랩북"
+    className={className}
+    fallback={<BookOpen className="h-full w-full text-[#713D16] dark:text-[#F5DFA4]" />}
+  />
+);
+
 export const PixelTurntable: React.FC<SpriteProps & {isPlaying?: boolean}> = ({
   className = 'w-6 h-6',
   src,
@@ -256,6 +268,8 @@ export const PixelSpriteByType: React.FC<SpriteProps & {type?: string}> = ({
       return <PixelNoticeBoard className={className} />;
     case 'letterBox':
       return <PixelLetterBox className={className} />;
+    case 'scrapbook':
+      return <PixelScrapbook className={className} />;
     case 'turntable':
       return <PixelTurntable className={className} />;
     case 'openSign':

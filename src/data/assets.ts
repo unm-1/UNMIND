@@ -417,6 +417,16 @@ export const CAFE_ASSETS: Record<string, AssetSlot> = {
     aspectRatio: '3:2',
     replaceableNote: '우측 벽면 공지 게시판 액자 소품',
   },
+  objScrapbook: {
+    key: 'objScrapbook',
+    label: '소품 · 벽걸이 스크랩북 코르크보드',
+    layer: 'object',
+    category: '오브젝트 (Objects)',
+    src: '/assets/aistudio/file_00000000f87c9211b7bdd0d27df19093_f3701895.png',
+    recommendedPath: 'assets/props/scrapbook_board.png',
+    aspectRatio: '3:2',
+    replaceableNote: '서재 책장 위 SCRAPBOOK 코르크보드 소품 (관리자 공간 배치에서 위치·크기 조절 가능)',
+  },
   objSignboard: {
     key: 'objSignboard',
     label: '소품 · 걸이식 커피 간판',

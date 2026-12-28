@@ -25,6 +25,7 @@ import {
   PixelNoticeBoard,
   PixelOpenSign,
   PixelReceiptIcon,
+  PixelScrapbook,
   PixelStaffDoor,
   PixelSteamingCup,
   PixelTurntable,
@@ -149,6 +150,7 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
         />
       ),
       'zone-notice': <PixelNoticeBoard src={assets.objNoticeBoard?.src} className="h-4 w-4" />,
+      'zone-scrapbook': <PixelScrapbook src={assets.objScrapbook?.src} className="h-4 w-4" />,
       'zone-letter': <PixelLetterBox src={assets.objLetterBox?.src} className="h-4 w-4" />,
       'zone-staff': <PixelStaffDoor src={assets.objStaffDoor?.src} className="h-4 w-4" />,
     }),
@@ -341,6 +343,7 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
     <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
       {resolvedFurniture.map((furn) => {
         if (!furn.isVisible) return null;
+        if (furn.id === 'furn_scrapbook_board' && !isNavVisible('scrapbook')) return null;
         const slot = furn.isSeasonalPlant ? seasonalPlant : assets[furn.assetKey];
         const src = slot?.src;
         if (!src) return null;

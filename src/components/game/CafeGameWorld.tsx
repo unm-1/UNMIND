@@ -50,6 +50,7 @@ import {
   PixelNoticeBoard,
   PixelOpenSign,
   PixelReceiptIcon,
+  PixelScrapbook,
   PixelSeasonalDecor,
   PixelStaffDoor,
   PixelSteamingCup,
@@ -540,6 +541,14 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
       label: 'NOTICE',
       subLabel: '공지사항',
       icon: <PixelNoticeBoard src={assets.objNoticeBoard?.src} className="h-5 w-5" />,
+    },
+    {
+      id: 'mob-scrapbook',
+      navId: 'scrapbook' as const,
+      targetPage: 'scrapbook' as const,
+      label: 'SCRAPBOOK',
+      subLabel: '스크랩북',
+      icon: <PixelScrapbook src={assets.objScrapbook?.src} className="h-5 w-5" />,
     },
     {
       id: 'mob-about',
