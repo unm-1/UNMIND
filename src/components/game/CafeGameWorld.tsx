@@ -1,5 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   Compass,
   DoorOpen,
   ExternalLink,
@@ -218,6 +220,10 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
   const [speechPopupOpen, setSpeechPopupOpen] = useState(false);
   const [dialogueIndex, setDialogueIndex] = useState(0);
   const [showMenuLabels, setShowMenuLabels] = useState(true);
+  const [moodOpen, setMoodOpen] = useState(false);
+  const [linksOpen, setLinksOpen] = useState(false);
+  const moodMenuRef = useRef<HTMLDivElement | null>(null);
+  const linksMenuRef = useRef<HTMLDivElement | null>(null);
   const [guestDialogueOverlay, setGuestDialogueOverlay] =
     useState<GuestDialogueOverlayPayload | null>(null);
   const [activeDecorPopover, setActiveDecorPopover] = useState<{
@@ -227,7 +233,65 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
 
   useEffect(() => {
     setActiveDecorPopover(null);
+    setMoodOpen(false);
+    setLinksOpen(false);
   }, [scene, hasOpenModal]);
+
+  useEffect(() => {
+    if (!moodOpen && !linksOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (moodOpen && moodMenuRef.current && !moodMenuRef.current.contains(target)) {
+        setMoodOpen(false);
+      }
+      if (linksOpen && linksMenuRef.current && !linksMenuRef.current.contains(target)) {
+        setLinksOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMoodOpen(false);
+        setLinksOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [moodOpen, linksOpen]);
+
+  const homeExternalLinks = useMemo(() => {
+    const list: Array<{id: string; label: string; url: string; isPrimary?: boolean}> = [];
+    const platformUrl = sanitizeCatalogUrl(brand.platformUrl);
+    if (brand.showPlatformShortcut !== false && brand.platformName.trim() && platformUrl) {
+      list.push({
+        id: 'primary-platform',
+        label: brand.platformName.trim(),
+        url: platformUrl,
+        isPrimary: true,
+      });
+    }
+    (brand.socialLinks ?? []).forEach((soc) => {
+      const safeUrl = sanitizeCatalogUrl(soc.url);
+      if (
+        soc.showOnHome === true &&
+        soc.visible !== false &&
+        soc.label.trim().length > 0 &&
+        safeUrl
+      ) {
+        list.push({
+          id: soc.id,
+          label: soc.label.trim(),
+          url: safeUrl,
+        });
+      }
+    });
+    return list;
+  }, [brand.showPlatformShortcut, brand.platformName, brand.platformUrl, brand.socialLinks]);
+
+  const activeTimePreset = timePreset ?? (timeOfDay === 'evening' ? 'night' : 'day');
 
   useEffect(() => {
     if (!activeDecorPopover) return;
@@ -1163,9 +1227,9 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
             : undefined
         }
       >
-        <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
+        <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center lg:gap-4">
           {/* Mascot Portrait & Dialogue */}
-          <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
             <button
               type="button"
               onClick={handleBottomPortraitOrTalk}
@@ -1181,25 +1245,33 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               />
             </button>
 
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 text-[11px] text-[#713D16] dark:text-[#AC7D55]">
-                <span className="font-pixel font-bold">{brand.creatorRoleLabel}</span>
-                <span aria-hidden="true">·</span>
-                <span className="truncate font-pixel">{brand.slogan}</span>
+            <div className="min-w-0 flex-1 overflow-hidden">
+              <div className="flex min-w-0 items-center gap-2 overflow-hidden text-[11px] text-[#713D16] dark:text-[#AC7D55]">
+                <span className="max-w-full truncate whitespace-nowrap font-pixel font-bold">
+                  {brand.creatorRoleLabel}
+                </span>
+                {brand.slogan?.trim() && (
+                  <>
+                    <span aria-hidden="true" className="shrink-0">
+                      ·
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-pixel">{brand.slogan}</span>
+                  </>
+                )}
               </div>
               <DialogueTicker text={activeDialogue} />
             </div>
           </div>
 
-          {/* Right Bottom Controls: Scene Nav + Time (낮/밤) + Season (봄/여름/가을/겨울) + Radio */}
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {/* Right Bottom Controls: Scene Nav + Mood Popover + Radio + External Links Popover */}
+          <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:flex-nowrap lg:justify-end">
             {scene === 'exterior' ? (
               <button
                 type="button"
                 onClick={handleDoorEnter}
-                className="inline-flex items-center gap-1.5 rounded-sm bg-[#713D16] px-4 py-2 text-xs font-semibold text-[#F8EEDD] transition-colors hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C]"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm bg-[#713D16] px-3.5 py-2 text-xs font-semibold text-[#F8EEDD] transition-colors hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C]"
               >
-                <DoorOpen className="h-3.5 w-3.5" />
+                <DoorOpen className="h-3.5 w-3.5 shrink-0" />
                 <span>카페 입장하기</span>
               </button>
             ) : (
@@ -1207,84 +1279,147 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
                 <button
                   type="button"
                   onClick={handleBottomPortraitOrTalk}
-                  className="inline-flex items-center gap-1.5 rounded-sm border border-[#713D16] bg-[#F3E6D0] px-3 py-2 text-xs font-semibold text-[#713D16] transition-colors hover:bg-[#EAD8BA] dark:border-[#AC7D55] dark:bg-[#302019] dark:text-[#F8EEDD]"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border border-[#713D16] bg-[#F3E6D0] px-3 py-2 text-xs font-semibold text-[#713D16] transition-colors hover:bg-[#EAD8BA] dark:border-[#AC7D55] dark:bg-[#302019] dark:text-[#F8EEDD]"
                 >
-                  <MessageCircle className="h-3.5 w-3.5" />
+                  <MessageCircle className="h-3.5 w-3.5 shrink-0" />
                   <span>말 걸기</span>
                 </button>
                 <button
                   type="button"
                   onClick={onExitCafe}
-                  className="inline-flex items-center gap-1.5 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs font-medium text-[#302019] transition-colors hover:border-[#713D16] dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3]"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs font-medium text-[#302019] transition-colors hover:border-[#713D16] dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3]"
                 >
-                  <DoorOpen className="h-3.5 w-3.5" />
+                  <DoorOpen className="h-3.5 w-3.5 shrink-0" />
                   <span>카페 밖으로</span>
                 </button>
               </>
             )}
 
-            {/* Time of Day Selector: 아침 / 낮 / 저녁 / 밤 */}
-            <div
-              role="group"
-              aria-label="카페 시간대 선택"
-              className="flex items-center gap-0.5 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-0.5 dark:border-[#4A3226] dark:bg-[#1B110C]"
-            >
-              {TIME_PRESET_BUTTONS.map((tb) => {
-                const activePreset = timePreset ?? (timeOfDay === 'evening' ? 'night' : 'day');
-                const active = activePreset === tb.preset;
-                return (
-                  <button
-                    key={tb.preset}
-                    type="button"
-                    aria-label={tb.aria}
-                    onClick={() => {
-                      if (onChangeTimePreset) {
-                        onChangeTimePreset(tb.preset);
-                      } else {
-                        onChangeTimeOfDay(tb.timeOfDay);
-                      }
-                    }}
-                    className={`inline-flex items-center gap-1 rounded-xs px-2 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'bg-[#713D16] text-[#F8EEDD] dark:bg-[#AC7D55] dark:text-[#1A100C]'
-                        : 'text-[#302019]/75 hover:text-[#302019] dark:text-[#DCC3A3]/75 dark:hover:text-[#F8EEDD]'
-                    }`}
-                  >
-                    {tb.icon === 'morning' ? (
-                      <Sun className="h-3 w-3" />
-                    ) : (
-                      <Moon className="h-3 w-3" />
-                    )}
-                    <span>{tb.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            {/* Combined Mood Popover: Time (4) + Season (4) */}
+            <div ref={moodMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setLinksOpen(false);
+                  setMoodOpen((prev) => !prev);
+                }}
+                aria-expanded={moodOpen}
+                aria-haspopup="dialog"
+                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                  moodOpen
+                    ? 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                    : 'border-[#DCC3A3] bg-[#F8EEDD] text-[#302019] hover:border-[#713D16] dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3] dark:hover:border-[#AC7D55]'
+                }`}
+              >
+                <PixelSeasonalDecor className="h-4 w-4 shrink-0" mood={season} />
+                <span>분위기</span>
+                {moodOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                )}
+              </button>
 
-            {/* Season Selector: 봄 / 여름 / 가을 / 겨울 */}
-            <div
-              role="group"
-              aria-label="계절 선택"
-              className="flex items-center gap-0.5 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-0.5 dark:border-[#4A3226] dark:bg-[#1B110C]"
-            >
-              <PixelSeasonalDecor className="mx-1.5 h-4 w-4 shrink-0" mood={season} />
-              {SEASON_BUTTONS.map((sb) => {
-                const active = season === sb.id;
-                return (
-                  <button
-                    key={sb.id}
-                    type="button"
-                    onClick={() => onChangeSeason(sb.id)}
-                    className={`rounded-xs px-2.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'bg-[#566B50] text-[#F8EEDD]'
-                        : 'text-[#302019]/75 hover:text-[#302019] dark:text-[#DCC3A3]/75 dark:hover:text-[#F8EEDD]'
-                    }`}
+              {moodOpen && (
+                <>
+                  <div
+                    aria-hidden="true"
+                    onClick={() => setMoodOpen(false)}
+                    className="fixed inset-0 z-[75] bg-[#140B08]/55 md:hidden"
+                  />
+                  <div
+                    role="dialog"
+                    aria-label="카페 분위기 선택 (시간대 및 계절)"
+                    className="fixed inset-x-3 bottom-3 z-[80] rounded-sm border-2 border-[#713D16] bg-[#FBF5EA] p-3.5 text-[#302019] shadow-2xl md:absolute md:inset-x-auto md:right-0 md:bottom-full md:z-[70] md:mb-2 md:w-[272px] dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F8EEDD]"
                   >
-                    {sb.label}
-                  </button>
-                );
-              })}
+                    <div className="flex items-center justify-between border-b border-[#DCC3A3] pb-2 dark:border-[#4A3226]">
+                      <span className="font-pixel text-xs font-bold text-[#713D16] dark:text-[#F5DFA4]">
+                        분위기 설정
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setMoodOpen(false)}
+                        aria-label="분위기 선택창 닫기"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-xs border border-[#DCC3A3] text-[#713D16] hover:bg-[#EFE3CE] dark:border-[#4A3226] dark:text-[#DCC3A3] dark:hover:bg-[#302019]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="mt-3 space-y-3">
+                      <div>
+                        <p className="mb-1.5 text-[11px] font-semibold text-[#713D16] dark:text-[#DCC3A3]">
+                          시간대
+                        </p>
+                        <div
+                          role="group"
+                          aria-label="카페 시간대 선택"
+                          className="grid grid-cols-4 gap-1"
+                        >
+                          {TIME_PRESET_BUTTONS.map((tb) => {
+                            const active = activeTimePreset === tb.preset;
+                            return (
+                              <button
+                                key={tb.preset}
+                                type="button"
+                                aria-label={tb.aria}
+                                onClick={() => {
+                                  if (onChangeTimePreset) {
+                                    onChangeTimePreset(tb.preset);
+                                  } else {
+                                    onChangeTimeOfDay(tb.timeOfDay);
+                                  }
+                                }}
+                                className={`inline-flex min-h-[36px] items-center justify-center gap-1 rounded-xs border px-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                                  active
+                                    ? 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                                    : 'border-[#DCC3A3] bg-[#F8EEDD] text-[#302019]/80 hover:border-[#713D16] dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3]'
+                                }`}
+                              >
+                                {tb.icon === 'morning' ? (
+                                  <Sun className="h-3 w-3 shrink-0" />
+                                ) : (
+                                  <Moon className="h-3 w-3 shrink-0" />
+                                )}
+                                <span>{tb.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div>
+                        <p className="mb-1.5 text-[11px] font-semibold text-[#713D16] dark:text-[#DCC3A3]">
+                          계절
+                        </p>
+                        <div
+                          role="group"
+                          aria-label="계절 선택"
+                          className="grid grid-cols-4 gap-1"
+                        >
+                          {SEASON_BUTTONS.map((sb) => {
+                            const active = season === sb.id;
+                            return (
+                              <button
+                                key={sb.id}
+                                type="button"
+                                onClick={() => onChangeSeason(sb.id)}
+                                className={`min-h-[36px] rounded-xs border px-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                                  active
+                                    ? 'border-[#566B50] bg-[#566B50] text-[#F8EEDD]'
+                                    : 'border-[#DCC3A3] bg-[#F8EEDD] text-[#302019]/80 hover:border-[#566B50] dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3]'
+                                }`}
+                              >
+                                {sb.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
 
             {/* Mini Radio Trigger + Quick Song Picker */}
@@ -1303,40 +1438,86 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
               }
             />
 
-            {/* Primary Platform (CRACK) & External Shortcut Links */}
-            {brand.showPlatformShortcut !== false &&
-              brand.platformName.trim() &&
-              sanitizeCatalogUrl(brand.platformUrl) && (
-                <a
-                  href={sanitizeCatalogUrl(brand.platformUrl)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-sm border border-[#713D16] px-3 py-2 font-pixel text-[11px] font-bold text-[#713D16] transition-colors hover:bg-[#F3E6D0] dark:border-[#AC7D55] dark:text-[#DCC3A3] dark:hover:bg-[#302019]"
+            {/* Grouped External Links Popover ("작품 보러 가기") */}
+            {homeExternalLinks.length > 0 && (
+              <div ref={linksMenuRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoodOpen(false);
+                    setLinksOpen((prev) => !prev);
+                  }}
+                  aria-expanded={linksOpen}
+                  aria-haspopup="menu"
+                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border px-3 py-2 text-xs font-semibold transition-colors ${
+                    linksOpen
+                      ? 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                      : 'border-[#713D16] bg-[#F8EEDD] text-[#713D16] hover:bg-[#F3E6D0] dark:border-[#AC7D55] dark:bg-[#1B110C] dark:text-[#DCC3A3] dark:hover:bg-[#302019]'
+                  }`}
                 >
-                  <span>{brand.platformName}</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              )}
-            {(brand.socialLinks ?? [])
-              .filter(
-                (soc) =>
-                  soc.showOnHome === true &&
-                  soc.visible !== false &&
-                  soc.label.trim().length > 0 &&
-                  Boolean(sanitizeCatalogUrl(soc.url))
-              )
-              .map((soc) => (
-                <a
-                  key={soc.id}
-                  href={sanitizeCatalogUrl(soc.url)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-[11px] font-semibold text-[#302019] transition-colors hover:border-[#713D16] hover:bg-[#F3E6D0] dark:border-[#4A3226] dark:bg-[#1B110C] dark:text-[#DCC3A3] dark:hover:border-[#AC7D55]"
-                >
-                  <span>{soc.label.trim()}</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              ))}
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                  <span>작품 보러 가기</span>
+                  {linksOpen ? (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                </button>
+
+                {linksOpen && (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      onClick={() => setLinksOpen(false)}
+                      className="fixed inset-0 z-[75] bg-[#140B08]/55 md:hidden"
+                    />
+                    <div
+                      role="menu"
+                      aria-label="작품 보러 가기 외부 링크 목록"
+                      className="fixed inset-x-3 bottom-3 z-[80] flex max-h-[60dvh] flex-col overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#FBF5EA] text-[#302019] shadow-2xl md:absolute md:inset-x-auto md:right-0 md:bottom-full md:z-[70] md:mb-2 md:w-[220px] dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F8EEDD]"
+                    >
+                      <div className="flex shrink-0 items-center justify-between border-b border-[#DCC3A3] bg-[#F3E6D0] px-3.5 py-2 md:hidden dark:border-[#4A3226] dark:bg-[#1B110C]">
+                        <span className="font-pixel text-xs font-bold text-[#713D16] dark:text-[#F5DFA4]">
+                          작품 보러 가기
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setLinksOpen(false)}
+                          aria-label="링크 목록 닫기"
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-xs border border-[#DCC3A3] text-[#713D16] hover:bg-[#EFE3CE] dark:border-[#4A3226] dark:text-[#DCC3A3]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="flex-1 divide-y divide-dashed divide-[#DCC3A3] overflow-y-auto dark:divide-[#4A3226]">
+                        {homeExternalLinks.map((link) => (
+                          <a
+                            key={link.id}
+                            role="menuitem"
+                            href={link.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => setLinksOpen(false)}
+                            className="flex min-h-[44px] items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-semibold transition-colors hover:bg-[#EFE3CE] dark:hover:bg-[#302019]"
+                          >
+                            <span
+                              className={`truncate ${
+                                link.isPrimary
+                                  ? 'font-pixel font-bold text-[#713D16] dark:text-[#F5DFA4]'
+                                  : 'text-[#302019] dark:text-[#F8EEDD]'
+                              }`}
+                            >
+                              {link.label}
+                            </span>
+                            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#713D16] dark:text-[#AC7D55]" />
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>

@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {resolveSeasonalPlantSlot} from '../../../data/assets';
 import type {
   AssetSlot,
@@ -50,6 +50,13 @@ interface ObjectsLayerProps {
   onHoverTip: (tip: string | null) => void;
 }
 
+const ALWAYS_VISIBLE_INTERIOR_LABELS = new Set<string>([
+  'zone-menu',
+  'zone-note',
+  'zone-notice',
+  'zone-about',
+]);
+
 /**
  * Layer 2: Furniture, Props & Interactive Objects Layer
  * - Respects Admin spatialLayout (empty café background mode, per-furniture position/scale/flip/layer/visibility).
@@ -75,6 +82,22 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
   const isEvening = timeOfDay === 'evening';
   const seasonalPlant = resolveSeasonalPlantSlot(assets, season);
   const [hoveredLabelId, setHoveredLabelId] = useState<string | null>(null);
+  const [focusedZoneId, setFocusedZoneId] = useState<string | null>(null);
+  const [isTouchDevice, setIsTouchDevice] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(hover: none), (pointer: coarse)');
+    const sync = () => setIsTouchDevice(mq.matches);
+    sync();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', sync);
+      return () => mq.removeEventListener('change', sync);
+    }
+    mq.addListener(sync);
+    return () => mq.removeListener(sync);
+  }, []);
+
   const {bgAlpha, borderAlpha} = useMemo(
     () => resolveZoneLabelAlpha(spatialLayout),
     [spatialLayout]
@@ -84,7 +107,7 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
     zoneId: string,
     variant: 'primary' | 'secondary'
   ): React.CSSProperties => {
-    const isHovered = hoveredLabelId === zoneId;
+    const isHovered = hoveredLabelId === zoneId || focusedZoneId === zoneId;
     if (isHovered) {
       return {
         backgroundColor: 'rgba(113, 61, 22, 0.95)',
@@ -100,7 +123,7 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
   };
 
   const getLabelSurfaceClasses = (zoneId: string): string => {
-    const isHovered = hoveredLabelId === zoneId;
+    const isHovered = hoveredLabelId === zoneId || focusedZoneId === zoneId;
     const parts: string[] = [];
     if (isHovered || bgAlpha > 0.02 || borderAlpha > 0.02) {
       parts.push('shadow-md');
@@ -471,80 +494,130 @@ export const ObjectsLayer: React.FC<ObjectsLayerProps> = ({
       {!hideZones &&
         resolvedInteriorZones.map((zone) => {
           const isMenuBoard = zone.id === 'zone-menu';
+          const isPrimaryLabel = ALWAYS_VISIBLE_INTERIOR_LABELS.has(zone.id);
+          const isActive = hoveredLabelId === zone.id || focusedZoneId === zone.id;
+          const labelAllowed = !hideZoneLabels && zone.showLabel !== false;
+          const shouldRenderLabel = labelAllowed && (isPrimaryLabel || isActive);
+          const showDotOnAllMobile = !showLabelsOnMobile && labelAllowed;
+          const showTouchSecondaryDot = isTouchDevice && !isPrimaryLabel && labelAllowed;
           const labelPos = resolveZoneLabelCoords(zone);
           return (
             <React.Fragment key={zone.id}>
               <button
                 type="button"
                 onClick={() => onOpenModal(zone.targetPage, zone.menuTab)}
-                onMouseEnter={() => onHoverTip(zone.baristaLine)}
-                onMouseLeave={() => onHoverTip(null)}
+                onMouseEnter={() => {
+                  setHoveredLabelId(zone.id);
+                  onHoverTip(zone.baristaLine);
+                }}
+                onMouseLeave={() => {
+                  setHoveredLabelId((prev) => (prev === zone.id ? null : prev));
+                  onHoverTip(null);
+                }}
+                onFocus={() => {
+                  setFocusedZoneId(zone.id);
+                  onHoverTip(zone.baristaLine);
+                }}
+                onBlur={() => {
+                  setFocusedZoneId((prev) => (prev === zone.id ? null : prev));
+                  onHoverTip(null);
+                }}
                 style={{
                   left: `${zone.leftPct}%`,
                   top: `${zone.topPct}%`,
                   width: `${zone.widthPct}%`,
                   height: `${zone.heightPct}%`,
-                  zIndex: isMenuBoard ? 112 : 110,
+                  zIndex: isMenuBoard ? 112 : isActive ? 114 : 110,
                 }}
-                className="pointer-events-auto group absolute rounded-xs border-2 border-transparent transition-colors duration-150 hover:border-[#F5DFA4]/85 hover:bg-[#FFF5D6]/10 focus-visible:border-[#F5DFA4] focus-visible:outline-none"
+                className="pointer-events-auto group absolute flex items-center justify-center rounded-xs border-2 border-transparent transition-colors duration-150 hover:border-[#F5DFA4]/85 hover:bg-[#FFF5D6]/10 focus-visible:border-[#F5DFA4] focus-visible:outline-none"
                 aria-label={`${zone.label} (${zone.subLabel}) 열기`}
               >
-                {!showLabelsOnMobile && !hideZoneLabels && (
+                {(showDotOnAllMobile || showTouchSecondaryDot) && (
                   <span
+                    aria-hidden="true"
                     style={{
-                      backgroundColor: `rgba(113, 61, 22, ${bgAlpha})`,
-                      borderColor: `rgba(248, 238, 221, ${borderAlpha})`,
+                      backgroundColor: isPrimaryLabel
+                        ? `rgba(113, 61, 22, ${Math.max(0.75, bgAlpha)})`
+                        : 'rgba(113, 61, 22, 0.85)',
+                      borderColor: isPrimaryLabel
+                        ? `rgba(248, 238, 221, ${Math.max(0.85, borderAlpha)})`
+                        : 'rgba(245, 223, 164, 0.9)',
                     }}
-                    className={`flex h-5 w-5 items-center justify-center rounded-xs border text-[10px] font-bold text-[#F8EEDD] md:hidden ${
-                      bgAlpha > 0.02 || borderAlpha > 0.02 ? 'shadow ' : ''
-                    }${bgAlpha > 0.02 ? 'backdrop-blur-[2px]' : 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]'}`}
-                  >
-                    •
-                  </span>
+                    className={`items-center justify-center rounded-full border shadow-sm drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] ${
+                      showTouchSecondaryDot
+                        ? 'flex h-3 w-3 sm:h-3.5 sm:w-3.5'
+                        : 'flex h-3 w-3 md:hidden'
+                    }`}
+                  />
                 )}
               </button>
 
-              {!hideZoneLabels && zone.showLabel !== false && (
-                <button
-                  type="button"
-                  onClick={() => onOpenModal(zone.targetPage, zone.menuTab)}
-                  onMouseEnter={() => {
-                    setHoveredLabelId(zone.id);
-                    onHoverTip(zone.baristaLine);
-                  }}
-                  onMouseLeave={() => {
-                    setHoveredLabelId((prev) => (prev === zone.id ? null : prev));
-                    onHoverTip(null);
-                  }}
-                  onFocus={() => setHoveredLabelId(zone.id)}
-                  onBlur={() => setHoveredLabelId((prev) => (prev === zone.id ? null : prev))}
-                  style={{
-                    left: `${labelPos.xPct}%`,
-                    top: `${labelPos.yPct}%`,
-                    transform: labelPos.transform,
-                    zIndex: isMenuBoard ? 113 : 111,
-                    ...getLabelSurfaceStyle(zone.id, isMenuBoard ? 'primary' : 'secondary'),
-                  }}
-                  className={`pointer-events-auto absolute w-max max-w-none shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xs transition-all duration-150 hover:-translate-y-0.5 focus-visible:outline-none ${
-                    showLabelsOnMobile ? 'inline-flex' : 'hidden md:inline-flex'
-                  } ${
-                    isMenuBoard
-                      ? 'border-2 px-3.5 py-1.5 text-[#F5DFA4] hover:text-[#F8EEDD]'
-                      : 'border px-2.5 py-1 text-[#F8EEDD]'
-                  } ${getLabelSurfaceClasses(zone.id)}`}
-                  aria-label={`${zone.label} (${zone.subLabel}) 열기`}
-                >
-                  <span className="shrink-0">{zoneIconById[zone.id]}</span>
-                  <span
-                    className={`font-pixel leading-none tracking-wide whitespace-nowrap ${
+              {shouldRenderLabel && (
+                isPrimaryLabel ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenModal(zone.targetPage, zone.menuTab)}
+                    onMouseEnter={() => {
+                      setHoveredLabelId(zone.id);
+                      onHoverTip(zone.baristaLine);
+                    }}
+                    onMouseLeave={() => {
+                      setHoveredLabelId((prev) => (prev === zone.id ? null : prev));
+                      onHoverTip(null);
+                    }}
+                    onFocus={() => {
+                      setFocusedZoneId(zone.id);
+                      onHoverTip(zone.baristaLine);
+                    }}
+                    onBlur={() => {
+                      setFocusedZoneId((prev) => (prev === zone.id ? null : prev));
+                      onHoverTip(null);
+                    }}
+                    style={{
+                      left: `${labelPos.xPct}%`,
+                      top: `${labelPos.yPct}%`,
+                      transform: labelPos.transform,
+                      zIndex: isMenuBoard ? 113 : 111,
+                      ...getLabelSurfaceStyle(zone.id, isMenuBoard ? 'primary' : 'secondary'),
+                    }}
+                    className={`pointer-events-auto absolute w-max max-w-none shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xs transition-all duration-150 hover:-translate-y-0.5 focus-visible:outline-none ${
+                      showLabelsOnMobile ? 'inline-flex' : 'hidden md:inline-flex'
+                    } ${
                       isMenuBoard
-                        ? 'text-xs font-bold sm:text-[13px]'
-                        : 'text-[10px] font-semibold sm:text-[11px]'
-                    }`}
+                        ? 'border-2 px-3.5 py-1.5 text-[#F5DFA4] hover:text-[#F8EEDD]'
+                        : 'border px-2.5 py-1 text-[#F8EEDD]'
+                    } ${getLabelSurfaceClasses(zone.id)}`}
+                    aria-label={`${zone.label} (${zone.subLabel}) 열기`}
                   >
-                    {zone.label}
-                  </span>
-                </button>
+                    <span className="shrink-0">{zoneIconById[zone.id]}</span>
+                    <span
+                      className={`font-pixel leading-none tracking-wide whitespace-nowrap ${
+                        isMenuBoard
+                          ? 'text-xs font-bold sm:text-[13px]'
+                          : 'text-[10px] font-semibold sm:text-[11px]'
+                      }`}
+                    >
+                      {zone.label}
+                    </span>
+                  </button>
+                ) : (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      left: `${labelPos.xPct}%`,
+                      top: `${labelPos.yPct}%`,
+                      transform: labelPos.transform,
+                      zIndex: 115,
+                      ...getLabelSurfaceStyle(zone.id, 'secondary'),
+                    }}
+                    className={`pointer-events-none absolute inline-flex w-max max-w-none shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xs border px-2.5 py-1 text-[#F8EEDD] transition-opacity duration-150 ${getLabelSurfaceClasses(zone.id)}`}
+                  >
+                    <span className="shrink-0">{zoneIconById[zone.id]}</span>
+                    <span className="font-pixel text-[10px] font-semibold leading-none tracking-wide whitespace-nowrap sm:text-[11px]">
+                      {zone.label}
+                    </span>
+                  </div>
+                )
               )}
             </React.Fragment>
           );
