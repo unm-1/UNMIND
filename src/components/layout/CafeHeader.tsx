@@ -50,10 +50,10 @@ export const CafeHeader: React.FC<CafeHeaderProps> = ({
         <button
           type="button"
           onClick={() => handleSelect('home')}
-          className="flex shrink-0 items-center gap-2.5 text-left transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#713D16]"
+          className="flex shrink-0 items-center gap-2.5 text-left transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#713D16] lg:gap-3"
           aria-label={`${brand.brandName} 메인 카페로 돌아가기`}
         >
-          <BrandLogoEmblem src={logoAsset?.src} sizeClass="h-9 w-9" />
+          <BrandLogoEmblem src={logoAsset?.src} sizeClass="h-11 w-11 lg:h-12 lg:w-12" />
           <span className="flex flex-col items-start leading-[0.95]">
             <span className="whitespace-nowrap font-pixel text-base font-bold tracking-wider text-[#302019] dark:text-[#F8EEDD]">
               {brand.logoLineOne}

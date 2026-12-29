@@ -11,7 +11,7 @@ interface BrandLogoEmblemProps {
  * Admin-configured logo URLs passed via `src` take precedence over the default asset.
  */
 export const BrandLogoEmblem: React.FC<BrandLogoEmblemProps> = ({
-  src = '/assets/aistudio/unmind-logo_6d3e2a1e.png',
+  src = '/assets/aistudio/unmind-logo-v2_7638a799.png',
   alt = 'UNMIND COFFEE 엠블럼 로고',
   sizeClass = 'h-9 w-9',
 }) => {
