@@ -6,6 +6,7 @@ import {CafeGameWorld, type CafeScene} from './components/game/CafeGameWorld';
 import {CafeMenuBoardModal, type MenuBoardTab} from './components/game/CafeMenuBoardModal';
 import {GameOverlayModal} from './components/game/GameOverlayModal';
 import {CafeHeader} from './components/layout/CafeHeader';
+import {getModalTabsForPage, type ModalGroupTab} from './data/navGroups';
 import {AdminConsolePage} from './components/pages/AdminConsolePage';
 import {
   AboutUsPage,
@@ -132,6 +133,8 @@ export default function App() {
   const [modalPage, setModalPage] = useState<PageId | null>(null);
   const [menuTab, setMenuTab] = useState<MenuBoardTab>('all');
   const [selectedWork, setSelectedWork] = useState<WorkItem | null>(null);
+  const [isLetterDirty, setIsLetterDirty] = useState<boolean>(false);
+  const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
 
   // Visitor Environment State (auto-synced to current date & time unless visitor overrides locally)
   const initialResolvedPreset: AdminDefaultTimePreset =
@@ -454,6 +457,23 @@ export default function App() {
     setModalPage(page);
   };
 
+  const requestPageTransition = useCallback(
+    (nextPage: PageId, action: () => void) => {
+      if (modalPage === 'letter' && isLetterDirty && nextPage !== 'letter') {
+        setPendingNavAction(() => action);
+        return;
+      }
+      action();
+    },
+    [modalPage, isLetterDirty]
+  );
+
+  const handleSelectModalTab = (tab: ModalGroupTab) => {
+    requestPageTransition(tab.targetPage, () => {
+      handleOpenModal(tab.targetPage);
+    });
+  };
+
   const handleToggleRadio = () => {
     if (!publicData.siteSettings.radioEnabled) return;
     const track = radioTracks.find((t) => t.id === activeTrackId) || radioTracks[0];
@@ -610,7 +630,9 @@ export default function App() {
         logoAsset={publicData.assets.brandLogo}
         activeModalPage={modalPage}
         directory={effectiveDirectory}
-        onSelectPage={(page) => handleOpenModal(page)}
+        onSelectPage={(page) =>
+          requestPageTransition(page, () => handleOpenModal(page))
+        }
         onOpenAdmin={navigateToAdmin}
       />
 
@@ -657,7 +679,15 @@ export default function App() {
         isOpen={modalPage !== null}
         enTitle={modalMeta?.enLabel ?? 'CAFÉ'}
         koTitle={modalMeta?.koLabel ?? ''}
-        onClose={() => setModalPage(null)}
+        tabs={getModalTabsForPage(modalPage, effectiveDirectory)}
+        onSelectTab={handleSelectModalTab}
+        onClose={() => {
+          if (pendingNavAction) {
+            setPendingNavAction(null);
+            return;
+          }
+          setModalPage(null);
+        }}
       >
         {(modalPage === 'menu' || modalPage === 'signature' || modalPage === 'seasonal') && (
           <CafeMenuBoardModal
@@ -709,6 +739,7 @@ export default function App() {
             brand={publicData.brand}
             lettersEnabled={publicData.siteSettings.lettersEnabled}
             forbiddenNoticeOverride={publicData.siteSettings.letterForbiddenNotice}
+            onDirtyChange={setIsLetterDirty}
           />
         )}
 
@@ -774,6 +805,51 @@ export default function App() {
           visiblePageIds.has('receipt') ? () => handleOpenModal('receipt') : undefined
         }
       />
+
+      {/* Anonymous Letter Draft-Loss Confirmation Modal */}
+      {pendingNavAction && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-[#140B08]/75 p-4"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="letter-leave-title"
+          aria-describedby="letter-leave-desc"
+          onClick={() => setPendingNavAction(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-sm border-2 border-[#713D16] bg-[#F8EEDD] p-5 text-[#302019] shadow-2xl dark:border-[#AC7D55] dark:bg-[#1E130E] dark:text-[#F8EEDD]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 id="letter-leave-title" className="font-pixel text-sm font-bold text-[#713D16] dark:text-[#F5DFA4]">
+              작성 중인 편지가 있습니다
+            </h3>
+            <p id="letter-leave-desc" className="mt-2 text-xs leading-relaxed text-[#302019]/85 dark:text-[#DCC3A3]">
+              지금 다른 탭으로 이동하면 작성하던 익명 편지 내용과 첨부 파일이 사라집니다. 이동할까요?
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingNavAction(null)}
+                className="min-h-[44px] rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3.5 text-xs font-semibold text-[#302019] transition-colors hover:border-[#713D16] dark:border-[#4A3226] dark:bg-[#241711] dark:text-[#F8EEDD]"
+              >
+                계속 작성하기
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const action = pendingNavAction;
+                  setPendingNavAction(null);
+                  setIsLetterDirty(false);
+                  action();
+                }}
+                className="min-h-[44px] rounded-sm bg-[#713D16] px-3.5 text-xs font-semibold text-[#F8EEDD] transition-colors hover:bg-[#5A2F10] dark:bg-[#AC7D55] dark:text-[#1A100C]"
+              >
+                이동하기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

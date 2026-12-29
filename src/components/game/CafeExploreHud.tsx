@@ -1,4 +1,4 @@
-import React, {useCallback, useRef, useState} from 'react';
+import React, {useCallback, useMemo, useRef, useState} from 'react';
 import {
   ArrowLeft,
   ChevronDown,
@@ -29,6 +29,7 @@ import type {
   WorkItem,
 } from '../../types/cafe';
 import type {MinimapRectPct} from '../../utils/cafeViewport';
+import {getVisibleNavGroups} from '../../data/navGroups';
 import type {MenuBoardTab} from './CafeMenuBoardModal';
 import {RadioQuickMenu} from './RadioQuickMenu';
 
@@ -173,6 +174,27 @@ export const CafeExploreHud: React.FC<CafeExploreHudProps> = ({
 
   const canZoomIn = currentScale < maxScale - 0.01;
   const canZoomOut = currentScale > minScale + 0.01;
+
+  const quickItemByNavId = useMemo(() => {
+    const map = new Map<PageId, ExploreQuickMenuItem>();
+    quickMenuItems.forEach((item) => map.set(item.navId, item));
+    return map;
+  }, [quickMenuItems]);
+
+  const groupedQuickMenu = useMemo(() => {
+    if (!navMenuItems || navMenuItems.length === 0) return [];
+    return getVisibleNavGroups(navMenuItems)
+      .map((group) => ({
+        id: group.id,
+        label: group.label,
+        items: group.visibleItems
+          .map((entry) => quickItemByNavId.get(entry.id))
+          .filter((item): item is ExploreQuickMenuItem => Boolean(item)),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [navMenuItems, quickItemByNavId]);
+
+  const staffQuickItem = quickItemByNavId.get('staff');
 
   return (
     <div
@@ -503,28 +525,88 @@ export const CafeExploreHud: React.FC<CafeExploreHudProps> = ({
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
-              <div className="mt-2 grid grid-cols-1 gap-1">
-                {quickMenuItems.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setOpenDrawer('none');
-                      onOpenModal(item.targetPage, item.menuTab);
-                    }}
-                    className="flex min-h-[38px] items-center gap-2 rounded-xs border border-[#4A3226] bg-[#1B110C] px-2.5 py-1.5 text-left transition-colors hover:border-[#AC7D55] hover:bg-[#302019]"
-                  >
-                    <span className="shrink-0">{item.icon}</span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-pixel text-[10px] font-bold text-[#F8EEDD]">
-                        {item.label}
-                      </span>
-                      <span className="block truncate text-[10px] text-[#DCC3A3]/80">
-                        {item.subLabel}
-                      </span>
-                    </span>
-                  </button>
-                ))}
+              <div className="mt-2 space-y-2.5">
+                {groupedQuickMenu.length > 0 ? (
+                  <>
+                    {groupedQuickMenu.map((group) => (
+                      <div key={group.id}>
+                        <p className="mb-1 px-0.5 font-pixel text-[10px] font-bold tracking-wider text-[#F5DFA4]">
+                          {group.label}
+                        </p>
+                        <div className="grid grid-cols-1 gap-1">
+                          {group.items.map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                setOpenDrawer('none');
+                                onOpenModal(item.targetPage, item.menuTab);
+                              }}
+                              className="flex min-h-[38px] items-center gap-2 rounded-xs border border-[#4A3226] bg-[#1B110C] px-2.5 py-1.5 text-left transition-colors hover:border-[#AC7D55] hover:bg-[#302019]"
+                            >
+                              <span className="shrink-0">{item.icon}</span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate font-pixel text-[10px] font-bold text-[#F8EEDD]">
+                                  {item.label}
+                                </span>
+                                <span className="block truncate text-[10px] text-[#DCC3A3]/80">
+                                  {item.subLabel}
+                                </span>
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                    {staffQuickItem && (
+                      <div className="border-t border-[#4A3226] pt-2">
+                        <button
+                          key={staffQuickItem.id}
+                          type="button"
+                          onClick={() => {
+                            setOpenDrawer('none');
+                            onOpenModal(staffQuickItem.targetPage, staffQuickItem.menuTab);
+                          }}
+                          className="flex min-h-[38px] w-full items-center gap-2 rounded-xs border border-[#AC7D55]/70 bg-[#302019] px-2.5 py-1.5 text-left transition-colors hover:border-[#F5DFA4]"
+                        >
+                          <span className="shrink-0">{staffQuickItem.icon}</span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-pixel text-[10px] font-bold text-[#F5DFA4]">
+                              {staffQuickItem.label}
+                            </span>
+                            <span className="block truncate text-[10px] text-[#DCC3A3]/85">
+                              {staffQuickItem.subLabel}
+                            </span>
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="grid grid-cols-1 gap-1">
+                    {quickMenuItems.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setOpenDrawer('none');
+                          onOpenModal(item.targetPage, item.menuTab);
+                        }}
+                        className="flex min-h-[38px] items-center gap-2 rounded-xs border border-[#4A3226] bg-[#1B110C] px-2.5 py-1.5 text-left transition-colors hover:border-[#AC7D55] hover:bg-[#302019]"
+                      >
+                        <span className="shrink-0">{item.icon}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-pixel text-[10px] font-bold text-[#F8EEDD]">
+                            {item.label}
+                          </span>
+                          <span className="block truncate text-[10px] text-[#DCC3A3]/80">
+                            {item.subLabel}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}

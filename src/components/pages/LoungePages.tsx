@@ -224,12 +224,14 @@ interface LetterBoxPageProps {
   brand: SiteBrandConfig;
   lettersEnabled?: boolean;
   forbiddenNoticeOverride?: string;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
   brand,
   lettersEnabled = false,
   forbiddenNoticeOverride,
+  onDirtyChange,
 }) => {
   const [senderNick, setSenderNick] = useState('');
   const [topic, setTopic] = useState('작품 감상');
@@ -266,6 +268,21 @@ export const LetterBoxPage: React.FC<LetterBoxPageProps> = ({
       pendingFilesRef.current.forEach((pf) => URL.revokeObjectURL(pf.previewUrl));
     };
   }, []);
+
+  const hasUnsavedDraft =
+    message.trim().length > 0 ||
+    pendingFiles.length > 0 ||
+    (senderNick.trim().length > 0 && submitFeedback?.kind !== 'success');
+
+  useEffect(() => {
+    onDirtyChange?.(hasUnsavedDraft);
+  }, [hasUnsavedDraft, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
 
   const turnstileSiteKey = (import.meta.env.VITE_TURNSTILE_SITE_KEY ?? '')
     .trim()

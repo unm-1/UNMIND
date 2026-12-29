@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import {resolveMouseExpressionSlot} from '../../data/assets';
 import {resolveBaristaDialogues} from '../../data/baristaDialogues';
+import {getVisibleNavGroups} from '../../data/navGroups';
 import {usePanZoomViewport} from '../../hooks/usePanZoomViewport';
 import {playCuteMouseSqueak, playCuteStepPop} from '../../services/soundEffects';
 import {
@@ -576,6 +577,11 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
     .filter((spot) => isNavItemVisible(spot.navId))
     .sort((a, b) => (orderByPageId.get(a.navId) ?? 99) - (orderByPageId.get(b.navId) ?? 99));
 
+  const mobileRoomByNavId = new Map(mobileRooms.map((spot) => [spot.navId, spot]));
+  const mobileGroupCards =
+    navMenuItems && navMenuItems.length > 0 ? getVisibleNavGroups(navMenuItems) : [];
+  const staffMobileRoom = mobileRoomByNavId.get('staff');
+
   const handleDoorEnter = () => {
     setSpeechPopupOpen(false);
     setIsRelocatingMouse(false);
@@ -1072,27 +1078,55 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
           </button>
         </div>
 
-        {/* Mobile / Small-Tablet Touch Room Dock */}
+        {/* Mobile / Small-Tablet 2x2 Group Card Dock */}
         {scene === 'interior' ? (
-          <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-3 md:hidden">
-            {mobileRooms.map((spot) => (
+          <div className="mt-2.5 space-y-2 md:hidden">
+            {mobileGroupCards.length > 0 && (
+              <div className="grid grid-cols-2 gap-2">
+                {mobileGroupCards.map((group) => {
+                  const firstSpot = mobileRoomByNavId.get(group.firstVisiblePage);
+                  return (
+                    <button
+                      key={group.id}
+                      type="button"
+                      onClick={() =>
+                        onOpenModal(
+                          firstSpot?.targetPage ?? group.firstVisiblePage,
+                          firstSpot?.menuTab
+                        )
+                      }
+                      className="flex min-h-[58px] min-w-0 items-center gap-2 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-2.5 py-2 text-left transition-colors active:bg-[#F3E6D0] dark:border-[#4A3226] dark:bg-[#241711]"
+                    >
+                      <span className="shrink-0">{firstSpot?.icon}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-pixel text-[11px] font-bold text-[#302019] dark:text-[#F8EEDD]">
+                          {group.label}
+                        </span>
+                        <span className="mt-0.5 block truncate text-[10px] text-[#713D16] dark:text-[#DCC3A3]">
+                          {group.summaryLine}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {staffMobileRoom && (
               <button
-                key={spot.id}
                 type="button"
-                onClick={() => onOpenModal(spot.targetPage, spot.menuTab)}
-                className="flex min-h-[50px] items-center gap-2.5 rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-2 text-left transition-colors active:bg-[#F3E6D0] dark:border-[#4A3226] dark:bg-[#241711]"
+                onClick={() =>
+                  onOpenModal(staffMobileRoom.targetPage, staffMobileRoom.menuTab)
+                }
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-sm border border-[#713D16] bg-[#713D16] px-3 py-2 text-left text-[#F8EEDD] transition-colors active:bg-[#5A2F10] dark:border-[#AC7D55] dark:bg-[#4A3226]"
               >
-                <span className="shrink-0">{spot.icon}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-pixel text-[11px] font-bold text-[#302019] dark:text-[#F8EEDD]">
-                    {spot.label}
-                  </span>
-                  <span className="block truncate text-[10px] text-[#713D16] dark:text-[#DCC3A3]">
-                    {spot.subLabel}
-                  </span>
+                <span className="shrink-0">{staffMobileRoom.icon}</span>
+                <span className="font-pixel text-[11px] font-bold">
+                  {staffMobileRoom.label}
                 </span>
+                <span className="text-[10px] opacity-90">{staffMobileRoom.subLabel}</span>
               </button>
-            ))}
+            )}
           </div>
         ) : (
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2.5 md:hidden">
