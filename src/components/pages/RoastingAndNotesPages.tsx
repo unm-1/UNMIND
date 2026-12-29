@@ -294,7 +294,7 @@ export const RoastingRoomPage: React.FC<RoastingPageProps> = ({
                     <div>
                       {/* Top: Thumb + Title */}
                       <div className="flex items-start gap-3.5">
-                        <div className="h-20 w-16 shrink-0 overflow-hidden rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] dark:border-[#4A3226]">
+                        <div className="aspect-[2/3] w-16 shrink-0 overflow-hidden rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] dark:border-[#4A3226]">
                           <SafeImage
                             src={thumbSrc}
                             alt={`${work.title} 썸네일`}

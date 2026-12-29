@@ -1426,7 +1426,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
           >
             <GripVertical className="h-4 w-4" />
           </button>
-          <div className="h-14 w-11 shrink-0 overflow-hidden rounded-xs border border-[#DCC3A3] dark:border-[#4A3226]">
+          <div className="aspect-[2/3] w-11 shrink-0 overflow-hidden rounded-xs border border-[#DCC3A3] dark:border-[#4A3226]">
             <SafeImage
               src={w.thumbnailUrl || assets[w.coverAssetKey]?.src}
               alt={w.title}
@@ -3235,7 +3235,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                       MENU &amp; TASTING LIVE PREVIEW
                     </p>
                     <div className="flex items-start gap-3 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3 dark:border-[#4A3226] dark:bg-[#1B110C]">
-                      <div className="h-24 w-18 shrink-0 overflow-hidden rounded-sm border border-[#DCC3A3] dark:border-[#4A3226]">
+                      <div className="aspect-[2/3] w-16 shrink-0 overflow-hidden rounded-sm border border-[#DCC3A3] dark:border-[#4A3226]">
                         <SafeImage
                           src={editingWork.thumbnailUrl || assets[editingWork.coverAssetKey]?.src}
                           alt={editingWork.title || '미리보기'}

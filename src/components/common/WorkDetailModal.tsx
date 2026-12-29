@@ -141,7 +141,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
                 alt={`${work.title} 작품 일러스트`}
                 fallbackTitle={work.title}
                 loading="lazy"
-                className="aspect-[3/4] w-full object-cover"
+                className="aspect-[2/3] w-full object-cover"
               />
             </div>
             <p className="mt-2.5 text-xs text-[#713D16]/80 dark:text-[#DCC3A3]/80">

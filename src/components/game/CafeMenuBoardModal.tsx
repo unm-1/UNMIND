@@ -171,7 +171,7 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
         onClick={() => onSelectWork(work)}
         className="group flex w-full items-start gap-4 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3.5 text-left transition-colors hover:border-[#713D16] hover:bg-[#F3E6D0] dark:border-[#4A3226] dark:bg-[#1B110C] dark:hover:border-[#AC7D55] dark:hover:bg-[#2A1B14]"
       >
-        <div className="h-20 w-16 shrink-0 overflow-hidden rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] dark:border-[#4A3226]">
+        <div className="aspect-[2/3] w-16 shrink-0 overflow-hidden rounded-sm border border-[#DCC3A3] bg-[#EFE3CE] dark:border-[#4A3226]">
           <SafeImage
             src={thumbSrc}
             alt={`${work.title} 썸네일`}
