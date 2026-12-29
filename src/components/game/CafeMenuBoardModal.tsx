@@ -119,18 +119,13 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
     [publicWorks, seriesCatalog]
   );
 
-  const signatureWorks = useMemo(
-    () => publicWorks.filter((w) => w.category === 'signature'),
-    [publicWorks]
-  );
-
   const signatureGroups = useMemo(() => {
-    const orderedSeries = sortSeriesByMode(effectiveSeries, signatureWorks, sortMode, true);
+    const orderedSeries = sortSeriesByMode(effectiveSeries, publicWorks, sortMode, true);
     const assignedWorkIds = new Set<string>();
     const seriesBuckets: Array<{series: WorkSeriesItem; items: WorkItem[]}> = [];
 
     orderedSeries.forEach((series) => {
-      const members = signatureWorks.filter((w) => isWorkInSeries(w, series));
+      const members = publicWorks.filter((w) => isWorkInSeries(w, series));
       if (members.length === 0) return;
       members.forEach((m) => assignedWorkIds.add(m.id));
       seriesBuckets.push({
@@ -140,22 +135,28 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
     });
 
     const uncategorized = sortWorksByMode(
-      signatureWorks.filter((w) => !assignedWorkIds.has(w.id)),
+      publicWorks.filter((w) => w.category === 'signature' && !assignedWorkIds.has(w.id)),
       sortMode
     );
 
-    return {seriesBuckets, uncategorized};
-  }, [effectiveSeries, signatureWorks, sortMode]);
+    const sectionTotalCount =
+      seriesBuckets.reduce((sum, bucket) => sum + bucket.items.length, 0) +
+      uncategorized.length;
+
+    return {seriesBuckets, uncategorized, assignedWorkIds, sectionTotalCount};
+  }, [effectiveSeries, publicWorks, sortMode]);
 
   const seasonalWorks = useMemo(() => getSeasonalWorks(publicWorks), [publicWorks]);
   const baristaPickWorks = useMemo(() => getBaristaPickWorks(publicWorks), [publicWorks]);
   const singleWorks = useMemo(
     () =>
       sortWorksByMode(
-        publicWorks.filter((w) => w.category === 'single'),
+        publicWorks.filter(
+          (w) => w.category === 'single' && !signatureGroups.assignedWorkIds.has(w.id)
+        ),
         sortMode
       ),
-    [publicWorks, sortMode]
+    [publicWorks, sortMode, signatureGroups.assignedWorkIds]
   );
 
   const renderMenuRow = (work: WorkItem, showUpdatedBadge = false) => {
@@ -303,7 +304,7 @@ export const CafeMenuBoardModal: React.FC<CafeMenuBoardModalProps> = ({
               </h3>
             </div>
             <span className="font-mono-tabular text-xs text-[#302019]/70 dark:text-[#DCC3A3]/70">
-              {signatureWorks.length}종
+              {signatureGroups.sectionTotalCount}종
             </span>
           </div>
 

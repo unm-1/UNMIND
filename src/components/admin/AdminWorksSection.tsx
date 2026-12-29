@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -143,6 +143,10 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
   const [editingSeries, setEditingSeries] = useState<WorkSeriesItem | null>(null);
   const [isNewSeries, setIsNewSeries] = useState(false);
   const [dragSeriesId, setDragSeriesId] = useState<string | null>(null);
+  const [dragOverSeriesTarget, setDragOverSeriesTarget] = useState<{
+    seriesId: string;
+    position: 'before' | 'after';
+  } | null>(null);
 
   // Filter, collapse, sort state
   const activeSortMode = normalizeWorkSortMode(siteSettings.menuSortMode);
@@ -153,11 +157,24 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
   const [dragWorkState, setDragWorkState] = useState<{workId: string; groupKey: string} | null>(
     null
   );
+  const [dragOverWorkTarget, setDragOverWorkTarget] = useState<{
+    workId?: string;
+    groupKey: string;
+    position: 'before' | 'after' | 'header';
+  } | null>(null);
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
   const [optimisticSeriesCatalog, setOptimisticSeriesCatalog] = useState<WorkSeriesItem[] | null>(
     null
   );
   const [optimisticWorks, setOptimisticWorks] = useState<WorkItem[] | null>(null);
   const [orderBusy, setOrderBusy] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+      activeDragCleanupRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!orderBusy) {
@@ -290,7 +307,6 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
   const isReorderAllowed =
     activeSortMode === 'manual' &&
     !searchQuery.trim() &&
-    filterSeriesId === 'ALL' &&
     filterVisibility === 'ALL';
 
   /* ------------------------------------------------------------------------ */
@@ -403,19 +419,27 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
     }
   };
 
-  const handleDropSeriesOrder = async (targetSeriesId: string) => {
-    if (orderBusy || !dragSeriesId || dragSeriesId === targetSeriesId) {
+  const handleDropSeriesOrder = async (
+    sourceSeriesId: string,
+    targetSeriesId: string,
+    position: 'before' | 'after' = 'before'
+  ) => {
+    if (orderBusy || !sourceSeriesId || sourceSeriesId === targetSeriesId) {
       setDragSeriesId(null);
+      setDragOverSeriesTarget(null);
       return;
     }
-    const fromIdx = manualSeriesList.findIndex((s) => s.id === dragSeriesId);
-    const toIdx = manualSeriesList.findIndex((s) => s.id === targetSeriesId);
+    const fromIdx = manualSeriesList.findIndex((s) => s.id === sourceSeriesId);
+    const rawToIdx = manualSeriesList.findIndex((s) => s.id === targetSeriesId);
     setDragSeriesId(null);
-    if (fromIdx < 0 || toIdx < 0) return;
+    setDragOverSeriesTarget(null);
+    if (fromIdx < 0 || rawToIdx < 0) return;
 
     const copy = [...manualSeriesList];
     const [moved] = copy.splice(fromIdx, 1);
-    copy.splice(toIdx, 0, moved);
+    const adjustedBaseIdx = rawToIdx > fromIdx ? rawToIdx - 1 : rawToIdx;
+    const insertIdx = position === 'after' ? adjustedBaseIdx + 1 : adjustedBaseIdx;
+    copy.splice(Math.max(0, Math.min(copy.length, insertIdx)), 0, moved);
     const reindexed = copy.map((s, idx) => ({...s, sortOrder: idx + 1}));
 
     const prevOptimistic = optimisticSeriesCatalog;
@@ -440,6 +464,71 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
     } finally {
       setOrderBusy(false);
     }
+  };
+
+  const handleStartSeriesPointerDrag = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    sourceSeriesId: string
+  ) => {
+    if (orderBusy) return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    activeDragCleanupRef.current?.();
+    setDragSeriesId(sourceSeriesId);
+    setDragOverSeriesTarget(null);
+
+    let lastTarget: {seriesId: string; position: 'before' | 'after'} | null = null;
+
+    const handleMove = (ev: PointerEvent) => {
+      const el = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
+      const row = el?.closest('[data-series-drop-id]') as HTMLElement | null;
+      if (!row) {
+        lastTarget = null;
+        setDragOverSeriesTarget(null);
+        return;
+      }
+      const targetId = row.dataset.seriesDropId || '';
+      if (!targetId || targetId === sourceSeriesId) {
+        lastTarget = null;
+        setDragOverSeriesTarget(null);
+        return;
+      }
+      const rect = row.getBoundingClientRect();
+      const position: 'before' | 'after' =
+        ev.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+      lastTarget = {seriesId: targetId, position};
+      setDragOverSeriesTarget(lastTarget);
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleCancel);
+      activeDragCleanupRef.current = null;
+    };
+
+    const handleUp = () => {
+      cleanup();
+      if (lastTarget) {
+        void handleDropSeriesOrder(sourceSeriesId, lastTarget.seriesId, lastTarget.position);
+      } else {
+        setDragSeriesId(null);
+        setDragOverSeriesTarget(null);
+      }
+    };
+
+    const handleCancel = () => {
+      cleanup();
+      setDragSeriesId(null);
+      setDragOverSeriesTarget(null);
+    };
+
+    activeDragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleCancel);
   };
 
   const handleDeleteSeries = (series: WorkSeriesItem) => {
@@ -584,47 +673,244 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
     }
   };
 
-  const handleDropWorkInGroup = async (
-    groupKey: string,
-    groupWorks: WorkItem[],
-    targetWorkId: string
+  const handleDropWorkTarget = async (
+    sourceWorkId: string,
+    sourceGroupKey: string,
+    target: {workId?: string; groupKey: string; position: 'before' | 'after' | 'header'}
   ) => {
-    if (!dragWorkState) return;
-    const {workId: sourceWorkId, groupKey: sourceGroupKey} = dragWorkState;
     setDragWorkState(null);
+    setDragOverWorkTarget(null);
 
     if (orderBusy) return;
     if (!isReorderAllowed) {
-      onToast('info', '수동 정렬 모드 및 전체 보기 상태에서만 드래그 정렬이 가능합니다.');
-      return;
-    }
-    if (sourceGroupKey !== groupKey || sourceWorkId === targetWorkId) {
+      onToast('info', '수동 정렬 모드 및 전체 보기(검색 해제) 상태에서만 드래그 정렬이 가능합니다.');
       return;
     }
 
-    const fromIdx = groupWorks.findIndex((w) => w.id === sourceWorkId);
-    const toIdx = groupWorks.findIndex((w) => w.id === targetWorkId);
-    if (fromIdx < 0 || toIdx < 0) return;
+    const sourceWork = currentWorks.find((w) => w.id === sourceWorkId);
+    if (!sourceWork) return;
 
-    const copy = [...groupWorks];
-    const [moved] = copy.splice(fromIdx, 1);
-    copy.splice(toIdx, 0, moved);
+    const getGroupMembers = (gKey: string): WorkItem[] => {
+      if (gKey === 'UNASSIGNED') {
+        const assigned = new Set<string>();
+        manualSeriesList.forEach((ser) => {
+          currentWorks.filter((w) => isWorkInSeries(w, ser)).forEach((w) => assigned.add(w.id));
+        });
+        return sortWorksByMode(
+          currentWorks.filter((w) => !assigned.has(w.id)),
+          'manual'
+        );
+      }
+      const ser = manualSeriesList.find((s) => s.id === gKey);
+      if (!ser) return [];
+      return sortWorksByMode(
+        currentWorks.filter((w) => isWorkInSeries(w, ser)),
+        'manual'
+      );
+    };
 
-    const {updates, optimisticList} = buildGroupReindexResult(groupKey, copy);
+    // Case 1: Reorder within same group
+    if (sourceGroupKey === target.groupKey) {
+      if (target.position === 'header' || !target.workId || target.workId === sourceWorkId) {
+        return;
+      }
+      const groupWorks = getGroupMembers(sourceGroupKey);
+      const fromIdx = groupWorks.findIndex((w) => w.id === sourceWorkId);
+      const rawToIdx = groupWorks.findIndex((w) => w.id === target.workId);
+      if (fromIdx < 0 || rawToIdx < 0) return;
+
+      const copy = [...groupWorks];
+      const [moved] = copy.splice(fromIdx, 1);
+      const adjustedBaseIdx = rawToIdx > fromIdx ? rawToIdx - 1 : rawToIdx;
+      const insertIdx = target.position === 'after' ? adjustedBaseIdx + 1 : adjustedBaseIdx;
+      copy.splice(Math.max(0, Math.min(copy.length, insertIdx)), 0, moved);
+
+      const {updates, optimisticList} = buildGroupReindexResult(sourceGroupKey, copy);
+      const prevOptimisticWorks = optimisticWorks;
+      setOptimisticWorks(optimisticList);
+      setOrderBusy(true);
+      try {
+        await firestoreService.reorderWorksManualBatch(updates, `작품 드래그 정렬: ${moved.title}`);
+        await onReload();
+        setOptimisticWorks(null);
+        onToast('info', `"${moved.title}" 순서를 변경했습니다.`);
+      } catch (err) {
+        setOptimisticWorks(prevOptimisticWorks);
+        onToast('error', `드래그 정렬 실패: ${formatSafeErrorMessage(err)}`);
+      } finally {
+        setOrderBusy(false);
+      }
+      return;
+    }
+
+    // Case 2: Move across series (or into UNASSIGNED) and place at target position
+    const targetSeries =
+      target.groupKey === 'UNASSIGNED'
+        ? undefined
+        : manualSeriesList.find((s) => s.id === target.groupKey);
+    const updatedSource: WorkItem = {
+      ...sourceWork,
+      seriesId: targetSeries ? targetSeries.id : '',
+      seriesName: targetSeries ? targetSeries.name : '',
+    };
+
+    const destGroup = getGroupMembers(target.groupKey).filter((w) => w.id !== sourceWorkId);
+    let insertIdx = 0;
+    if (target.position !== 'header' && target.workId) {
+      const idx = destGroup.findIndex((w) => w.id === target.workId);
+      if (idx >= 0) {
+        insertIdx = target.position === 'after' ? idx + 1 : idx;
+      } else {
+        insertIdx = destGroup.length;
+      }
+    }
+    destGroup.splice(Math.max(0, Math.min(destGroup.length, insertIdx)), 0, updatedSource);
+
+    const assignedIds = new Set<string>();
+    const combined: WorkItem[] = [];
+    manualSeriesList.forEach((ser) => {
+      const members =
+        ser.id === target.groupKey
+          ? destGroup
+          : sortWorksByMode(
+              currentWorks.filter((w) => w.id !== sourceWorkId && isWorkInSeries(w, ser)),
+              'manual'
+            );
+      members.forEach((m) => {
+        assignedIds.add(m.id);
+        combined.push(m);
+      });
+    });
+    const uncategorized =
+      target.groupKey === 'UNASSIGNED'
+        ? destGroup
+        : sortWorksByMode(
+            currentWorks.filter((w) => w.id !== sourceWorkId && !assignedIds.has(w.id)),
+            'manual'
+          );
+    uncategorized.forEach((m) => combined.push(m));
+
+    const orderUpdates = combined.map((w, idx) => ({id: w.id, sortOrder: idx + 1}));
+    const orderById = new Map(orderUpdates.map((u) => [u.id, u.sortOrder]));
+    const optimisticList = currentWorks.map((w) =>
+      w.id === sourceWorkId
+        ? {...updatedSource, sortOrder: orderById.get(w.id) ?? w.sortOrder}
+        : orderById.has(w.id)
+          ? {...w, sortOrder: orderById.get(w.id)!}
+          : w
+    );
+
     const prevOptimisticWorks = optimisticWorks;
     setOptimisticWorks(optimisticList);
     setOrderBusy(true);
     try {
-      await firestoreService.reorderWorksManualBatch(updates, `작품 드래그 정렬: ${moved.title}`);
+      await firestoreService.saveWorkWithMeta(
+        {...updatedSource, sortOrder: orderById.get(sourceWorkId) ?? updatedSource.sortOrder},
+        false,
+        {stampSiteEdited: false}
+      );
+      await firestoreService.reorderWorksManualBatch(
+        orderUpdates,
+        `작품 시리즈 드래그 이동: ${sourceWork.title}`
+      );
       await onReload();
       setOptimisticWorks(null);
-      onToast('info', `"${moved.title}" 순서를 변경했습니다.`);
+      onToast(
+        'success',
+        targetSeries
+          ? `"${sourceWork.title}" 작품을 "${targetSeries.name}" 시리즈로 이동했습니다.`
+          : `"${sourceWork.title}" 작품을 단독·미분류로 이동했습니다.`
+      );
     } catch (err) {
       setOptimisticWorks(prevOptimisticWorks);
-      onToast('error', `드래그 정렬 실패: ${formatSafeErrorMessage(err)}`);
+      onToast('error', `드래그 이동 실패: ${formatSafeErrorMessage(err)}`);
     } finally {
       setOrderBusy(false);
     }
+  };
+
+  const handleStartWorkPointerDrag = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    workId: string,
+    groupKey: string
+  ) => {
+    if (orderBusy) return;
+    if (!isReorderAllowed) {
+      onToast('info', '수동 정렬 모드 및 검색 해제 상태에서만 드래그 정렬이 가능합니다.');
+      return;
+    }
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    activeDragCleanupRef.current?.();
+    setDragWorkState({workId, groupKey});
+    setDragOverWorkTarget(null);
+
+    let lastTarget: {
+      workId?: string;
+      groupKey: string;
+      position: 'before' | 'after' | 'header';
+    } | null = null;
+
+    const handleMove = (ev: PointerEvent) => {
+      const el = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
+      const workRow = el?.closest('[data-work-drop-id]') as HTMLElement | null;
+      if (workRow) {
+        const targetWorkId = workRow.dataset.workDropId || '';
+        const targetGroupKey = workRow.dataset.workGroupKey || '';
+        if (!targetWorkId || !targetGroupKey || targetWorkId === workId) {
+          lastTarget = null;
+          setDragOverWorkTarget(null);
+          return;
+        }
+        const rect = workRow.getBoundingClientRect();
+        const position: 'before' | 'after' =
+          ev.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+        lastTarget = {workId: targetWorkId, groupKey: targetGroupKey, position};
+        setDragOverWorkTarget(lastTarget);
+        return;
+      }
+      const headerEl = el?.closest('[data-series-bucket-key]') as HTMLElement | null;
+      if (headerEl) {
+        const targetGroupKey = headerEl.dataset.seriesBucketKey || '';
+        if (targetGroupKey && targetGroupKey !== groupKey) {
+          lastTarget = {groupKey: targetGroupKey, position: 'header'};
+          setDragOverWorkTarget(lastTarget);
+          return;
+        }
+      }
+      lastTarget = null;
+      setDragOverWorkTarget(null);
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleCancel);
+      activeDragCleanupRef.current = null;
+    };
+
+    const handleUp = () => {
+      cleanup();
+      if (lastTarget) {
+        void handleDropWorkTarget(workId, groupKey, lastTarget);
+      } else {
+        setDragWorkState(null);
+        setDragOverWorkTarget(null);
+      }
+    };
+
+    const handleCancel = () => {
+      cleanup();
+      setDragWorkState(null);
+      setDragOverWorkTarget(null);
+    };
+
+    activeDragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleCancel);
   };
 
   const handleMoveWorkToSeries = async (work: WorkItem, nextSeriesId: string) => {
@@ -1103,38 +1389,43 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
   ) => {
     const seasonalOn = w.isSeasonal ?? w.category === 'seasonal';
     const externalLinksOn = w.showExternalLinks !== false;
+    const isDraggingThis = dragWorkState?.workId === w.id;
+    const dropPos =
+      dragOverWorkTarget?.workId === w.id && dragOverWorkTarget?.groupKey === groupKey
+        ? dragOverWorkTarget.position
+        : null;
     return (
       <div
         key={w.id}
-        draggable={isReorderAllowed && !orderBusy}
-        onDragStart={() => {
-          if (isReorderAllowed && !orderBusy) {
-            setDragWorkState({workId: w.id, groupKey});
-          }
-        }}
-        onDragOver={(e) => {
-          if (isReorderAllowed && !orderBusy && dragWorkState?.groupKey === groupKey) {
-            e.preventDefault();
-          }
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          void handleDropWorkInGroup(groupKey, groupItems, w.id);
-        }}
-        onDragEnd={() => setDragWorkState(null)}
-        className={`flex flex-col gap-3 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between ${
-          dragWorkState?.workId === w.id ? 'bg-[#F3E6D0] opacity-70 dark:bg-[#2A1B14]' : ''
+        data-work-drop-id={w.id}
+        data-work-group-key={groupKey}
+        className={`relative flex flex-col gap-3 px-4 py-3 text-xs transition-colors sm:flex-row sm:items-center sm:justify-between ${
+          isDraggingThis
+            ? 'bg-[#EAD7BA] opacity-70 ring-1 ring-inset ring-[#713D16] dark:bg-[#2A1B14] dark:ring-[#F5DFA4]'
+            : ''
+        } ${
+          dropPos === 'before'
+            ? 'border-t-2 border-t-[#713D16] dark:border-t-[#F5DFA4]'
+            : dropPos === 'after'
+              ? 'border-b-2 border-b-[#713D16] dark:border-b-[#F5DFA4]'
+              : ''
         }`}
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          {isReorderAllowed && (
-            <span
-              className="hidden cursor-grab text-[#713D16]/60 sm:inline-flex dark:text-[#AC7D55]/60"
-              title="드래그하여 순서 이동"
-            >
-              <GripVertical className="h-4 w-4" />
-            </span>
-          )}
+          <button
+            type="button"
+            disabled={!isReorderAllowed || orderBusy}
+            onPointerDown={(e) => handleStartWorkPointerDrag(e, w.id, groupKey)}
+            aria-label={`${w.title} 드래그하여 순서 이동`}
+            title={
+              isReorderAllowed
+                ? '잡고 위아래로 드래그해 순서 변경 (다른 시리즈로도 이동 가능)'
+                : '수동 정렬 모드에서 활성화'
+            }
+            className="inline-flex h-7 w-6 shrink-0 touch-none items-center justify-center rounded-xs text-[#713D16]/70 transition-colors hover:bg-[#E5D2B5] hover:text-[#713D16] active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-30 sm:cursor-grab dark:text-[#AC7D55]/75 dark:hover:bg-[#332219] dark:hover:text-[#F5DFA4]"
+          >
+            <GripVertical className="h-4 w-4" />
+          </button>
           <div className="h-14 w-11 shrink-0 overflow-hidden rounded-xs border border-[#DCC3A3] dark:border-[#4A3226]">
             <SafeImage
               src={w.thumbnailUrl || assets[w.coverAssetKey]?.src}
@@ -1399,6 +1690,22 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                 </button>
               </div>
 
+              {activeSortMode !== 'manual' && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xs border border-[#AC7D55] bg-[#FFF4DC] px-3 py-2 text-[11px] text-[#5C3010] dark:border-[#8C6440] dark:bg-[#2A1B10] dark:text-[#F5DFA4]">
+                  <span>
+                    현재 메뉴 정렬이 <strong>{WORK_SORT_MODE_LABELS[activeSortMode]}</strong>이라 시리즈 수동 순서가 반영되지 않습니다.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={orderBusy}
+                    onClick={() => void handleChangeSortMode('manual')}
+                    className="rounded-xs bg-[#713D16] px-2.5 py-1 font-semibold text-[#F8EEDD] disabled:opacity-50 dark:bg-[#AC7D55] dark:text-[#1A100C]"
+                  >
+                    수동 정렬로 전환
+                  </button>
+                </div>
+              )}
+
               {editingSeries && (
                 <form
                   onSubmit={handleSaveSeries}
@@ -1507,27 +1814,37 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                 <div className="space-y-2">
                   {manualSeriesList.map((ser, idx, arr) => {
                       const memberCount = currentWorks.filter((w) => isWorkInSeries(w, ser)).length;
+                      const seriesDropPos =
+                        dragOverSeriesTarget?.seriesId === ser.id
+                          ? dragOverSeriesTarget.position
+                          : null;
                       return (
                         <div
                           key={ser.id}
-                          draggable={!orderBusy}
-                          onDragStart={() => {
-                            if (!orderBusy) setDragSeriesId(ser.id);
-                          }}
-                          onDragOver={(e) => {
-                            if (!orderBusy) e.preventDefault();
-                          }}
-                          onDrop={(e) => {
-                            e.preventDefault();
-                            void handleDropSeriesOrder(ser.id);
-                          }}
-                          onDragEnd={() => setDragSeriesId(null)}
-                          className={`flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3 text-xs dark:border-[#4A3226] dark:bg-[#241711] ${
-                            dragSeriesId === ser.id ? 'opacity-60' : ''
+                          data-series-drop-id={ser.id}
+                          className={`flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-3 text-xs transition-colors dark:border-[#4A3226] dark:bg-[#241711] ${
+                            dragSeriesId === ser.id
+                              ? 'opacity-65 ring-1 ring-inset ring-[#713D16] dark:ring-[#F5DFA4]'
+                              : ''
+                          } ${
+                            seriesDropPos === 'before'
+                              ? 'border-t-2 border-t-[#713D16] dark:border-t-[#F5DFA4]'
+                              : seriesDropPos === 'after'
+                                ? 'border-b-2 border-b-[#713D16] dark:border-b-[#F5DFA4]'
+                                : ''
                           }`}
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
-                            <GripVertical className="hidden h-4 w-4 shrink-0 cursor-grab opacity-50 sm:block" />
+                            <button
+                              type="button"
+                              disabled={orderBusy}
+                              onPointerDown={(e) => handleStartSeriesPointerDrag(e, ser.id)}
+                              aria-label={`${ser.name} 드래그하여 시리즈 순서 이동`}
+                              title="잡고 위아래로 드래그해 시리즈 순서 변경"
+                              className="inline-flex h-7 w-6 shrink-0 touch-none items-center justify-center rounded-xs text-[#713D16]/70 hover:bg-[#E5D2B5] active:cursor-grabbing disabled:opacity-35 sm:cursor-grab dark:text-[#AC7D55]/75 dark:hover:bg-[#332219]"
+                            >
+                              <GripVertical className="h-4 w-4" />
+                            </button>
                             {ser.coverUrl && (
                               <div className="h-9 w-9 shrink-0 overflow-hidden rounded-xs border border-[#DCC3A3] dark:border-[#4A3226]">
                                 <SafeImage
@@ -3075,17 +3392,27 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
           <div className="space-y-4">
             {groupedBuckets.seriesBuckets.map(({groupKey, series, allItems, visibleItems}) => {
               const isCollapsed = Boolean(collapsedSeries[groupKey]);
+              const isHeaderDropTarget =
+                dragOverWorkTarget?.position === 'header' &&
+                dragOverWorkTarget?.groupKey === groupKey;
               return (
                 <div
                   key={groupKey}
-                  className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] dark:border-[#4A3226] dark:bg-[#1B110C]"
+                  className={`rounded-sm border bg-[#F8EEDD] dark:bg-[#1B110C] ${
+                    isHeaderDropTarget
+                      ? 'border-2 border-[#713D16] dark:border-[#F5DFA4]'
+                      : 'border-[#DCC3A3] dark:border-[#4A3226]'
+                  }`}
                 >
                   <button
                     type="button"
+                    data-series-bucket-key={groupKey}
                     onClick={() =>
                       setCollapsedSeries((prev) => ({...prev, [groupKey]: !isCollapsed}))
                     }
-                    className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left"
+                    className={`flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition-colors ${
+                      isHeaderDropTarget ? 'bg-[#EAD7BA] dark:bg-[#2A1B14]' : ''
+                    }`}
                   >
                     <div className="flex min-w-0 items-center gap-2">
                       {isCollapsed ? (
@@ -3135,17 +3462,30 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
               );
             })}
 
-            {groupedBuckets.showUncategorized && (
-              <div className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] dark:border-[#4A3226] dark:bg-[#1B110C]">
+            {groupedBuckets.showUncategorized && (() => {
+              const isUnassignedDropTarget =
+                dragOverWorkTarget?.position === 'header' &&
+                dragOverWorkTarget?.groupKey === 'UNASSIGNED';
+              return (
+              <div
+                className={`rounded-sm border bg-[#F8EEDD] dark:bg-[#1B110C] ${
+                  isUnassignedDropTarget
+                    ? 'border-2 border-[#713D16] dark:border-[#F5DFA4]'
+                    : 'border-[#DCC3A3] dark:border-[#4A3226]'
+                }`}
+              >
                 <button
                   type="button"
+                  data-series-bucket-key="UNASSIGNED"
                   onClick={() =>
                     setCollapsedSeries((prev) => ({
                       ...prev,
                       UNASSIGNED: !prev.UNASSIGNED,
                     }))
                   }
-                  className="flex w-full items-center justify-between px-4 py-3 text-left"
+                  className={`flex w-full items-center justify-between px-4 py-3 text-left transition-colors ${
+                    isUnassignedDropTarget ? 'bg-[#EAD7BA] dark:bg-[#2A1B14]' : ''
+                  }`}
                 >
                   <div className="flex items-center gap-2">
                     {collapsedSeries.UNASSIGNED ? (
@@ -3176,7 +3516,8 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                   </div>
                 )}
               </div>
-            )}
+              );
+            })()}
           </div>
         </div>
       )}
