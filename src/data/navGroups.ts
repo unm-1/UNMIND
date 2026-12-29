@@ -33,7 +33,7 @@ export const NAV_GROUPS: readonly NavGroupDefinition[] = [
       menu: '작품 메뉴판',
       signature: '작품 메뉴판',
       seasonal: '작품 메뉴판',
-      roasting: '예정작',
+      roasting: '테이스팅 · 예정작',
     },
   },
   {
@@ -138,6 +138,9 @@ export function getVisibleNavGroups(directory: NavDirectoryItem[]): ResolvedNavG
           Boolean(row.entry && row.entry.item.visible !== false)
       )
       .sort((a, b) => {
+        if (group.id === 'menu') {
+          return a.defaultIdx - b.defaultIdx;
+        }
         const orderA = getItemOrder(a.entry.item, a.entry.index + 1);
         const orderB = getItemOrder(b.entry.item, b.entry.index + 1);
         return orderA - orderB || a.defaultIdx - b.defaultIdx;
@@ -183,52 +186,33 @@ export function getModalTabsForPage(
   if (!resolvedGroup) return [];
 
   if (groupDef.id === 'menu') {
-    const orderById = new Map<PageId, number>();
-    directory.forEach((item, index) => {
-      orderById.set(item.id, getItemOrder(item, index + 1));
-    });
-
     const visibleMenuBoardPages = resolvedGroup.visibleItems.filter((item) =>
       MENU_BOARD_PAGE_IDS.includes(item.id)
     );
     const roastingItem = resolvedGroup.visibleItems.find((item) => item.id === 'roasting');
 
-    const menuTabs: Array<{order: number; defaultIdx: number; tab: ModalGroupTab}> = [];
+    const menuTabs: ModalGroupTab[] = [];
 
     if (visibleMenuBoardPages.length > 0) {
-      const targetMenuPage = visibleMenuBoardPages[0].id;
-      const minMenuOrder = Math.min(
-        ...visibleMenuBoardPages.map((item) => orderById.get(item.id) ?? 999)
-      );
       menuTabs.push({
-        order: minMenuOrder,
-        defaultIdx: 0,
-        tab: {
-          id: 'menu-board',
-          label: '작품 메뉴판',
-          targetPage: targetMenuPage,
-          active: MENU_BOARD_PAGE_IDS.includes(activePage),
-        },
+        id: 'menu-board',
+        label: '작품 메뉴판',
+        targetPage: visibleMenuBoardPages[0].id,
+        active: MENU_BOARD_PAGE_IDS.includes(activePage),
       });
     }
 
     if (roastingItem) {
       menuTabs.push({
-        order: orderById.get('roasting') ?? 999,
-        defaultIdx: 1,
-        tab: {
-          id: 'roasting',
-          label: '예정작',
-          targetPage: 'roasting',
-          active: activePage === 'roasting',
-        },
+        id: 'roasting',
+        label: groupDef.modalTabLabels.roasting ?? '테이스팅 · 예정작',
+        targetPage: 'roasting',
+        active: activePage === 'roasting',
       });
     }
 
     if (menuTabs.length <= 1) return [];
-    return menuTabs
-      .sort((a, b) => a.order - b.order || a.defaultIdx - b.defaultIdx)
-      .map((entry) => entry.tab);
+    return menuTabs;
   }
 
   if (resolvedGroup.visibleItems.length <= 1) return [];

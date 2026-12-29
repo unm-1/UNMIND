@@ -735,7 +735,7 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
                       ? 'cursor-grab'
                       : 'cursor-default'
                 }`
-              : `cafe-stage-nodrag relative mx-auto aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] shadow-xl transition-opacity duration-300 dark:border-[#AC7D55] ${
+              : `cafe-stage-nodrag relative z-10 mx-auto aspect-video w-full overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#241711] shadow-xl transition-opacity duration-300 dark:border-[#AC7D55] ${
                   isEntering ? 'scale-[1.02] opacity-0' : 'opacity-100'
                 } ${
                   viewport.isZoomed
@@ -1217,7 +1217,7 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
 
       {/* Bottom UI Decoration Dialogue Box & Time/Season Controls */}
       <div
-        className="relative z-30 mx-auto w-full max-w-[1220px] rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-3 sm:px-4 sm:py-3 dark:border-[#4A3226] dark:bg-[#241711]"
+        className="relative z-20 mx-auto w-full max-w-[1220px] rounded-sm border border-[#DCC3A3] bg-[#FBF5EA] p-3 sm:px-4 sm:py-3 dark:border-[#4A3226] dark:bg-[#241711]"
         style={
           dialogueFrameSrc
             ? {
@@ -1229,7 +1229,7 @@ export const CafeGameWorld: React.FC<CafeGameWorldProps> = ({
       >
         <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center lg:gap-4">
           {/* Mascot Portrait & Dialogue */}
-          <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <button
               type="button"
               onClick={handleBottomPortraitOrTalk}

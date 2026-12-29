@@ -7,11 +7,11 @@ interface BrandLogoEmblemProps {
 }
 
 /**
- * Renders the circular Starbucks-inspired Jerry mouse emblem logo cleanly cropped
- * inside a crisp ring frame so no dark outer square corners appear.
+ * Renders the UNMIND COFFEE emblem logo cleanly cropped inside a crisp ring frame.
+ * Admin-configured logo URLs passed via `src` take precedence over the default asset.
  */
 export const BrandLogoEmblem: React.FC<BrandLogoEmblemProps> = ({
-  src = 'https://raw.githubusercontent.com/unm-1/unmind-coffee-assets/main/assets/brand/logo.png',
+  src = '/assets/aistudio/unmind-logo_6d3e2a1e.png',
   alt = 'UNMIND COFFEE 엠블럼 로고',
   sizeClass = 'h-9 w-9',
 }) => {

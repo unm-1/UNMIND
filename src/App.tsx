@@ -686,7 +686,7 @@ export default function App() {
             setPendingNavAction(null);
             return;
           }
-          setModalPage(null);
+          requestPageTransition('home', () => setModalPage(null));
         }}
       >
         {(modalPage === 'menu' || modalPage === 'signature' || modalPage === 'seasonal') && (
@@ -824,7 +824,7 @@ export default function App() {
               작성 중인 편지가 있습니다
             </h3>
             <p id="letter-leave-desc" className="mt-2 text-xs leading-relaxed text-[#302019]/85 dark:text-[#DCC3A3]">
-              지금 다른 탭으로 이동하면 작성하던 익명 편지 내용과 첨부 파일이 사라집니다. 이동할까요?
+              지금 나가면 작성하던 편지 내용과 첨부 파일이 사라집니다. 나갈까요?
             </p>
             <div className="mt-4 flex items-center justify-end gap-2">
               <button
@@ -844,7 +844,7 @@ export default function App() {
                 }}
                 className="min-h-[44px] rounded-sm bg-[#713D16] px-3.5 text-xs font-semibold text-[#F8EEDD] transition-colors hover:bg-[#5A2F10] dark:bg-[#AC7D55] dark:text-[#1A100C]"
               >
-                이동하기
+                나가기
               </button>
             </div>
           </div>

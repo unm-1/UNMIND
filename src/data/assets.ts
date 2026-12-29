@@ -110,16 +110,16 @@ export const CAFE_ASSETS: Record<string, AssetSlot> = {
   // 2. Scenery (사계절 × 낮/밤 8종)
   ...buildScenerySlots(),
 
-  // 3. Brand Logo (원본 제리 엠블럼 유지)
+  // 3. Brand Logo (기본 로컬 엠블럼, 관리자 지정 로고 우선)
   brandLogo: {
     key: 'brandLogo',
-    label: 'UNMIND COFFEE 공식 원형 로고',
+    label: 'UNMIND COFFEE 공식 로고',
     layer: 'mascot',
     category: '마스코트 (Mascot)',
-    src: gh('assets/brand/logo.png'),
-    recommendedPath: 'assets/brand/logo.png',
+    src: '/assets/aistudio/unmind-logo_6d3e2a1e.png',
+    recommendedPath: 'assets/aistudio/unmind-logo_6d3e2a1e.png',
     aspectRatio: '1:1',
-    replaceableNote: '제리 페이스 원본 원형 엠블럼 로고 PNG',
+    replaceableNote: 'UNMIND COFFEE 기본 로고 PNG (관리자에서 별도 로고 지정 시 우선 적용)',
   },
 
   // 4. Characters — 쥐 바리스타 표정 7종
