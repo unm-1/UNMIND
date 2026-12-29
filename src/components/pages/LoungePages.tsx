@@ -10,6 +10,7 @@ import {
   ImagePlus,
   ListMusic,
   Loader2,
+  MessageSquareReply,
   Pause,
   Play,
   Repeat,
@@ -108,18 +109,22 @@ export const NoticeBoardPage: React.FC<NoticeBoardPageProps> = ({
         </div>
       </div>
 
-      {visitorPostingEnabled && onOpenLetterBox && (
+      {(visitorPostingEnabled || category === '방문자 방명록') && (
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[#AC7D55] bg-[#F3E6D0] px-4 py-3 text-xs text-[#302019] dark:border-[#6A4835] dark:bg-[#1B110C] dark:text-[#DCC3A3]">
           <span>
-            스팸 및 보안 검증(Turnstile)을 거친 방문자 방명록/안부는 익명 우편함을 통해 접수되며 관리자 승인 후 공개됩니다.
+            {category === '방문자 방명록'
+              ? '익명 우편함으로 보내주신 쪽지 중 관리자가 승인·공개한 글과 바리스타의 공개 답변만 표시됩니다.'
+              : '스팸 및 보안 검증(Turnstile)을 거친 방문자 방명록/안부는 익명 우편함을 통해 접수되며 관리자 승인 후 공개됩니다.'}
           </span>
-          <button
-            type="button"
-            onClick={onOpenLetterBox}
-            className="rounded-sm bg-[#713D16] px-3 py-1.5 font-semibold text-[#F8EEDD] hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C]"
-          >
-            익명 우편함으로 남기기
-          </button>
+          {visitorPostingEnabled && onOpenLetterBox && (
+            <button
+              type="button"
+              onClick={onOpenLetterBox}
+              className="rounded-sm bg-[#713D16] px-3 py-1.5 font-semibold text-[#F8EEDD] hover:bg-[#5B3010] dark:bg-[#AC7D55] dark:text-[#1A100C]"
+            >
+              익명 우편함으로 남기기
+            </button>
+          )}
         </div>
       )}
 
@@ -152,6 +157,24 @@ export const NoticeBoardPage: React.FC<NoticeBoardPageProps> = ({
                   allowImages={!notice.isVisitorPost}
                 />
               </div>
+              {notice.adminReply && notice.adminReply.trim() && (
+                <div className="mt-4 rounded-sm border border-[#566B50]/45 bg-[#F3E6D0] p-3.5 dark:border-[#96B78B]/35 dark:bg-[#1B110C]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-[#3F5739] dark:text-[#96B78B]">
+                    <span className="inline-flex items-center gap-1.5 font-pixel tracking-wider">
+                      <MessageSquareReply className="h-3.5 w-3.5" />
+                      <span>BARISTA&apos;S REPLY</span>
+                    </span>
+                    {notice.adminRepliedAt && (
+                      <span className="font-mono-tabular opacity-85">
+                        {notice.adminRepliedAt}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-2 text-xs leading-relaxed text-[#302019]/90 sm:text-sm dark:text-[#F8EEDD]/90">
+                    <SafeMarkdown content={notice.adminReply} allowImages={false} />
+                  </div>
+                </div>
+              )}
             </article>
           ))
         )}

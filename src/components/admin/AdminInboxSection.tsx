@@ -11,6 +11,7 @@ import {
   Loader2,
   MailOpen,
   Maximize2,
+  MessageSquareReply,
   RefreshCw,
   Search,
   Shield,
@@ -30,7 +31,7 @@ import {
   reconcileFanartUsage,
   type FanartStorageStats,
 } from '../../services/fanartService';
-import {firestoreService} from '../../services/firestoreService';
+import {firestoreService, makeSafeDocId} from '../../services/firestoreService';
 import {SafeMarkdown} from '../common/SafeMarkdown';
 import type {
   AdminLetterItem,
@@ -53,6 +54,8 @@ interface AdminInboxSectionProps {
   lettersEnabled: boolean;
   onSaveLetterPolicy: (nextPolicy: LetterPolicyConfig, lettersEnabled: boolean) => Promise<void>;
   onImportFanartToScrapbook?: (draft: ScrapbookImportDraft) => void;
+  guestbookCount?: number;
+  onNoticePublished?: () => Promise<void>;
   onRefreshDashboardCounts: () => Promise<void>;
   onToast: (kind: ToastKind, text: string) => void;
   onRequestConfirm: (dialog: ConfirmDialogState) => void;
@@ -190,6 +193,8 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
   lettersEnabled,
   onSaveLetterPolicy,
   onImportFanartToScrapbook,
+  guestbookCount = 0,
+  onNoticePublished,
   onRefreshDashboardCounts,
   onToast,
   onRequestConfirm,
@@ -226,6 +231,18 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
     consentChecked: boolean;
     setAsThumbnail: boolean;
     copying: boolean;
+  } | null>(null);
+  const [guestbookModal, setGuestbookModal] = useState<{
+    letterId: string;
+    wasUnread: boolean;
+    title: string;
+    authorName: string;
+    content: string;
+    adminReply: string;
+    publishedAt: string;
+    isPublic: boolean;
+    consentChecked: boolean;
+    saving: boolean;
   } | null>(null);
 
   const [apiStatus, setApiStatus] = useState<{
@@ -1039,6 +1056,31 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
+                      onClick={() => {
+                        const today = new Date().toISOString().slice(0, 10).replace(/-/g, '.');
+                        setGuestbookModal({
+                          letterId: letter.id,
+                          wasUnread: isUnread,
+                          title: (letter.topic || '방문자 쪽지').slice(0, 180),
+                          authorName: (letter.nickname || '익명의 단골 손님').slice(0, 64),
+                          content: (letter.message || '').slice(0, 4000),
+                          adminReply: '',
+                          publishedAt: today,
+                          isPublic: true,
+                          consentChecked: false,
+                          saving: false,
+                        });
+                      }}
+                      title="방문자 방명록으로 공개 및 답변 달기"
+                      aria-label="방문자 방명록으로 공개 및 답변 달기"
+                      className="inline-flex items-center gap-1 rounded-xs border border-[#566B50]/70 bg-[#566B50]/10 px-2 py-1.5 text-[11px] font-semibold text-[#3F5739] hover:bg-[#566B50] hover:text-[#F8EEDD] dark:border-[#96B78B]/50 dark:text-[#96B78B] dark:hover:bg-[#566B50] dark:hover:text-[#F8EEDD]"
+                    >
+                      <MessageSquareReply className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">방명록·답변</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() =>
                         handleBulkPatch(
                           [letter.id],
@@ -1319,6 +1361,245 @@ export const AdminInboxSection: React.FC<AdminInboxSectionProps> = ({
                 <span>{scrapbookModal.copying ? '복사 중...' : '복사 후 글 작성하기'}</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Publish to Guestbook & Barista Public Reply Modal */}
+      {guestbookModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="방문자 방명록 공개 및 답변 작성"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-[#1A100C]/80 p-4"
+          onClick={() => !guestbookModal.saving && setGuestbookModal(null)}
+        >
+          <div
+            className="flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#FBF5EA] text-[#302019] shadow-2xl dark:border-[#AC7D55] dark:bg-[#241711] dark:text-[#F8EEDD]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-[#DCC3A3] px-5 py-4 dark:border-[#4A3226]">
+              <div>
+                <p className="font-pixel text-[11px] font-bold text-[#566B50] dark:text-[#96B78B]">
+                  GUESTBOOK PUBLISH · PUBLIC REPLY
+                </p>
+                <h3 className="text-base font-bold">방문자 방명록 공개 및 답변</h3>
+              </div>
+              <button
+                type="button"
+                disabled={guestbookModal.saving}
+                onClick={() => setGuestbookModal(null)}
+                aria-label="닫기"
+                className="rounded-xs p-1 opacity-70 hover:opacity-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              className="flex-1 space-y-3 overflow-y-auto px-5 py-4 text-xs"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!guestbookModal.consentChecked || guestbookModal.saving) return;
+                const trimmedTitle = guestbookModal.title.trim();
+                const trimmedContent = guestbookModal.content.trim();
+                if (!trimmedTitle || !trimmedContent) {
+                  onToast('error', '제목과 공개할 본문 내용을 입력해 주세요.');
+                  return;
+                }
+                setGuestbookModal((prev) => (prev ? {...prev, saving: true} : prev));
+                try {
+                  const trimmedReply = guestbookModal.adminReply.trim();
+                  const dateText =
+                    guestbookModal.publishedAt.trim() ||
+                    new Date().toISOString().slice(0, 10).replace(/-/g, '.');
+                  const nextNum = guestbookCount + 1;
+                  await firestoreService.saveNotice(
+                    {
+                      id: makeSafeDocId('guestbook'),
+                      pinCode: `GB-${String(nextNum).padStart(2, '0')}`,
+                      category: '방문자 방명록',
+                      title: trimmedTitle.slice(0, 180),
+                      publishedAt: dateText.slice(0, 32),
+                      isPinned: false,
+                      isPublic: guestbookModal.isPublic,
+                      sortOrder: 0,
+                      content: trimmedContent.slice(0, 4000),
+                      authorName: (guestbookModal.authorName.trim() || '익명의 단골 손님').slice(0, 64),
+                      isVisitorPost: true,
+                      adminReply: trimmedReply.slice(0, 2000),
+                      adminRepliedAt: trimmedReply ? dateText.slice(0, 32) : '',
+                    },
+                    true
+                  );
+                  if (guestbookModal.wasUnread) {
+                    await firestoreService.updateLettersBulk([guestbookModal.letterId], {
+                      status: 'read',
+                    });
+                    setItems((prev) =>
+                      prev.map((it) =>
+                        it.id === guestbookModal.letterId ? {...it, status: 'read'} : it
+                      )
+                    );
+                  }
+                  const wasPublic = guestbookModal.isPublic;
+                  setGuestbookModal(null);
+                  if (onNoticePublished) {
+                    await onNoticePublished();
+                  } else {
+                    await onRefreshDashboardCounts();
+                  }
+                  onToast(
+                    'success',
+                    wasPublic
+                      ? '방문자 방명록에 공개 게시되었습니다. (공지사항 및 게시판 관리에서 수정·숨김 가능)'
+                      : '방문자 방명록 비공개 초안으로 저장되었습니다.'
+                  );
+                } catch (err) {
+                  setGuestbookModal((prev) => (prev ? {...prev, saving: false} : prev));
+                  onToast('error', `방명록 게시 실패: ${formatSafeErrorMessage(err)}`);
+                }
+              }}
+            >
+              <p className="rounded-xs border border-[#AC7D55]/60 bg-[#F3E6D0] p-2.5 leading-relaxed text-[#302019]/90 dark:border-[#6A4835] dark:bg-[#1B110C] dark:text-[#DCC3A3]">
+                개인정보나 민감한 내용이 있으면 아래 본문에서 수정·삭제한 뒤 게시하세요. 비공개 첨부파일(팬아트)과 보낸 사람 식별 정보는 복사되지 않습니다.
+              </p>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="sm:col-span-2">
+                  <label className="block font-semibold">방명록 제목 *</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={180}
+                    value={guestbookModal.title}
+                    onChange={(e) =>
+                      setGuestbookModal((prev) =>
+                        prev ? {...prev, title: e.target.value} : prev
+                      )
+                    }
+                    className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#1B110C]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold">게시 날짜</label>
+                  <input
+                    type="text"
+                    maxLength={32}
+                    value={guestbookModal.publishedAt}
+                    onChange={(e) =>
+                      setGuestbookModal((prev) =>
+                        prev ? {...prev, publishedAt: e.target.value} : prev
+                      )
+                    }
+                    className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 font-mono-tabular text-xs dark:border-[#4A3226] dark:bg-[#1B110C]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold">표시 별칭 (최대 64자)</label>
+                <input
+                  type="text"
+                  maxLength={64}
+                  value={guestbookModal.authorName}
+                  onChange={(e) =>
+                    setGuestbookModal((prev) =>
+                      prev ? {...prev, authorName: e.target.value} : prev
+                    )
+                  }
+                  placeholder="익명의 단골 손님"
+                  className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs dark:border-[#4A3226] dark:bg-[#1B110C]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold">공개할 쪽지 본문 * (편집 가능)</label>
+                <textarea
+                  required
+                  rows={5}
+                  maxLength={4000}
+                  value={guestbookModal.content}
+                  onChange={(e) =>
+                    setGuestbookModal((prev) =>
+                      prev ? {...prev, content: e.target.value} : prev
+                    )
+                  }
+                  className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs leading-relaxed dark:border-[#4A3226] dark:bg-[#1B110C]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#566B50] dark:text-[#96B78B]">
+                  바리스타 공개 답변 (선택, 최대 2,000자)
+                </label>
+                <textarea
+                  rows={4}
+                  maxLength={2000}
+                  value={guestbookModal.adminReply}
+                  onChange={(e) =>
+                    setGuestbookModal((prev) =>
+                      prev ? {...prev, adminReply: e.target.value} : prev
+                    )
+                  }
+                  placeholder="방명록 아래에 함께 보여줄 바리스타의 답변을 남겨보세요."
+                  className="mt-1 w-full rounded-sm border border-[#566B50]/60 bg-[#F8EEDD] px-3 py-2 text-xs leading-relaxed focus:border-[#566B50] focus:outline-none dark:border-[#96B78B]/50 dark:bg-[#1B110C]"
+                />
+              </div>
+
+              <label className="flex cursor-pointer items-center gap-2 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={guestbookModal.isPublic}
+                  onChange={(e) =>
+                    setGuestbookModal((prev) =>
+                      prev ? {...prev, isPublic: e.target.checked} : prev
+                    )
+                  }
+                  className="h-4 w-4 accent-[#713D16]"
+                />
+                <span>방문자 방명록에 바로 공개 (해제 시 비공개 초안으로 저장)</span>
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-2 rounded-xs border border-[#566B50]/60 bg-[#566B50]/10 p-2.5 font-bold text-[#2F3F2B] dark:text-[#DCEBD7]">
+                <input
+                  type="checkbox"
+                  checked={guestbookModal.consentChecked}
+                  onChange={(e) =>
+                    setGuestbookModal((prev) =>
+                      prev ? {...prev, consentChecked: e.target.checked} : prev
+                    )
+                  }
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-[#566B50]"
+                />
+                <span>[필수] 공개해도 괜찮은 내용이며 개인정보·비방이 포함되지 않음을 확인했습니다.</span>
+              </label>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={guestbookModal.saving}
+                  onClick={() => setGuestbookModal(null)}
+                  className="rounded-sm border border-[#DCC3A3] px-4 py-2 text-xs font-semibold dark:border-[#4A3226]"
+                >
+                  취소
+                </button>
+                <button
+                  type="submit"
+                  disabled={!guestbookModal.consentChecked || guestbookModal.saving}
+                  className="inline-flex items-center gap-1.5 rounded-sm bg-[#566B50] px-4 py-2 text-xs font-bold text-[#F8EEDD] hover:bg-[#465940] disabled:opacity-45"
+                >
+                  {guestbookModal.saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>
+                    {guestbookModal.saving
+                      ? '저장 중...'
+                      : guestbookModal.isPublic
+                        ? '방명록에 공개 게시하기'
+                        : '비공개 초안 저장하기'}
+                  </span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

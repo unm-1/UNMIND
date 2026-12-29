@@ -433,6 +433,8 @@ function mapNoticeFromDoc(data: DocumentData): NoticeItem {
     content: String(data.content ?? ''),
     authorName: data.authorName ? String(data.authorName) : undefined,
     isVisitorPost: Boolean(data.isVisitorPost),
+    adminReply: typeof data.adminReply === 'string' && data.adminReply.trim() ? data.adminReply : undefined,
+    adminRepliedAt: typeof data.adminRepliedAt === 'string' && data.adminRepliedAt.trim() ? data.adminRepliedAt : undefined,
   };
 }
 
@@ -587,6 +589,10 @@ function buildNoticePayload(notice: NoticeItem, id: string) {
     content: sanitizeText(notice.content, 4000),
     authorName: sanitizeText(notice.authorName ?? 'UNMIND BARISTA', 64),
     isVisitorPost: Boolean(notice.isVisitorPost),
+    adminReply: sanitizeText(notice.adminReply ?? '', 2000),
+    adminRepliedAt: notice.adminReply?.trim()
+      ? sanitizeText(notice.adminRepliedAt ?? '', 32)
+      : '',
     updatedAt: serverTimestamp(),
   };
 }

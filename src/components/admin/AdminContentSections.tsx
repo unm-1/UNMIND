@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Eye,
   EyeOff,
+  MessageSquareReply,
   Pin,
   Plus,
   Trash2,
@@ -77,7 +78,14 @@ export const AdminNoticesSection: React.FC<AdminNoticesSectionProps> = ({
     }
     setSaving(true);
     try {
-      await firestoreService.saveNotice(editing, isNew);
+      const today = new Date().toISOString().slice(0, 10).replace(/-/g, '.');
+      const hasReply = Boolean(editing.adminReply?.trim());
+      const toSave: NoticeItem = {
+        ...editing,
+        adminReply: hasReply ? editing.adminReply : '',
+        adminRepliedAt: hasReply ? editing.adminRepliedAt?.trim() || today : '',
+      };
+      await firestoreService.saveNotice(toSave, isNew);
       onDirtyChange(false);
       setEditing(null);
       await onReload();
@@ -216,6 +224,23 @@ export const AdminNoticesSection: React.FC<AdminNoticesSectionProps> = ({
             </div>
           </div>
 
+          {(editing.category === '방문자 방명록' || editing.isVisitorPost) && (
+            <div>
+              <label className="block text-xs font-semibold">작성자 별칭 (최대 64자)</label>
+              <input
+                type="text"
+                maxLength={64}
+                value={editing.authorName ?? ''}
+                onChange={(e) => {
+                  setEditing({...editing, authorName: e.target.value});
+                  onDirtyChange(true);
+                }}
+                placeholder="익명의 단골 손님"
+                className="mt-1 w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs sm:max-w-xs dark:border-[#4A3226] dark:bg-[#241711]"
+              />
+            </div>
+          )}
+
           <MarkdownEditorField
             label="공지사항 내용 (마크다운 지원)"
             required
@@ -228,6 +253,49 @@ export const AdminNoticesSection: React.FC<AdminNoticesSectionProps> = ({
             }}
             helperText="지원: # 제목, **굵게**, *기울기*, ~~취소선~~, `코드`, ```블록코드```, - 목록, [링크](주소), ![](이미지주소)"
           />
+
+          <div className="space-y-2 rounded-sm border border-[#566B50]/50 bg-[#566B50]/5 p-3.5 dark:border-[#96B78B]/40 dark:bg-[#241711]">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="sm:col-span-2">
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-[#3F5739] dark:text-[#96B78B]">
+                  <MessageSquareReply className="h-3.5 w-3.5" />
+                  <span>바리스타 공개 답변 / 댓글 (선택, 최대 2,000자)</span>
+                </label>
+              </div>
+              <div>
+                <input
+                  type="text"
+                  maxLength={32}
+                  value={editing.adminRepliedAt ?? ''}
+                  onChange={(e) => {
+                    setEditing({...editing, adminRepliedAt: e.target.value});
+                    onDirtyChange(true);
+                  }}
+                  placeholder="답변 날짜 (예: 2026.12.29)"
+                  className="w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-2.5 py-1 font-mono-tabular text-[11px] dark:border-[#4A3226] dark:bg-[#1B110C]"
+                />
+              </div>
+            </div>
+            <textarea
+              rows={3}
+              maxLength={2000}
+              value={editing.adminReply ?? ''}
+              onChange={(e) => {
+                const nextReply = e.target.value;
+                const today = new Date().toISOString().slice(0, 10).replace(/-/g, '.');
+                setEditing({
+                  ...editing,
+                  adminReply: nextReply,
+                  adminRepliedAt: nextReply.trim()
+                    ? editing.adminRepliedAt || today
+                    : '',
+                });
+                onDirtyChange(true);
+              }}
+              placeholder="방문자 방명록이나 공지 아래에 공개로 표시할 답변을 작성하세요."
+              className="w-full rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] px-3 py-2 text-xs leading-relaxed dark:border-[#4A3226] dark:bg-[#1B110C]"
+            />
+          </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">
@@ -298,8 +366,19 @@ export const AdminNoticesSection: React.FC<AdminNoticesSectionProps> = ({
                     비공개
                   </span>
                 )}
+                {not.isVisitorPost && (
+                  <span className="rounded-xs border border-[#AC7D55] px-1.5 py-0.5 text-[10px] font-bold text-[#713D16] dark:text-[#F5DFA4]">
+                    방문자
+                  </span>
+                )}
+                {not.adminReply?.trim() && (
+                  <span className="rounded-xs bg-[#566B50] px-1.5 py-0.5 text-[10px] font-bold text-[#F8EEDD]">
+                    답변 완료
+                  </span>
+                )}
                 <span className="text-[#713D16] dark:text-[#AC7D55]">
                   {not.category} · {not.publishedAt}
+                  {not.isVisitorPost && not.authorName ? ` · ${not.authorName}` : ''}
                 </span>
               </div>
               <p className="mt-1 truncate text-sm font-bold text-[#302019] dark:text-[#F8EEDD]">

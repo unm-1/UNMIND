@@ -290,6 +290,8 @@ export interface NoticeItem {
   content: string;
   authorName?: string;
   isVisitorPost?: boolean;
+  adminReply?: string;
+  adminRepliedAt?: string;
 }
 
 export type RadioLyricLine = [number, string, string];

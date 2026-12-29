@@ -1082,6 +1082,10 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
                   <AdminInboxSection
                     letterPolicy={bundle.letterPolicy}
                     lettersEnabled={bundle.siteSettings.lettersEnabled}
+                    guestbookCount={
+                      bundle.notices.filter((n) => n.category === '방문자 방명록').length
+                    }
+                    onNoticePublished={refreshAllAndPublic}
                     onImportFanartToScrapbook={(draft) => {
                       setPendingScrapbookImport(draft);
                       setActiveTab('scrapbook');

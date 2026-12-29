@@ -229,6 +229,7 @@ service cloud.firestore {
           data.keys().hasOnly([
             'id', 'pinCode', 'category', 'title', 'publishedAt', 'isPinned',
             'isPublic', 'sortOrder', 'content', 'authorName', 'isVisitorPost',
+            'adminReply', 'adminRepliedAt',
             'createdAt', 'updatedAt'
           ]) &&
           data.id is string && data.id == noticeId && data.id.size() <= 128 &&
@@ -242,6 +243,8 @@ service cloud.firestore {
           data.content is string && data.content.size() <= 4000 &&
           (!('authorName' in data) || (data.authorName is string && data.authorName.size() <= 64)) &&
           (!('isVisitorPost' in data) || data.isVisitorPost is bool) &&
+          (!('adminReply' in data) || (data.adminReply is string && data.adminReply.size() <= 2000)) &&
+          (!('adminRepliedAt' in data) || (data.adminRepliedAt is string && data.adminRepliedAt.size() <= 32)) &&
           data.updatedAt == request.time;
       }
 

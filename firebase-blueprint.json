@@ -203,6 +203,8 @@
         "content": { "type": "string", "maxLength": 4000 },
         "authorName": { "type": "string", "maxLength": 64 },
         "isVisitorPost": { "type": "boolean" },
+        "adminReply": { "type": "string", "maxLength": 2000 },
+        "adminRepliedAt": { "type": "string", "maxLength": 32 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
