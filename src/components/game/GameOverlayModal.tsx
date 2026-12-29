@@ -29,14 +29,14 @@ export const GameOverlayModal: React.FC<GameOverlayModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[55] flex items-end justify-center bg-[#140B08]/75 p-0 sm:items-center sm:p-4 md:p-6"
+      className="fixed inset-0 z-[55] flex items-center justify-center bg-[#140B08]/75 p-3 sm:p-4 md:p-6"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label={`${enTitle} ${koTitle}`}
     >
       <div
-        className="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-sm border-2 border-[#713D16] bg-[#F8EEDD] text-[#302019] shadow-2xl sm:max-h-[90dvh] sm:max-w-[min(96vw,80rem)] sm:rounded-sm dark:border-[#AC7D55] dark:bg-[#1E130E] dark:text-[#F8EEDD]"
+        className="flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-sm border-2 border-[#713D16] bg-[#F8EEDD] text-[#302019] shadow-2xl sm:max-w-[min(96vw,80rem)] dark:border-[#AC7D55] dark:bg-[#1E130E] dark:text-[#F8EEDD]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Wooden Title Bar */}
