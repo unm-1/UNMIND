@@ -480,6 +480,23 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "title", "categoryId", "content", "status", "isPinned", "publishedAt", "createdAt", "updatedAt"]
+    },
+    "PostView": {
+      "title": "PostView",
+      "description": "Admin-only view count record isolated from public content documents; incremented strictly via verified server API",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemType": {
+          "type": "string",
+          "enum": ["work", "note", "receipt", "notice", "roasting", "scrapbook", "radio"]
+        },
+        "itemId": { "type": "string", "maxLength": 100, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "count": { "type": "number" },
+        "lastViewedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "itemType", "itemId", "count", "lastViewedAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -554,6 +571,10 @@
     "/scrapbook_posts/{postId}": {
       "schema": { "$ref": "#/entities/ScrapbookPost" },
       "description": "SCRAPBOOK posts (public visitors may only read status == 'published'; draft & private blocked)"
+    },
+    "/post_views/{viewKey}": {
+      "schema": { "$ref": "#/entities/PostView" },
+      "description": "Admin-only per-item view counts (zero public read/write; incremented strictly via server API)"
     }
   }
 }

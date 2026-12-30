@@ -3,10 +3,12 @@ import {CAFE_ASSETS} from '../../data/assets';
 import {
   AlertCircle,
   ArrowLeft,
+  BarChart3,
   BookOpen,
   CheckCircle2,
   Copy,
   Database,
+  Eye,
   FileJson,
   FolderOpen,
   Image as ImageIcon,
@@ -35,6 +37,12 @@ import {
   type AdminAuthSession,
 } from '../../services/authService';
 import {firestoreService} from '../../services/firestoreService';
+import {
+  fetchAdminPostViews,
+  getViewCount,
+  POST_VIEW_TYPE_LABELS,
+  type PostViewType,
+} from '../../services/viewCountService';
 import type {
   AdminLetterItem,
   AssetSlot,
@@ -151,6 +159,8 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
 
   const [bundle, setBundle] = useState<AdminBundleState | null>(null);
   const [connState, setConnState] = useState<DbConnectionState | null>(null);
+  const [postViews, setPostViews] = useState<Record<string, number>>({});
+  const [viewFilterType, setViewFilterType] = useState<'all' | PostViewType>('all');
   const [loadingData, setLoadingData] = useState(false);
   const [migrating, setMigrating] = useState(false);
   const [syncingPrivacySplit, setSyncingPrivacySplit] = useState(false);
@@ -186,12 +196,14 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
   const loadWorkspace = useCallback(async () => {
     setLoadingData(true);
     try {
-      const [data, conn] = await Promise.all([
+      const [data, conn, views] = await Promise.all([
         firestoreService.loadAdminBundle(),
         firestoreService.checkConnection(),
+        fetchAdminPostViews(),
       ]);
       setBundle(data);
       setConnState(conn);
+      setPostViews(views);
     } catch (err) {
       pushToast(
         'error',
@@ -207,6 +219,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
       void loadWorkspace();
     } else {
       setBundle(null);
+      setPostViews({});
     }
   }, [session.isAdmin, loadWorkspace]);
 
@@ -244,6 +257,94 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
           : null
       ),
     [bundle]
+  );
+
+  const viewStatRows = useMemo(() => {
+    if (!bundle) return [];
+    const rows: Array<{
+      key: string;
+      itemType: PostViewType;
+      title: string;
+      isPublic: boolean;
+      count: number;
+    }> = [];
+    bundle.works.forEach((w) => {
+      rows.push({
+        key: `work__${w.id}`,
+        itemType: 'work',
+        title: w.title,
+        isPublic: w.isPublic !== false,
+        count: getViewCount(postViews, 'work', w.id),
+      });
+    });
+    bundle.scrapbookPosts.forEach((p) => {
+      rows.push({
+        key: `scrapbook__${p.id}`,
+        itemType: 'scrapbook',
+        title: p.title,
+        isPublic: p.status === 'published',
+        count: getViewCount(postViews, 'scrapbook', p.id),
+      });
+    });
+    bundle.notes.forEach((n) => {
+      rows.push({
+        key: `note__${n.id}`,
+        itemType: 'note',
+        title: n.title,
+        isPublic: n.isPublic !== false,
+        count: getViewCount(postViews, 'note', n.id),
+      });
+    });
+    bundle.notices.forEach((n) => {
+      rows.push({
+        key: `notice__${n.id}`,
+        itemType: 'notice',
+        title: n.title,
+        isPublic: n.isPublic !== false,
+        count: getViewCount(postViews, 'notice', n.id),
+      });
+    });
+    bundle.receipts.forEach((r) => {
+      rows.push({
+        key: `receipt__${r.id}`,
+        itemType: 'receipt',
+        title: `${r.workTitle} (${r.version})`,
+        isPublic: r.isPublic !== false,
+        count: getViewCount(postViews, 'receipt', r.id),
+      });
+    });
+    bundle.roasting.forEach((r) => {
+      rows.push({
+        key: `roasting__${r.id}`,
+        itemType: 'roasting',
+        title: r.workingTitle,
+        isPublic: r.isPublic !== false,
+        count: getViewCount(postViews, 'roasting', r.id),
+      });
+    });
+    bundle.radioTracks.forEach((t) => {
+      rows.push({
+        key: `radio__${t.id}`,
+        itemType: 'radio',
+        title: t.title,
+        isPublic: t.isPublic !== false,
+        count: getViewCount(postViews, 'radio', t.id),
+      });
+    });
+    return rows.sort((a, b) => b.count - a.count || a.title.localeCompare(b.title, 'ko'));
+  }, [bundle, postViews]);
+
+  const totalViewsSum = useMemo(
+    () => viewStatRows.reduce((acc, r) => acc + r.count, 0),
+    [viewStatRows]
+  );
+
+  const filteredViewRows = useMemo(
+    () =>
+      viewFilterType === 'all'
+        ? viewStatRows
+        : viewStatRows.filter((r) => r.itemType === viewFilterType),
+    [viewStatRows, viewFilterType]
   );
 
   const handleSelectTab = (nextTab: ConsoleTab) => {
@@ -883,6 +984,100 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
                       ))}
                     </div>
 
+                    {/* Admin-Only Per-Item View Count Summary */}
+                    <section className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-4 dark:border-[#4A3226] dark:bg-[#1B110C]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCC3A3] pb-3 dark:border-[#4A3226]">
+                        <div>
+                          <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#302019] dark:text-[#F8EEDD]">
+                            <BarChart3 className="h-4 w-4 text-[#713D16] dark:text-[#AC7D55]" />
+                            <span>게시물별 조회수 현황 (관리자 전용)</span>
+                          </h3>
+                          <p className="mt-0.5 text-[11px] text-[#713D16]/85 dark:text-[#DCC3A3]/75">
+                            일반 방문자에게는 노출되지 않으며, 동일 세션 내 중복 조회는 1회로 집계됩니다.
+                          </p>
+                        </div>
+                        <div className="inline-flex items-center gap-1.5 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-3 py-1.5 text-xs font-bold dark:border-[#4A3226] dark:bg-[#241711]">
+                          <Eye className="h-3.5 w-3.5 text-[#713D16] dark:text-[#AC7D55]" />
+                          <span className="font-mono-tabular">
+                            누적 {totalViewsSum.toLocaleString('ko-KR')}회
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {(
+                          [
+                            'all',
+                            'work',
+                            'scrapbook',
+                            'note',
+                            'notice',
+                            'receipt',
+                            'roasting',
+                            'radio',
+                          ] as const
+                        ).map((typeKey) => (
+                          <button
+                            key={typeKey}
+                            type="button"
+                            onClick={() => setViewFilterType(typeKey)}
+                            className={`rounded-xs border px-2.5 py-1 font-semibold transition-colors ${
+                              viewFilterType === typeKey
+                                ? 'border-[#713D16] bg-[#713D16] text-[#F8EEDD] dark:border-[#AC7D55] dark:bg-[#AC7D55] dark:text-[#1A100C]'
+                                : 'border-[#DCC3A3] bg-[#FBF5EA] text-[#302019]/80 hover:border-[#AC7D55] dark:border-[#4A3226] dark:bg-[#241711] dark:text-[#DCC3A3]'
+                            }`}
+                          >
+                            {typeKey === 'all' ? '전체' : POST_VIEW_TYPE_LABELS[typeKey]}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="mt-3 max-h-72 overflow-y-auto rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] dark:border-[#4A3226] dark:bg-[#241711]">
+                        {filteredViewRows.length === 0 ? (
+                          <p className="py-6 text-center text-xs opacity-70">
+                            집계 대상 게시물이 없습니다.
+                          </p>
+                        ) : (
+                          <table className="w-full text-left text-xs">
+                            <thead className="sticky top-0 border-b border-[#DCC3A3] bg-[#F3E6D0] text-[11px] font-semibold text-[#713D16] dark:border-[#4A3226] dark:bg-[#1E130E] dark:text-[#AC7D55]">
+                              <tr>
+                                <th className="px-3 py-2">분류</th>
+                                <th className="px-3 py-2">게시물 / 작품</th>
+                                <th className="hidden px-3 py-2 sm:table-cell">상태</th>
+                                <th className="px-3 py-2 text-right">조회수</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#DCC3A3]/60 dark:divide-[#4A3226]/70">
+                              {filteredViewRows.slice(0, 50).map((row) => (
+                                <tr key={row.key}>
+                                  <td className="whitespace-nowrap px-3 py-2 text-[11px] font-semibold text-[#713D16] dark:text-[#AC7D55]">
+                                    {POST_VIEW_TYPE_LABELS[row.itemType]}
+                                  </td>
+                                  <td className="max-w-[260px] truncate px-3 py-2 font-medium text-[#302019] dark:text-[#F8EEDD]">
+                                    {row.title}
+                                  </td>
+                                  <td className="hidden whitespace-nowrap px-3 py-2 text-[11px] sm:table-cell">
+                                    {row.isPublic ? (
+                                      <span className="text-[#3F5739] dark:text-[#96B78B]">
+                                        공개
+                                      </span>
+                                    ) : (
+                                      <span className="text-[#8C2B22] dark:text-[#F4ACA4]">
+                                        비공개
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="whitespace-nowrap px-3 py-2 text-right font-mono-tabular font-bold text-[#302019] dark:text-[#F8EEDD]">
+                                    {row.count.toLocaleString('ko-KR')}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        )}
+                      </div>
+                    </section>
+
                     {/* Recent Letters + Recent Audit Logs + Recent Works/Notices */}
                     <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
                       <section className="rounded-sm border border-[#DCC3A3] bg-[#F8EEDD] p-4 dark:border-[#4A3226] dark:bg-[#1B110C]">
@@ -988,6 +1183,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
                     receipts={bundle.receipts}
                     assets={effectiveAssets}
                     pixelCollection={bundle.pixelCollection}
+                    postViews={postViews}
                     onReload={refreshAllAndPublic}
                     onToast={pushToast}
                     onRequestConfirm={setConfirmDialog}
@@ -1033,6 +1229,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
                   <AdminNoticesSection
                     notices={bundle.notices}
                     siteSettings={bundle.siteSettings}
+                    postViews={postViews}
                     onSaveSiteSettings={async (next) => {
                       await firestoreService.savePublicConfig(
                         'site_settings',
@@ -1054,6 +1251,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
                     categories={bundle.scrapbookCategories}
                     scrapbookEnabled={bundle.siteSettings.scrapbookEnabled !== false}
                     rulesReady={bundle.rulesStatus.scrapbookReady}
+                    postViews={postViews}
                     pendingImport={pendingScrapbookImport}
                     onConsumePendingImport={() => setPendingScrapbookImport(null)}
                     onToggleScrapbookEnabled={async (enabled) => {
@@ -1114,6 +1312,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({
                   <AdminRadioSection
                     tracks={bundle.radioTracks}
                     works={bundle.works}
+                    postViews={postViews}
                     onReload={refreshAllAndPublic}
                     onToast={pushToast}
                     onRequestConfirm={setConfirmDialog}

@@ -21,6 +21,7 @@ import {
   sanitizeBaristaDialogues,
 } from '../../data/baristaDialogues';
 import {firestoreService, makeSafeDocId} from '../../services/firestoreService';
+import {getViewCount} from '../../services/viewCountService';
 import type {
   AdminDefaultTimePreset,
   BaristaDialogueEntry,
@@ -59,6 +60,7 @@ import {MediaUrlFieldActions} from './MediaUrlFieldActions';
 interface AdminRadioSectionProps {
   tracks: RadioTrack[];
   works: WorkItem[];
+  postViews?: Record<string, number>;
   onReload: () => Promise<void>;
   onToast: (kind: ToastKind, text: string) => void;
   onRequestConfirm: (dialog: ConfirmDialogState) => void;
@@ -68,6 +70,7 @@ interface AdminRadioSectionProps {
 export const AdminRadioSection: React.FC<AdminRadioSectionProps> = ({
   tracks,
   works,
+  postViews,
   onReload,
   onToast,
   onRequestConfirm,
@@ -464,6 +467,13 @@ export const AdminRadioSection: React.FC<AdminRadioSectionProps> = ({
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
+              <span
+                className="mr-1 inline-flex items-center gap-0.5 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-[#713D16] dark:border-[#4A3226] dark:bg-[#241711] dark:text-[#F5DFA4]"
+                title="관리자 전용 재생/조회수"
+              >
+                <Eye className="h-2.5 w-2.5" />
+                {getViewCount(postViews, 'radio', trk.id).toLocaleString('ko-KR')}
+              </span>
               <span className="mr-2 font-mono-tabular text-[11px] opacity-75">
                 싱크 {trk.lyrics.length}줄
               </span>

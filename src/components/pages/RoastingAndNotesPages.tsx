@@ -1,5 +1,6 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {Coffee, MessageSquareQuote} from 'lucide-react';
+import {recordPostView} from '../../services/viewCountService';
 import type {
   AssetSlot,
   BaristaNote,
@@ -86,6 +87,11 @@ export const RoastingRoomPage: React.FC<RoastingPageProps> = ({
   const [selectedSeriesId, setSelectedSeriesId] = useState<string>('ALL');
   const [selectedRoast, setSelectedRoast] = useState<RoastLevelCode | 'ALL'>('ALL');
   const [menuCategoryFilter, setMenuCategoryFilter] = useState<PairingMenuCategory | 'ALL'>('ALL');
+
+  useEffect(() => {
+    if (subTab !== 'upcoming') return;
+    roasting.slice(0, 15).forEach((item) => recordPostView('roasting', item.id));
+  }, [subTab, roasting]);
 
   const filteredTastingWorks = useMemo(() => {
     return publicWorks.filter((work) => {
@@ -569,6 +575,12 @@ export const BaristaNotePage: React.FC<BaristaNotePageProps> = ({notes}) => {
   const activeNote =
     filteredNotes.find((n) => n.id === activeNoteId) || filteredNotes[0] || notes[0];
 
+  useEffect(() => {
+    if (activeNote?.id) {
+      recordPostView('note', activeNote.id);
+    }
+  }, [activeNote?.id]);
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
       <div className="flex flex-col justify-between gap-4 border-b border-[#DCC3A3] pb-6 md:flex-row md:items-end dark:border-[#4A3226]">
@@ -687,6 +699,10 @@ export const ReceiptPage: React.FC<ReceiptPageProps> = ({receipts, works = []}) 
   const visibleReceipts = sortedReceipts.filter((r) =>
     selectedWork === 'ALL' ? true : r.workTitle === selectedWork
   );
+
+  useEffect(() => {
+    visibleReceipts.slice(0, 15).forEach((rcpt) => recordPostView('receipt', rcpt.id));
+  }, [visibleReceipts]);
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">

@@ -35,6 +35,7 @@ import {SafeMarkdown} from '../common/SafeMarkdown';
 import {MarkdownComposer} from '../common/MarkdownComposer';
 import {ALL_OST_PLAYLIST_KEY, buildOstPlaylistGroups} from '../../utils/ostPlaylists';
 import {sanitizeCatalogUrl} from '../../utils/workCatalog';
+import {recordPostView} from '../../services/viewCountService';
 import {BrandLogoEmblem} from '../common/BrandLogoEmblem';
 import {SafeImage} from '../common/SafeImage';
 import {
@@ -58,6 +59,11 @@ export const NoticeBoardPage: React.FC<NoticeBoardPageProps> = ({
 }) => {
   const [category, setCategory] = useState<'전체' | NoticeItem['category']>('전체');
   const filtered = notices.filter((n) => (category === '전체' ? true : n.category === category));
+
+  useEffect(() => {
+    if (!boardEnabled) return;
+    filtered.slice(0, 15).forEach((n) => recordPostView('notice', n.id));
+  }, [boardEnabled, filtered]);
 
   if (!boardEnabled) {
     return (

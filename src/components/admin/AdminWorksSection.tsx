@@ -24,6 +24,7 @@ import {
   firestoreService,
   makeSafeDocId,
 } from '../../services/firestoreService';
+import {getViewCount} from '../../services/viewCountService';
 import type {
   AssetSlot,
   BaristaNote,
@@ -101,6 +102,7 @@ interface AdminWorksSectionProps {
   receipts: ReceiptEntry[];
   assets: Record<string, AssetSlot>;
   pixelCollection?: PixelCollectionItem[];
+  postViews?: Record<string, number>;
   onReload: () => Promise<void>;
   onToast: (kind: ToastKind, text: string) => void;
   onRequestConfirm: (dialog: ConfirmDialogState) => void;
@@ -131,6 +133,7 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
   receipts,
   assets,
   pixelCollection = [],
+  postViews,
   onReload,
   onToast,
   onRequestConfirm,
@@ -1466,6 +1469,13 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                   링크 숨김
                 </span>
               )}
+              <span
+                className="inline-flex items-center gap-0.5 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-[#713D16] dark:border-[#4A3226] dark:bg-[#241711] dark:text-[#F5DFA4]"
+                title="관리자 전용 조회수"
+              >
+                <Eye className="h-2.5 w-2.5" />
+                {getViewCount(postViews, 'work', w.id).toLocaleString('ko-KR')}
+              </span>
             </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#302019]/75 dark:text-[#DCC3A3]/75">
               <span>{w.genre}</span>
@@ -3858,6 +3868,13 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                         비공개
                       </span>
                     )}
+                    <span
+                      className="inline-flex items-center gap-0.5 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-[#713D16] dark:border-[#4A3226] dark:bg-[#241711] dark:text-[#F5DFA4]"
+                      title="관리자 전용 조회수"
+                    >
+                      <Eye className="h-2.5 w-2.5" />
+                      {getViewCount(postViews, 'roasting', r.id).toLocaleString('ko-KR')}
+                    </span>
                   </div>
                   <p className="font-bold">{r.workingTitle}</p>
                   {(r.genre.trim() || r.beanOrigin.trim()) && (
@@ -4234,6 +4251,13 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                         비공개
                       </span>
                     )}
+                    <span
+                      className="inline-flex items-center gap-0.5 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-[#713D16] dark:border-[#4A3226] dark:bg-[#241711] dark:text-[#F5DFA4]"
+                      title="관리자 전용 조회수"
+                    >
+                      <Eye className="h-2.5 w-2.5" />
+                      {getViewCount(postViews, 'note', n.id).toLocaleString('ko-KR')}
+                    </span>
                   </div>
                   <p className="mt-0.5 font-bold">{n.title}</p>
                 </div>
@@ -4516,6 +4540,13 @@ export const AdminWorksSection: React.FC<AdminWorksSectionProps> = ({
                         비공개
                       </span>
                     )}
+                    <span
+                      className="inline-flex items-center gap-0.5 rounded-xs border border-[#DCC3A3] bg-[#FBF5EA] px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-[#713D16] dark:border-[#4A3226] dark:bg-[#241711] dark:text-[#F5DFA4]"
+                      title="관리자 전용 조회수"
+                    >
+                      <Eye className="h-2.5 w-2.5" />
+                      {getViewCount(postViews, 'receipt', rcpt.id).toLocaleString('ko-KR')}
+                    </span>
                   </div>
                   <p className="font-bold">{rcpt.workTitle}</p>
                 </div>

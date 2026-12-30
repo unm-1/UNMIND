@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Lock} from 'lucide-react';
 import {BrandLogoEmblem} from './components/common/BrandLogoEmblem';
+import {recordPostView} from './services/viewCountService';
 import {WorkDetailModal} from './components/common/WorkDetailModal';
 import {CafeGameWorld, type CafeScene} from './components/game/CafeGameWorld';
 import {CafeMenuBoardModal, type MenuBoardTab} from './components/game/CafeMenuBoardModal';
@@ -194,6 +195,12 @@ export default function App() {
   useEffect(() => {
     repeatModeRef.current = repeatMode;
   }, [repeatMode]);
+
+  useEffect(() => {
+    if (selectedWork?.id) {
+      recordPostView('work', selectedWork.id);
+    }
+  }, [selectedWork?.id]);
 
   // Listen to browser Back/Forward history navigation for /admin <-> /
   useEffect(() => {
@@ -488,6 +495,7 @@ export default function App() {
       cafeRadioPlayer.setVolume(radioVolume);
       void cafeRadioPlayer.playTrack(track).then((ok) => {
         setIsRadioPlaying(ok);
+        if (ok) recordPostView('radio', track.id);
       });
     }
   };
@@ -510,6 +518,7 @@ export default function App() {
     cafeRadioPlayer.setVolume(radioVolume);
     void cafeRadioPlayer.playTrack(track, true).then((ok) => {
       setIsRadioPlaying(ok);
+      if (ok) recordPostView('radio', track.id);
     });
   };
 

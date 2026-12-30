@@ -23,6 +23,7 @@ import {
   sortScrapbookPosts,
 } from '../../services/firestoreService';
 import {uploadImageToR2} from '../../services/imageUploadService';
+import {getViewCount} from '../../services/viewCountService';
 import type {
   ScrapbookCategoryItem,
   ScrapbookImportDraft,
@@ -43,6 +44,7 @@ interface AdminScrapbookSectionProps {
   categories: ScrapbookCategoryItem[];
   scrapbookEnabled: boolean;
   rulesReady: boolean;
+  postViews?: Record<string, number>;
   pendingImport?: ScrapbookImportDraft | null;
   onConsumePendingImport?: () => void;
   onToggleScrapbookEnabled: (enabled: boolean) => Promise<void>;
@@ -101,6 +103,7 @@ export const AdminScrapbookSection: React.FC<AdminScrapbookSectionProps> = ({
   categories,
   scrapbookEnabled,
   rulesReady,
+  postViews,
   pendingImport,
   onConsumePendingImport,
   onToggleScrapbookEnabled,
@@ -894,6 +897,14 @@ export const AdminScrapbookSection: React.FC<AdminScrapbookSectionProps> = ({
                               <span className="opacity-75">팬아트 가져옴</span>
                             </>
                           )}
+                          <span aria-hidden="true" className="opacity-40">·</span>
+                          <span
+                            className="inline-flex items-center gap-0.5 font-mono-tabular font-semibold text-[#713D16] dark:text-[#F5DFA4]"
+                            title="관리자 전용 조회수"
+                          >
+                            <Eye className="h-3 w-3" />
+                            {getViewCount(postViews, 'scrapbook', post.id).toLocaleString('ko-KR')}
+                          </span>
                         </div>
 
                         <h3 className="mt-0.5 truncate text-sm font-bold text-[#302019] dark:text-[#F8EEDD]">

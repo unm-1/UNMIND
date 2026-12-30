@@ -4,6 +4,7 @@ import {
   DEFAULT_SCRAPBOOK_CATEGORIES,
   sortScrapbookPosts,
 } from '../../services/firestoreService';
+import {recordPostView} from '../../services/viewCountService';
 import type {ScrapbookCategoryItem, ScrapbookPost} from '../../types/cafe';
 import {SafeImage} from '../common/SafeImage';
 import {SafeMarkdown} from '../common/SafeMarkdown';
@@ -81,6 +82,12 @@ export const ScrapbookPage: React.FC<ScrapbookPageProps> = ({
         : null,
     [publishedPosts, selectedPostId]
   );
+
+  useEffect(() => {
+    if (selectedPost?.id) {
+      recordPostView('scrapbook', selectedPost.id);
+    }
+  }, [selectedPost?.id]);
 
   if (scrapbookEnabled === false) {
     return (
